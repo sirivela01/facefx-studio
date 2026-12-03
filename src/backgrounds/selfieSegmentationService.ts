@@ -124,7 +124,7 @@ export class SelfieSegmentationService {
       return null;
     }
 
-    const detW = 256;
+    const detW = 384;
     const detH = Math.max(2, Math.round((video.videoHeight / video.videoWidth) * detW));
 
     if (!this.detCanvas) {
@@ -158,9 +158,10 @@ export class SelfieSegmentationService {
       const masks = result.confidenceMasks;
       if (!masks || masks.length === 0) return null;
 
-      // multiclass model outputs 6 masks where mask[0] is background; single-class outputs person at mask[0]
+      // multiclass model outputs 6 masks: [0]=bg, [1]=hair, [2]=body-skin, [3]=face-skin, [4]=clothes, [5]=others
       const isMulticlass = masks.length >= 6;
       const targetMask = isMulticlass ? masks[0] : masks.length >= 2 ? masks[1] : masks[0];
+      const bodySkinRaw = isMulticlass ? masks[2].getAsFloat32Array() : null;
       const mw = targetMask.width;
       const mh = targetMask.height;
       const raw = targetMask.getAsFloat32Array();
@@ -186,17 +187,23 @@ export class SelfieSegmentationService {
         }
       }
 
-      const featherSpan = 0.08 + (edgeFeather / 100) * 0.24;
-      const lowEdge = Math.max(0.28, 0.56 - featherSpan * 0.5);
-      const highEdge = Math.min(0.96, 0.56 + featherSpan * 0.5);
+      const featherSpan = 0.08 + (edgeFeather / 100) * 0.20;
+      const lowEdge = Math.max(0.18, 0.42 - featherSpan * 0.5);
+      const highEdge = Math.min(0.88, 0.42 + featherSpan * 0.5);
 
       const data = this.outImageData.data;
       const prev = this.prevMask;
 
       for (let i = 0; i < raw.length; i++) {
-        const personRaw = isMulticlass ? 1 - raw[i] : raw[i];
-        // Temporal EMA smoothing eliminates edge flicker
-        const smoothed = 0.7 * personRaw + 0.3 * prev[i];
+        let personRaw = isMulticlass ? 1 - raw[i] : raw[i];
+        // Boost body-skin signal so raised hands and fingers stay solid and crisp
+        if (bodySkinRaw && bodySkinRaw[i] > 0.12) {
+          personRaw = Math.max(personRaw, Math.min(1, bodySkinRaw[i] * 1.45));
+        }
+
+        // Asymmetric EMA: snap rapidly when hand/person enters frame, smooth gently when leaving
+        const weight = personRaw > prev[i] ? 0.94 : 0.72;
+        const smoothed = weight * personRaw + (1 - weight) * prev[i];
         prev[i] = smoothed;
         const alpha = Math.round(smoothstep(lowEdge, highEdge, smoothed) * 255);
         const p = i * 4;

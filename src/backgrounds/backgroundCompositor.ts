@@ -130,10 +130,10 @@ export class VirtualBackgroundCompositor {
     pCtx.drawImage(video, -width / 2, -height / 2, width, height);
     pCtx.restore();
 
-    // Apply feathered segmentation mask (matched to mirror & zoom!)
+    // Apply crisp, lightly-feathered segmentation mask (keeps raised hands & fingers solid)
     pCtx.save();
     pCtx.globalCompositeOperation = 'destination-in';
-    const featherPx = Math.max(1, Math.round((config.edgeFeather / 100) * 3.2));
+    const featherPx = (0.5 + (config.edgeFeather / 100) * 1.6).toFixed(1);
     pCtx.filter = `blur(${featherPx}px)`;
     pCtx.translate(width / 2, height / 2);
     pCtx.scale(mirrored ? -cameraZoom : cameraZoom, cameraZoom);
