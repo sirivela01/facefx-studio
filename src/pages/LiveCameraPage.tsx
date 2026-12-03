@@ -1,0 +1,751 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  Download,
+  Eye,
+  Film,
+  FlipHorizontal2,
+  Mic,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+  Square,
+  SwitchCamera,
+  Video,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import { useStudio } from '@/hooks/useStudioState';
+import { MASK_CATALOG, MASK_CATEGORIES, getMaskById } from '@/masks/maskCatalog';
+import { getMaskThumbnail } from '@/masks/maskThumbnailGenerator';
+import { MaskCategory } from '@/types/studio';
+import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
+import {
+  applyHardwareZoomIfSupported,
+  captureCanvasPhoto,
+  enumerateMediaDevices,
+  MediaDeviceLists,
+  startCameraStream,
+  stopMediaStream,
+} from '@/camera/cameraManager';
+import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
+import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
+import { ThreeMaskStage } from '@/rendering/threeMaskStage';
+import { CompositedVideoRecorder, RecordingResult } from '@/recording/videoRecorder';
+import {
+  buildFilterCssString,
+  getFilterPresetById,
+  mergeAdjustments,
+  renderFilterOverlays,
+} from '@/filters/filterPresets';
+import { renderFrameOnCanvas } from '@/frames/frameRenderer';
+
+const RESOLUTION_MAP = {
+  '480p': { width: 854, height: 480 },
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+};
+
+export const LiveCameraPage: React.FC = () => {
+  const { project, updateProject, addRecordedClip, settings, showToast } = useStudio();
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const threeStageRef = useRef<ThreeMaskStage | null>(null);
+  const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
+  const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
+  const rafRef = useRef<number>(0);
+
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraLoading, setCameraLoading] = useState(false);
+  const [trackerStatus, setTrackerStatus] = useState<string>('Idle');
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const [devices, setDevices] = useState<MediaDeviceLists>({ cameras: [], microphones: [] });
+  const [selectedCameraId, setSelectedCameraId] = useState<string>(settings.preferredCameraId);
+  const [selectedMicId, setSelectedMicId] = useState<string>(settings.preferredMicId);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [mirrored, setMirrored] = useState<boolean>(settings.mirrorCameraDefault);
+  const [zoom, setZoom] = useState<number>(1);
+
+  const [recResolution, setRecResolution] = useState<'480p' | '720p' | '1080p'>(settings.defaultResolution);
+  const [recFps, setRecFps] = useState<24 | 30 | 60>(settings.defaultFps);
+  const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
+  const [recElapsed, setRecElapsed] = useState<number>(0);
+  const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+
+  const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [showTelemetry, setShowTelemetry] = useState(true);
+  const [telemetry, setTelemetry] = useState<{
+    faces: number;
+    faceState: SmoothedExpressionState | null;
+  }>({ faces: 0, faceState: null });
+
+  // Keep latest state in refs for smooth 60fps animation loop without restarting loop
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const mirroredRef = useRef(mirrored);
+  mirroredRef.current = mirrored;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  const stopCamera = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraActive(false);
+    setTrackerStatus('Stopped');
+    setTelemetry({ faces: 0, faceState: null });
+  }, []);
+
+  useEffect(() => {
+    threeStageRef.current = new ThreeMaskStage();
+    return () => {
+      cancelAnimationFrame(rafRef.current);
+      stopMediaStream(streamRef.current);
+      threeStageRef.current?.dispose();
+    };
+  }, []);
+
+  // Recording timer poll
+  useEffect(() => {
+    if (recState === 'idle') return;
+    const id = setInterval(() => {
+      setRecElapsed(recorderRef.current.getElapsedSeconds());
+    }, 100);
+    return () => clearInterval(id);
+  }, [recState]);
+
+  const startRenderLoop = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    let lastTelemetryPush = 0;
+
+    const tick = (now: number) => {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      const stage = threeStageRef.current;
+      if (!video || !canvas || !stage) {
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const curProj = projectRef.current;
+          const isMirrored = mirroredRef.current;
+          const curZoom = zoomRef.current;
+          const timeSec = now / 1000;
+
+          // 1. Face detection + smoothing
+          const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
+          let smoothedFaces: SmoothedExpressionState[] = [];
+          if (rawFaces.length > 0) {
+            smoothedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+          } else {
+            const held = smootherRef.current.getWithOcclusionHold(0, now);
+            if (held) smoothedFaces = [held];
+          }
+
+          // 2. Apply active filter CSS + draw video frame with mirror & zoom
+          const preset = getFilterPresetById(curProj.activeFilterId);
+          const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
+          const cssFilter = buildFilterCssString(effAdj);
+
+          ctx.save();
+          ctx.filter = cssFilter;
+          ctx.translate(w / 2, h / 2);
+          ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
+          ctx.drawImage(video, -w / 2, -h / 2, w, h);
+          ctx.restore();
+
+          // 3. Render 3D AI Face Mask with independent eye sync & customization
+          const activeMask = getMaskById(curProj.activeMaskId);
+          if (activeMask && smoothedFaces.length > 0) {
+            // Adjust face center & scale when digital zoom > 1
+            const zoomedFaces = smoothedFaces.map((f) => ({
+              ...f,
+              centerX: 0.5 + (f.centerX - 0.5) * curZoom,
+              centerY: 0.5 + (f.centerY - 0.5) * curZoom,
+              faceScale: f.faceScale * curZoom,
+            }));
+            const maskCanvas = stage.renderMasks(
+              activeMask,
+              zoomedFaces,
+              curProj.maskCustomization,
+              w,
+              h,
+              isMirrored,
+              timeSec
+            );
+            if (maskCanvas) {
+              ctx.drawImage(maskCanvas, 0, 0, w, h);
+            }
+          }
+
+          // 4. Filter overlays & Frame borders
+          renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);
+          renderFrameOnCanvas(ctx, w, h, curProj.frameConfig, timeSec);
+
+          if (now - lastTelemetryPush > 90) {
+            lastTelemetryPush = now;
+            setTelemetry({
+              faces: rawFaces.length,
+              faceState: smoothedFaces[0] ?? null,
+            });
+          }
+        }
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  const handleStartCamera = async (overrideFacing?: 'user' | 'environment', overrideDeviceId?: string) => {
+    setCameraError(null);
+    setCameraLoading(true);
+    try {
+      stopMediaStream(streamRef.current);
+      const res = RESOLUTION_MAP[recResolution];
+      const stream = await startCameraStream({
+        facingMode: overrideFacing ?? facingMode,
+        deviceId: overrideDeviceId ?? (selectedCameraId || undefined),
+        micDeviceId: selectedMicId || undefined,
+        width: res.width,
+        height: res.height,
+        fps: recFps,
+        withAudio: true,
+      });
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+
+      const devList = await enumerateMediaDevices();
+      setDevices(devList);
+      setCameraActive(true);
+      smootherRef.current.reset();
+
+      setTrackerStatus('Initializing MediaPipe Face Landmarker...');
+      await faceLandmarkerService.init((msg) => setTrackerStatus(msg));
+      setTrackerStatus('Tracking Active');
+      startRenderLoop();
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to access camera. Check browser permissions or connect a webcam.';
+      setCameraError(message);
+      setCameraActive(false);
+    } finally {
+      setCameraLoading(false);
+    }
+  };
+
+  const handleSwitchFacing = async () => {
+    const next = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(next);
+    setSelectedCameraId('');
+    setMirrored(next === 'user');
+    if (cameraActive) {
+      await handleStartCamera(next, '');
+    }
+  };
+
+  const handleZoomChange = async (nextZoom: number) => {
+    setZoom(nextZoom);
+    await applyHardwareZoomIfSupported(streamRef.current, nextZoom);
+  };
+
+  const handleCapturePhoto = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !cameraActive) return;
+    captureCanvasPhoto(canvas, `facefx-${project.activeMaskId || 'photo'}-${Date.now()}.png`);
+    showToast('Photo captured and downloaded!');
+  };
+
+  const handleStartRecording = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !cameraActive) return;
+    setLastRecording(null);
+    try {
+      recorderRef.current.start(canvas, streamRef.current, recFps, 10_000_000);
+      setRecState('recording');
+      setRecElapsed(0);
+      showToast('Recording started with applied mask & effects');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to start recording');
+    }
+  };
+
+  const handlePauseResume = () => {
+    if (recState === 'recording') {
+      recorderRef.current.pause();
+      setRecState('paused');
+    } else if (recState === 'paused') {
+      recorderRef.current.resume();
+      setRecState('recording');
+    }
+  };
+
+  const handleStopRecording = async () => {
+    try {
+      const result = await recorderRef.current.stop();
+      setRecState('idle');
+      setLastRecording(result);
+      showToast('Recording complete! Preview, save to editor, or download.');
+    } catch (err) {
+      setRecState('idle');
+      showToast(err instanceof Error ? err.message : 'Recording stopped with error');
+    }
+  };
+
+  const handleSaveRecordingToEditor = async () => {
+    if (!lastRecording) return;
+    await addRecordedClip(
+      lastRecording.blob,
+      lastRecording.durationSec,
+      project.activeMaskId,
+      true
+    );
+  };
+
+  const handleDownloadRecording = () => {
+    if (!lastRecording) return;
+    const ext = lastRecording.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const a = document.createElement('a');
+    a.href = lastRecording.objectUrl;
+    a.download = `facefx-recording-${Date.now()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Downloading recorded video...');
+  };
+
+  const filteredMasks = MASK_CATALOG.filter(
+    (m) => maskCategory === 'all' || m.category === maskCategory
+  );
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = Math.floor(sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto p-3 sm:p-5 lg:p-6 space-y-5">
+      {/* Top Camera Control Strip */}
+      <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {!cameraActive ? (
+            <button
+              onClick={() => handleStartCamera()}
+              disabled={cameraLoading}
+              className="px-5 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shadow-neon disabled:opacity-60"
+            >
+              <Camera className="w-4 h-4" />
+              {cameraLoading ? 'Starting Camera...' : 'Start Camera'}
+            </button>
+          ) : (
+            <button
+              onClick={stopCamera}
+              className="px-4 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-sm font-semibold flex items-center gap-2"
+            >
+              <CameraOff className="w-4 h-4" />
+              Stop Camera
+            </button>
+          )}
+
+          <button
+            onClick={handleSwitchFacing}
+            title="Switch Front / Rear Camera"
+            className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs sm:text-sm font-medium flex items-center gap-1.5"
+          >
+            <SwitchCamera className="w-4 h-4 text-cyan-400" />
+            <span className="hidden sm:inline">{facingMode === 'user' ? 'Front' : 'Rear'}</span>
+          </button>
+
+          <button
+            onClick={() => setMirrored((m) => !m)}
+            title="Toggle Mirror Mode"
+            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+              mirrored
+                ? 'bg-violet-500/20 border-violet-400/40 text-violet-200'
+                : 'bg-white/5 border-white/10 text-zinc-300'
+            }`}
+          >
+            <FlipHorizontal2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Mirror</span>
+          </button>
+
+          <button
+            onClick={() => setShowCustomize((s) => !s)}
+            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+              showCustomize
+                ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                : 'bg-white/5 border-white/10 text-zinc-300'
+            }`}
+          >
+            <Sliders className="w-4 h-4" />
+            <span className="hidden sm:inline">Customize Mask</span>
+          </button>
+
+          <button
+            onClick={() => setShowTelemetry((t) => !t)}
+            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+              showTelemetry
+                ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+                : 'bg-white/5 border-white/10 text-zinc-400'
+            }`}
+          >
+            <Eye className="w-4 h-4" />
+            <span className="hidden md:inline">Eye Sync HUD</span>
+          </button>
+        </div>
+
+        {/* Camera & Mic & Quality Selectors */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {devices.cameras.length > 0 && (
+            <select
+              value={selectedCameraId}
+              onChange={(e) => {
+                setSelectedCameraId(e.target.value);
+                if (cameraActive) handleStartCamera(facingMode, e.target.value);
+              }}
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[160px]"
+            >
+              <option value="" className="bg-zinc-900">Default Camera</option>
+              {devices.cameras.map((c, idx) => (
+                <option key={c.deviceId} value={c.deviceId} className="bg-zinc-900">
+                  {c.label || `Camera ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {devices.microphones.length > 0 && (
+            <select
+              value={selectedMicId}
+              onChange={(e) => setSelectedMicId(e.target.value)}
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[150px]"
+            >
+              <option value="" className="bg-zinc-900">Default Mic</option>
+              {devices.microphones.map((m, idx) => (
+                <option key={m.deviceId} value={m.deviceId} className="bg-zinc-900">
+                  {m.label || `Mic ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={recResolution}
+            onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p')}
+            className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
+          >
+            <option value="480p" className="bg-zinc-900">480p</option>
+            <option value="720p" className="bg-zinc-900">720p HD</option>
+            <option value="1080p" className="bg-zinc-900">1080p FHD</option>
+          </select>
+
+          <select
+            value={recFps}
+            onChange={(e) => setRecFps(Number(e.target.value) as 24 | 30 | 60)}
+            className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
+          >
+            <option value={24} className="bg-zinc-900">24 FPS</option>
+            <option value={30} className="bg-zinc-900">30 FPS</option>
+            <option value={60} className="bg-zinc-900">60 FPS</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Main Camera Viewport + Optional Customization / Recording Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className={`${showCustomize || lastRecording ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4`}>
+          <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] aspect-video flex items-center justify-center shadow-2xl">
+            {/* Hidden raw source video */}
+            <video ref={videoRef} playsInline muted className="hidden" />
+
+            {/* Live Composited AR Canvas (Camera + 3D Mask + Eye Sync + Filter + Frame) */}
+            <canvas
+              ref={canvasRef}
+              className={`w-full h-full object-contain ${cameraActive ? 'block' : 'hidden'}`}
+            />
+
+            {!cameraActive && (
+              <div className="text-center p-8 max-w-md space-y-4">
+                <div className="w-16 h-16 rounded-2xl neon-gradient-btn mx-auto flex items-center justify-center shadow-neon">
+                  <Camera className="w-8 h-8 text-white" />
+                </div>
+                <h2 className="font-display text-xl font-bold text-white">
+                  Ready for Real-Time AI Face Masks
+                </h2>
+                <p className="text-sm text-zinc-400">
+                  Click <strong className="text-zinc-200">Start Camera</strong> to enable WebRTC
+                  camera access and MediaPipe Face Landmarker with live eye synchronization.
+                </p>
+                {cameraError && (
+                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
+                    {cameraError}
+                  </div>
+                )}
+                <button
+                  onClick={() => handleStartCamera()}
+                  disabled={cameraLoading}
+                  className="px-6 py-3 rounded-2xl neon-gradient-btn text-white font-semibold text-sm shadow-neon inline-flex items-center gap-2"
+                >
+                  <Camera className="w-4 h-4" />
+                  {cameraLoading ? 'Requesting Permission...' : 'Start Camera'}
+                </button>
+              </div>
+            )}
+
+            {/* Status & Recording Pill */}
+            {cameraActive && (
+              <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between pointer-events-none">
+                <div className="px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-xs flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${telemetry.faces > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                  <span className="text-zinc-200 font-medium">{trackerStatus}</span>
+                  <span className="text-zinc-400">• {telemetry.faces} {telemetry.faces === 1 ? 'face' : 'faces'}</span>
+                </div>
+
+                {recState !== 'idle' && (
+                  <div className="px-3.5 py-1.5 rounded-full bg-red-600/85 backdrop-blur-md text-white text-xs font-mono font-bold flex items-center gap-2 shadow-lg">
+                    <span className={`w-2 h-2 rounded-full bg-white ${recState === 'recording' ? 'animate-ping' : ''}`} />
+                    {recState === 'paused' ? 'PAUSED' : 'REC'} {formatTimer(recElapsed)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Eye Synchronization Telemetry HUD */}
+            {cameraActive && showTelemetry && telemetry.faceState && (
+              <div className="absolute bottom-3.5 left-3.5 p-3 rounded-2xl bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono space-y-1.5 max-w-[260px] pointer-events-none">
+                <div className="text-cyan-300 font-semibold flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5" />
+                  LIVE EYE &amp; FACE SYNC
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-zinc-300">
+                  <span>L Eye: {Math.round(telemetry.faceState.leftEyeOpen * 100)}%</span>
+                  <span>R Eye: {Math.round(telemetry.faceState.rightEyeOpen * 100)}%</span>
+                  <span>Gaze X: {telemetry.faceState.pupilX.toFixed(2)}</span>
+                  <span>Gaze Y: {telemetry.faceState.pupilY.toFixed(2)}</span>
+                  <span>Mouth: {Math.round(telemetry.faceState.jawOpen * 100)}%</span>
+                  <span>Smile: {Math.round(telemetry.faceState.smile * 100)}%</span>
+                </div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {telemetry.faceState.bothBlinking && (
+                    <span className="px-1.5 py-0.5 rounded bg-violet-500/30 text-violet-200">BLINKING</span>
+                  )}
+                  {telemetry.faceState.leftWink && (
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/30 text-cyan-200">LEFT WINK</span>
+                  )}
+                  {telemetry.faceState.rightWink && (
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/30 text-blue-200">RIGHT WINK</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Camera Capture & Recording Action Bar */}
+          <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-4">
+            {/* Zoom Slider */}
+            <div className="flex items-center gap-2.5 min-w-[180px]">
+              <ZoomIn className="w-4 h-4 text-zinc-400" />
+              <span className="text-xs text-zinc-300 font-medium">Zoom {zoom.toFixed(1)}x</span>
+              <input
+                type="range"
+                min={1}
+                max={2.5}
+                step={0.1}
+                value={zoom}
+                onChange={(e) => handleZoomChange(parseFloat(e.target.value))}
+                className="w-28 h-1.5 bg-white/10 rounded-lg cursor-pointer"
+              />
+            </div>
+
+            {/* Record / Pause / Photo Buttons */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={handleCapturePhoto}
+                disabled={!cameraActive}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition"
+              >
+                <Camera className="w-4 h-4 text-cyan-400" />
+                Capture Photo
+              </button>
+
+              {recState === 'idle' ? (
+                <button
+                  onClick={handleStartRecording}
+                  disabled={!cameraActive}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-lg transition"
+                >
+                  <Video className="w-4 h-4" />
+                  Start Recording
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={handlePauseResume}
+                    className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                  >
+                    {recState === 'paused' ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                    {recState === 'paused' ? 'Resume' : 'Pause'}
+                  </button>
+                  <button
+                    onClick={handleStopRecording}
+                    className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+                  >
+                    <Square className="w-4 h-4 fill-current" />
+                    Stop ({formatTimer(recElapsed)})
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Side Panel: Mask Customization or Recorded Video Preview */}
+        {(showCustomize || lastRecording) && (
+          <div className="lg:col-span-4 space-y-4">
+            {lastRecording && (
+              <div className="glass-panel rounded-2xl p-4 space-y-3 border border-emerald-500/30">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-sm text-emerald-300 flex items-center gap-1.5">
+                    <Film className="w-4 h-4" />
+                    Recorded Clip ({lastRecording.durationSec.toFixed(1)}s)
+                  </span>
+                  <button
+                    onClick={() => setLastRecording(null)}
+                    title="Retake / Dismiss"
+                    className="text-xs text-zinc-400 hover:text-white flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Retake
+                  </button>
+                </div>
+
+                <video
+                  src={lastRecording.objectUrl}
+                  controls
+                  playsInline
+                  className="w-full rounded-xl bg-black aspect-video"
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={handleSaveRecordingToEditor}
+                    className="py-2.5 px-3 rounded-xl neon-gradient-btn text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Edit in Studio
+                  </button>
+                  <button
+                    onClick={handleDownloadRecording}
+                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-cyan-400" />
+                    Download
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showCustomize && (
+              <MaskCustomizationPanel
+                value={project.maskCustomization}
+                onChange={(next) => updateProject((p) => ({ ...p, maskCustomization: next }))}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Live Mask Switcher Carousel */}
+      <div className="glass-panel rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-violet-400" />
+            <span className="font-semibold text-sm text-white">Live Mask Switcher</span>
+            <span className="text-xs text-zinc-400">(switch masks without restarting camera)</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {MASK_CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => setMaskCategory(c.id)}
+                className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                  maskCategory === c.id
+                    ? 'bg-violet-600/30 text-violet-200 border border-violet-400/40'
+                    : 'bg-white/5 text-zinc-400 hover:text-white'
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 overflow-x-auto pb-2">
+          {/* No Mask Option */}
+          <button
+            onClick={() => updateProject((p) => ({ ...p, activeMaskId: null }))}
+            className={`shrink-0 w-24 p-2 rounded-xl border text-center transition ${
+              !project.activeMaskId
+                ? 'border-violet-500 bg-violet-500/15 text-white'
+                : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
+            }`}
+          >
+            <div className="aspect-square rounded-lg bg-zinc-900 flex items-center justify-center mb-1.5">
+              <X className="w-6 h-6" />
+            </div>
+            <div className="text-[11px] font-medium truncate">No Mask</div>
+          </button>
+
+          {filteredMasks.map((mask) => {
+            const active = project.activeMaskId === mask.id;
+            return (
+              <button
+                key={mask.id}
+                onClick={() => updateProject((p) => ({ ...p, activeMaskId: mask.id }))}
+                className={`shrink-0 w-24 p-2 rounded-xl border text-center transition ${
+                  active
+                    ? 'border-violet-400 bg-violet-500/20 text-white shadow-neon'
+                    : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
+                }`}
+              >
+                <img
+                  src={getMaskThumbnail(mask)}
+                  alt={mask.name}
+                  className="aspect-square rounded-lg object-cover mb-1.5 bg-[#09090f]"
+                />
+                <div className="text-[11px] font-medium truncate">{mask.name}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

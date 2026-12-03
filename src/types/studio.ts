@@ -1,0 +1,406 @@
+export type NavSection =
+  | 'home'
+  | 'camera'
+  | 'masks'
+  | 'editor'
+  | 'audio'
+  | 'projects'
+  | 'settings';
+
+export type MaskCategory =
+  | 'animal'
+  | 'anime'
+  | 'superhero'
+  | 'robot'
+  | 'additional';
+
+export interface MaskGeometryFeatures {
+  baseShape: 'feline' | 'canine' | 'ursine' | 'dragon' | 'avian' | 'ape' | 'humanoid' | 'armored' | 'mecha' | 'skull' | 'alien' | 'carnival' | 'pumpkin' | 'visor';
+  ears?: 'lion-round' | 'pointed-cat' | 'wolf' | 'bear' | 'horn-curved' | 'elf' | 'mech-fin' | 'none';
+  hasMane?: boolean;
+  hasStripes?: boolean;
+  hasSnout?: boolean;
+  hasBeak?: boolean;
+  hasVisor?: boolean;
+  hasHorns?: boolean;
+  hasHalo?: boolean;
+  eyeShape: 'round' | 'feline-slit' | 'anime-large' | 'visor-glow' | 'cyber-lens' | 'hollow-glow' | 'googly';
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  eyeColor: string;
+  glowColor: string;
+  metalness: number;
+  roughness: number;
+  browStyle: 'fierce' | 'expressive' | 'armored' | 'arched' | 'cyber';
+  mouthStyle: 'feline-jaw' | 'fangs' | 'anime' | 'vent' | 'plated' | 'stitched';
+}
+
+export interface MaskDefinition {
+  id: string;
+  name: string;
+  category: MaskCategory;
+  tagline: string;
+  popular?: boolean;
+  supportsEyeSync: boolean;
+  supportsMouthSync: boolean;
+  supportsBrowSync: boolean;
+  features: MaskGeometryFeatures;
+}
+
+export interface MaskCustomization {
+  size: number; // 0.5 to 1.8
+  offsetX: number; // -0.5 to 0.5
+  offsetY: number; // -0.5 to 0.5
+  rotation: number; // -45 to 45 deg
+  opacity: number; // 0.1 to 1.0
+  brightness: number; // 0.4 to 1.8
+  tintColor: string; // '#ffffff' for neutral
+  eyeIntensity: number; // 0 to 2.0
+  eyeGlow: number; // 0 to 2.0
+  mouthIntensity: number; // 0 to 2.0
+  visible: boolean;
+}
+
+export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
+  size: 1.0,
+  offsetX: 0,
+  offsetY: 0,
+  rotation: 0,
+  opacity: 0.96,
+  brightness: 1.0,
+  tintColor: '#ffffff',
+  eyeIntensity: 1.15,
+  eyeGlow: 0.7,
+  mouthIntensity: 1.1,
+  visible: true,
+};
+
+export interface TrackedFaceState {
+  id: number;
+  confidence: number;
+  // Normalized center in [0..1]
+  centerX: number;
+  centerY: number;
+  // Inter-ocular distance normalized to frame width
+  faceScale: number;
+  // Head Euler angles in radians
+  pitch: number;
+  yaw: number;
+  roll: number;
+  // Independent Eye Sync (0 = closed, 1 = wide open)
+  leftEyeOpen: number;
+  rightEyeOpen: number;
+  leftWink: boolean;
+  rightWink: boolean;
+  bothBlinking: boolean;
+  // Gaze / Pupil position (-1..1)
+  pupilX: number;
+  pupilY: number;
+  // Expression states (0..1)
+  jawOpen: number;
+  smile: number;
+  browRaiseLeft: number;
+  browRaiseRight: number;
+  browFurrow: number;
+  cheekPuff: number;
+  // Raw key landmarks (normalized 0..1) for alignment & overlay diagnostics
+  noseTip: { x: number; y: number; z: number };
+  leftEyeCenter: { x: number; y: number };
+  rightEyeCenter: { x: number; y: number };
+  mouthCenter: { x: number; y: number };
+  foreheadCenter: { x: number; y: number };
+  chin: { x: number; y: number };
+}
+
+export type FilterCategory =
+  | 'vintage'
+  | 'cinematic'
+  | 'retro'
+  | 'classic'
+  | 'creative'
+  | 'natural';
+
+export interface ColorAdjustments {
+  brightness: number; // -100 to 100
+  contrast: number; // -100 to 100
+  saturation: number; // -100 to 100
+  exposure: number; // -100 to 100
+  temperature: number; // -100 to 100
+  tint: number; // -100 to 100
+  highlights: number; // -100 to 100
+  shadows: number; // -100 to 100
+  sharpness: number; // 0 to 100
+  vignette: number; // 0 to 100
+  filmGrain: number; // 0 to 100
+  sepia: number; // 0 to 100
+  hueRotate: number; // -180 to 180
+  blur: number; // 0 to 20
+}
+
+export const DEFAULT_COLOR_ADJUSTMENTS: ColorAdjustments = {
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  exposure: 0,
+  temperature: 0,
+  tint: 0,
+  highlights: 0,
+  shadows: 0,
+  sharpness: 0,
+  vignette: 0,
+  filmGrain: 0,
+  sepia: 0,
+  hueRotate: 0,
+  blur: 0,
+};
+
+export interface FilterPreset {
+  id: string;
+  name: string;
+  category: FilterCategory;
+  trending?: boolean;
+  previewGradient: string;
+  adjustments: Partial<ColorAdjustments>;
+  specialEffect?: 'vhs' | 'glitch' | 'neon' | 'dreamy' | 'light-leak' | 'old-tv' | 'teal-orange';
+}
+
+export type FrameId =
+  | 'none'
+  | 'vintage-35mm'
+  | 'polaroid'
+  | 'cinema-widescreen'
+  | 'retro-camera'
+  | 'vhs'
+  | 'neon'
+  | 'bw-border'
+  | 'minimal-white'
+  | 'rounded'
+  | 'instagram'
+  | 'film-strip'
+  | 'custom-color';
+
+export interface FrameConfig {
+  id: FrameId;
+  size: number; // 0 to 100 (border thickness / margin scale)
+  color: string;
+  opacity: number; // 0 to 1
+  thickness: number; // 1 to 60 px
+  position: 'outer' | 'inset';
+  showTimestamp: boolean;
+  retroOverlay: boolean;
+  customText?: string;
+}
+
+export const DEFAULT_FRAME_CONFIG: FrameConfig = {
+  id: 'none',
+  size: 50,
+  color: '#ffffff',
+  opacity: 1,
+  thickness: 18,
+  position: 'outer',
+  showTimestamp: false,
+  retroOverlay: false,
+};
+
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'zoom'
+  | 'slide'
+  | 'blur'
+  | 'glitch'
+  | 'flash'
+  | 'spin'
+  | 'dissolve'
+  | 'smooth';
+
+export interface VisualEffectsState {
+  motionBlur: { enabled: boolean; intensity: number };
+  lightLeaks: { enabled: boolean; intensity: number };
+  lensFlare: { enabled: boolean; intensity: number };
+  filmGrain: { enabled: boolean; intensity: number };
+  glow: { enabled: boolean; intensity: number };
+  particles: { enabled: boolean; intensity: number };
+  vhsDistortion: { enabled: boolean; intensity: number };
+  retroFlicker: { enabled: boolean; intensity: number };
+  cameraShake: { enabled: boolean; intensity: number };
+}
+
+export const DEFAULT_VISUAL_EFFECTS: VisualEffectsState = {
+  motionBlur: { enabled: false, intensity: 40 },
+  lightLeaks: { enabled: false, intensity: 50 },
+  lensFlare: { enabled: false, intensity: 45 },
+  filmGrain: { enabled: false, intensity: 35 },
+  glow: { enabled: false, intensity: 40 },
+  particles: { enabled: false, intensity: 50 },
+  vhsDistortion: { enabled: false, intensity: 45 },
+  retroFlicker: { enabled: false, intensity: 30 },
+  cameraShake: { enabled: false, intensity: 35 },
+};
+
+export type OverlayKind =
+  | 'text'
+  | 'subtitle'
+  | 'emoji'
+  | 'animated-sticker'
+  | 'watermark'
+  | 'timestamp'
+  | 'logo';
+
+export type TextAnimation =
+  | 'none'
+  | 'fade-in'
+  | 'pop'
+  | 'slide-up'
+  | 'pulse'
+  | 'bounce'
+  | 'typewriter';
+
+export interface EditorOverlay {
+  id: string;
+  kind: OverlayKind;
+  content: string;
+  imageDataUrl?: string; // for custom logo or GIF overlay
+  startTime: number;
+  endTime: number;
+  x: number; // 0..100 percentage
+  y: number; // 0..100 percentage
+  scale: number; // 0.3..3.0
+  rotation: number; // -180..180 deg
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  bgColor: string;
+  opacity: number;
+  animation: TextAnimation;
+}
+
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
+
+export interface VideoClip {
+  id: string;
+  name: string;
+  mediaKey: string; // key in IndexedDB media store
+  objectUrl: string;
+  mimeType: string;
+  sourceDuration: number; // full source seconds
+  trimStart: number;
+  trimEnd: number;
+  speed: number; // 0.25 to 4.0
+  rotate: 0 | 90 | 180 | 270;
+  flipH: boolean;
+  reversed: boolean;
+  crop: { x: number; y: number; width: number; height: number }; // normalized 0..1
+  volume: number; // 0..2
+  muted: boolean;
+  layer: number; // 0 = main track, 1 = overlay track
+  opacity: number; // 0..1
+  transitionIn: TransitionType;
+  transitionDuration: number; // seconds
+  appliedMaskId?: string | null;
+}
+
+export interface AudioTrack {
+  id: string;
+  name: string;
+  kind: 'music' | 'voiceover' | 'sfx' | 'uploaded';
+  mediaKey?: string;
+  objectUrl: string;
+  duration: number;
+  startTime: number; // timeline position in seconds
+  trimStart: number;
+  trimEnd: number;
+  volume: number; // 0..2
+  muted: boolean;
+  fadeIn: number; // seconds
+  fadeOut: number; // seconds
+}
+
+export interface NoiseRemovalConfig {
+  enabled: boolean;
+  strength: number; // 0..100
+  voiceEnhancement: boolean;
+  bgNoiseSuppression: boolean;
+  windNoiseReduction: boolean;
+  echoReduction: boolean;
+  clarityEnhancement: boolean;
+  voiceVolume: number; // 0..200 (%)
+  originalAudioVolume: number; // 0..200 (%)
+  musicVolume: number; // 0..200 (%)
+}
+
+export const DEFAULT_NOISE_REMOVAL: NoiseRemovalConfig = {
+  enabled: false,
+  strength: 75,
+  voiceEnhancement: true,
+  bgNoiseSuppression: true,
+  windNoiseReduction: true,
+  echoReduction: false,
+  clarityEnhancement: true,
+  voiceVolume: 115,
+  originalAudioVolume: 100,
+  musicVolume: 55,
+};
+
+export interface ExportSettings {
+  resolution: '480p' | '720p' | '1080p' | '2k' | '4k';
+  fps: 24 | 30 | 60;
+  format: 'mp4' | 'webm';
+  quality: 'low' | 'medium' | 'high' | 'ultra';
+  includeMasks: boolean;
+  includeFilters: boolean;
+  includeFrames: boolean;
+  includeText: boolean;
+  includeStickers: boolean;
+  includeTransitions: boolean;
+  includeBackgroundMusic: boolean;
+  includeOriginalAudio: boolean;
+  includeCleanedAudio: boolean;
+  filename: string;
+}
+
+export interface StudioSettings {
+  theme: 'obsidian' | 'midnight' | 'cyberpunk';
+  defaultResolution: '480p' | '720p' | '1080p';
+  defaultFps: 24 | 30 | 60;
+  preferredCameraId: string;
+  preferredMicId: string;
+  mirrorCameraDefault: boolean;
+  autoSaveProjects: boolean;
+  localOnlyPrivacy: boolean;
+  hardwareAcceleration: boolean;
+}
+
+export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
+  theme: 'obsidian',
+  defaultResolution: '1080p',
+  defaultFps: 30,
+  preferredCameraId: '',
+  preferredMicId: '',
+  mirrorCameraDefault: true,
+  autoSaveProjects: true,
+  localOnlyPrivacy: true,
+  hardwareAcceleration: true,
+};
+
+export interface StudioProject {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  status: 'draft' | 'recording' | 'editing' | 'exported';
+  thumbnailDataUrl?: string;
+  aspectRatio: AspectRatio;
+  clips: VideoClip[];
+  audioTracks: AudioTrack[];
+  activeMaskId: string | null;
+  maskCustomization: MaskCustomization;
+  activeFilterId: string | null;
+  colorAdjustments: ColorAdjustments;
+  frameConfig: FrameConfig;
+  visualEffects: VisualEffectsState;
+  overlays: EditorOverlay[];
+  noiseRemoval: NoiseRemovalConfig;
+  muteOriginalVideoAudio: boolean;
+}

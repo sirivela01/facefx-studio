@@ -1,0 +1,158 @@
+import { AspectRatio, VideoClip } from '@/types/studio';
+
+export function getClipEffectiveDuration(clip: VideoClip): number {
+  const raw = Math.max(0.1, clip.trimEnd - clip.trimStart);
+  return raw / Math.max(0.25, clip.speed);
+}
+
+export function getMainTrackClips(clips: VideoClip[]): VideoClip[] {
+  return clips.filter((c) => c.layer === 0);
+}
+
+export function getTotalTimelineDuration(clips: VideoClip[]): number {
+  const main = getMainTrackClips(clips);
+  const mainDur = main.reduce((acc, c) => acc + getClipEffectiveDuration(c), 0);
+  const overlayDur = clips
+    .filter((c) => c.layer > 0)
+    .reduce((max, c) => Math.max(max, getClipEffectiveDuration(c)), 0);
+  return Math.max(0, mainDur, overlayDur);
+}
+
+export function getActiveMainClipAtTime(
+  clips: VideoClip[],
+  timelineSec: number
+): { clip: VideoClip; localTime: number; clipElapsed: number; clipStartTimeline: number } | null {
+  const main = getMainTrackClips(clips);
+  let cursor = 0;
+  for (const clip of main) {
+    const dur = getClipEffectiveDuration(clip);
+    if (timelineSec >= cursor && timelineSec <= cursor + dur + 0.001) {
+      const elapsed = Math.max(0, Math.min(dur, timelineSec - cursor));
+      const sourceOffset = elapsed * clip.speed;
+      const localTime = clip.reversed
+        ? Math.max(clip.trimStart, clip.trimEnd - sourceOffset)
+        : Math.min(clip.trimEnd, clip.trimStart + sourceOffset);
+      return {
+        clip,
+        localTime,
+        clipElapsed: elapsed,
+        clipStartTimeline: cursor,
+      };
+    }
+    cursor += dur;
+  }
+  return null;
+}
+
+export function splitClipAtTimelineTime(
+  clips: VideoClip[],
+  targetId: string,
+  timelineSec: number
+): VideoClip[] {
+  const main = getMainTrackClips(clips);
+  let cursor = 0;
+  for (const c of main) {
+    const dur = getClipEffectiveDuration(c);
+    if (c.id === targetId) {
+      const elapsed = timelineSec - cursor;
+      if (elapsed <= 0.15 || elapsed >= dur - 0.15) return clips;
+      const splitSourceTime = c.trimStart + elapsed * c.speed;
+      const first: VideoClip = { ...c, trimEnd: splitSourceTime };
+      const second: VideoClip = {
+        ...c,
+        id: `${c.id}_part_${Date.now()}`,
+        name: `${c.name} (Part 2)`,
+        trimStart: splitSourceTime,
+      };
+      const idx = clips.findIndex((x) => x.id === targetId);
+      const next = [...clips];
+      next.splice(idx, 1, first, second);
+      return next;
+    }
+    cursor += dur;
+  }
+  return clips;
+}
+
+export function mergeWithNextClip(clips: VideoClip[], targetId: string): VideoClip[] {
+  const idx = clips.findIndex((c) => c.id === targetId);
+  if (idx < 0 || idx >= clips.length - 1) return clips;
+  const a = clips[idx];
+  const b = clips[idx + 1];
+  if (a.mediaKey === b.mediaKey && Math.abs(a.trimEnd - b.trimStart) < 0.08) {
+    const merged: VideoClip = {
+      ...a,
+      trimEnd: b.trimEnd,
+      name: a.name.replace(' (Part 2)', ''),
+    };
+    const next = [...clips];
+    next.splice(idx, 2, merged);
+    return next;
+  }
+  // If separate media files, keep sequential seamless transition
+  const next = [...clips];
+  next[idx + 1] = { ...b, transitionIn: 'smooth', transitionDuration: 0.45 };
+  return next;
+}
+
+export function getCanvasDimensionsForAspect(
+  aspect: AspectRatio,
+  resolution: '480p' | '720p' | '1080p' | '2k' | '4k' = '1080p'
+): { width: number; height: number } {
+  const shortSideMap = {
+    '480p': 480,
+    '720p': 720,
+    '1080p': 1080,
+    '2k': 1440,
+    '4k': 2160,
+  };
+  const s = shortSideMap[resolution];
+  switch (aspect) {
+    case '16:9':
+      return { width: Math.round((s * 16) / 9 / 2) * 2, height: s };
+    case '9:16':
+      return { width: s, height: Math.round((s * 16) / 9 / 2) * 2 };
+    case '1:1':
+      return { width: s, height: s };
+    case '4:5':
+      return { width: s, height: Math.round((s * 5) / 4 / 2) * 2 };
+  }
+}
+
+export function readVideoMetadata(url: string): Promise<{ duration: number; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.src = url;
+    v.onloadedmetadata = () => {
+      const duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 5;
+      resolve({ duration, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
+    };
+    v.onerror = () => reject(new Error('Failed to load video metadata. Format may be unsupported.'));
+  });
+}
+
+export function captureVideoThumbnail(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.src = url;
+    v.onloadeddata = () => {
+      v.currentTime = Math.min(0.4, (v.duration || 1) * 0.2);
+    };
+    v.onseeked = () => {
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 180;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.75));
+      } else {
+        resolve('');
+      }
+    };
+    v.onerror = () => resolve('');
+  });
+}
