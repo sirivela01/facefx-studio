@@ -55,7 +55,7 @@ export const MaskGalleryPage: React.FC = () => {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Spider-Man, Iron Man, Venom..."
+              placeholder="Search King, Ninja, Spider-Man, Shiva, LED, Lion..."
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-violet-500/50"
             />
           </div>

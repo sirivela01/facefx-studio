@@ -61,17 +61,35 @@ function makePhysicalMat(
   });
 }
 
-/**
- * Sculpts a high-resolution anatomical wearable helmet/mask shell by displacing
- * vertices to match real cranial, orbital socket, brow, nose bridge, cheek & jaw contours.
- */
-function buildAnatomicalShellGeometry(mask: MaskDefinition): THREE.BufferGeometry {
-  const f = mask.features;
-  const isHalfCowl = Boolean(f.hasHalfCowlCutout);
-  const isShinobi = f.silhouette === 'shinobi-mask' || f.silhouette === 'oni-half';
+function curveGeometryToFace(geo: THREE.BufferGeometry, curveStrengthX = 0.38, curveStrengthY = 0.1) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    pos.setZ(i, z - x * x * curveStrengthX - y * y * curveStrengthY);
+  }
+  geo.computeVertexNormals();
+}
 
-  const thetaStart = isHalfCowl ? Math.PI * 0.06 : isShinobi ? Math.PI * 0.44 : Math.PI * 0.08;
-  const thetaLen = isHalfCowl ? Math.PI * 0.52 : isShinobi ? Math.PI * 0.44 : Math.PI * 0.84;
+/**
+ * Sculpts a high-resolution anatomical wearable helmet/mask shell contoured to
+ * cranial, orbital, brow, nose bridge, cheekbone, and jawline proportions.
+ */
+function buildAnatomicalShellGeometry(
+  mask: MaskDefinition,
+  overrideThetaStart?: number,
+  overrideThetaLen?: number
+): THREE.BufferGeometry {
+  const f = mask.features;
+  const isLowerOnly =
+    f.silhouette === 'ninja-hood' ||
+    f.silhouette === 'cyber-half' ||
+    f.silhouette === 'cool-bandana' ||
+    f.silhouette === 'king-royal';
+
+  const thetaStart = overrideThetaStart ?? (isLowerOnly ? Math.PI * 0.45 : Math.PI * 0.08);
+  const thetaLen = overrideThetaLen ?? (isLowerOnly ? Math.PI * 0.44 : Math.PI * 0.84);
 
   const geo = new THREE.SphereGeometry(1.0, 56, 44, -Math.PI * 0.08, Math.PI * 1.16, thetaStart, thetaLen);
   const pos = geo.attributes.position;
@@ -81,56 +99,39 @@ function buildAnatomicalShellGeometry(mask: MaskDefinition): THREE.BufferGeometr
     let y = pos.getY(i);
     let z = pos.getZ(i);
 
-    // SphereGeometry with phi in [-0.08π, 1.08π] already faces +Z symmetrically (x ∈ [-1, 1], z > 0 front).
-    // Taper jawline naturally below y < -0.05
     if (y < -0.05) {
       const jawT = Math.min(1, (-0.05 - y) / 0.9);
-      const jawTaper = f.silhouette === 'iron-helm' || f.silhouette === 'robot-chassis' ? 0.22 : 0.30;
-      x *= 1 - jawT * jawTaper;
+      x *= 1 - jawT * 0.28;
       z *= 1 - jawT * 0.12;
       y -= jawT * 0.12;
     }
 
-    // Full-face wearable anatomical proportions (covers entire forehead, cheeks, jaw & chin)
-    x *= f.silhouette === 'venom-symbiote' ? 1.04 : 1.02;
+    x *= 1.02;
     y *= 1.24;
     z *= 0.88;
 
     if (z > 0.05) {
-      // Recessed orbital eye sockets around (|x| ~ 0.34, y ~ 0.16)
-      const eyeDistL = Math.hypot(x + 0.34, y - 0.16);
-      const eyeDistR = Math.hypot(x - 0.34, y - 0.16);
-      const eyeDist = Math.min(eyeDistL, eyeDistR);
-      if (eyeDist < 0.28) {
+      const eyeDist = Math.min(Math.hypot(x + 0.34, y - 0.16), Math.hypot(x - 0.34, y - 0.16));
+      if (eyeDist < 0.28 && !isLowerOnly) {
         const dent = Math.cos((eyeDist / 0.28) * (Math.PI / 2)) * 0.14;
         z -= dent;
       }
 
-      // Sculpted brow ridge above eyes
-      if (y > 0.22 && y < 0.44 && Math.abs(x) < 0.65) {
+      if (y > 0.22 && y < 0.44 && Math.abs(x) < 0.65 && !isLowerOnly) {
         const browFactor = Math.sin(((y - 0.22) / 0.22) * Math.PI) * (1 - Math.abs(x) / 0.65);
         z += browFactor * 0.12;
       }
 
-      // Pronounced nose bridge / snout
       if (Math.abs(x) < 0.22 && y > -0.22 && y < 0.26) {
         const nx = 1 - Math.abs(x) / 0.22;
         const ny = y > -0.1 ? 1 - Math.abs(y - 0.02) / 0.24 : 0.5;
-        const nosePush = f.hasSnout ? 0.34 : f.silhouette === 'iron-helm' ? 0.1 : 0.18;
+        const nosePush = f.hasSnout ? 0.32 : 0.18;
         z += nx * Math.max(0, ny) * nosePush;
       }
 
-      // Zygomatic cheekbone bevels
       const cheekDist = Math.min(Math.hypot(x + 0.52, y + 0.04), Math.hypot(x - 0.52, y + 0.04));
       if (cheekDist < 0.32) {
-        z += (1 - cheekDist / 0.32) * 0.09;
-      }
-
-      // Angular armor bevels for helmets
-      if (f.silhouette === 'iron-helm' || f.silhouette === 'armored-helm' || f.silhouette === 'robot-chassis') {
-        if (Math.abs(x) > 0.55 && y < 0.2) {
-          z -= 0.06;
-        }
+        z += (1 - cheekDist / 0.32) * 0.08;
       }
     }
 
@@ -142,230 +143,319 @@ function buildAnatomicalShellGeometry(mask: MaskDefinition): THREE.BufferGeometr
 }
 
 /**
- * Builds sculpted Spider-Man / Deadpool expressive superhero eye frame & animated shutter lens.
+ * Builds Venetian / King sculpted domino upper mask with real open eye cutouts so
+ * the user's real eyes show cleanly through on live camera.
  */
-function buildSuperheroLensEye(
+function buildVenetianDominoMask(
+  isRoyal: boolean,
+  primaryMat: THREE.Material,
+  goldMat: THREE.Material
+): THREE.Group {
+  const grp = new THREE.Group();
+
+  const outer = new THREE.Shape();
+  outer.moveTo(-0.78, 0.04);
+  outer.quadraticCurveTo(-0.74, 0.44, -0.34, 0.48);
+  outer.quadraticCurveTo(0, 0.58, 0.34, 0.48);
+  outer.quadraticCurveTo(0.74, 0.44, 0.78, 0.04);
+  outer.quadraticCurveTo(0.68, -0.18, 0.3, -0.14);
+  outer.quadraticCurveTo(0, -0.28, -0.3, -0.14);
+  outer.quadraticCurveTo(-0.68, -0.18, -0.78, 0.04);
+
+  [-1, 1].forEach((dir) => {
+    const hole = new THREE.Path();
+    hole.moveTo(dir * 0.14, 0.12);
+    hole.quadraticCurveTo(dir * 0.34, 0.29, dir * 0.56, 0.15);
+    hole.quadraticCurveTo(dir * 0.35, -0.02, dir * 0.14, 0.12);
+    outer.holes.push(hole);
+  });
+
+  const maskGeo = new THREE.ExtrudeGeometry(outer, {
+    depth: 0.05,
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.016,
+    bevelSegments: 3,
+  });
+  curveGeometryToFace(maskGeo, 0.52, 0.08);
+  const mesh = new THREE.Mesh(maskGeo, primaryMat);
+  mesh.position.set(0, 0.05, 0.88);
+  grp.add(mesh);
+
+  // Sculpted forehead crown crest filigree + eye bezel trims
+  const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 1), goldMat);
+  crest.scale.set(0.9, 1.55, 0.5);
+  crest.position.set(0, 0.46, 0.92);
+  grp.add(crest);
+
+  if (isRoyal) {
+    [-1, 1].forEach((dir) => {
+      const eyeTrim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.018, 10, 24), goldMat);
+      eyeTrim.scale.set(1.08, 0.68, 0.6);
+      eyeTrim.position.set(dir * 0.35, 0.17, 0.85);
+      eyeTrim.rotation.y = dir * 0.24;
+      grp.add(eyeTrim);
+    });
+
+    // Delicate layered white temple feather plumes on viewer-left side (-X)
+    const featherMat = primaryMat;
+    for (let fIdx = 0; fIdx < 4; fIdx++) {
+      const fGeo = new THREE.ConeGeometry(0.11, 0.82 - fIdx * 0.1, 8);
+      fGeo.scale(0.85, 1, 0.18);
+      const feather = new THREE.Mesh(fGeo, featherMat);
+      feather.position.set(-0.78 - fIdx * 0.04, 0.42 + fIdx * 0.09, 0.52 - fIdx * 0.05);
+      feather.rotation.z = 0.48 + fIdx * 0.14;
+      feather.rotation.y = -0.3;
+      grp.add(feather);
+    }
+  }
+
+  return grp;
+}
+
+/**
+ * Builds royal jeweled gold crown with pointed peaks, ruby & emerald gems.
+ */
+function buildRoyalCrown(goldMat: THREE.Material, allMats: THREE.Material[]): THREE.Group {
+  const crown = new THREE.Group();
+  const baseBand = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.78, 0.18, 32, 1, true), goldMat);
+  crown.add(baseBand);
+
+  const rubyMat = makePhysicalMat('#dc2626', { metalness: 0.2, roughness: 0.08, clearcoat: 1, emissive: '#991b1b', emissiveIntensity: 0.4 });
+  const emeraldMat = makePhysicalMat('#10b981', { metalness: 0.2, roughness: 0.08, clearcoat: 1, emissive: '#065f46', emissiveIntensity: 0.35 });
+  allMats.push(rubyMat, emeraldMat);
+
+  const numPeaks = 8;
+  for (let i = 0; i < numPeaks; i++) {
+    const ang = (i / numPeaks) * Math.PI * 2;
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.44, 6), goldMat);
+    peak.position.set(Math.sin(ang) * 0.8, 0.28, Math.cos(ang) * 0.78);
+    peak.rotation.x = Math.cos(ang) * 0.14;
+    peak.rotation.z = -Math.sin(ang) * 0.14;
+    crown.add(peak);
+
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), goldMat);
+    orb.position.set(Math.sin(ang) * 0.83, 0.51, Math.cos(ang) * 0.81);
+    crown.add(orb);
+
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), i % 2 === 0 ? rubyMat : emeraldMat);
+    gem.position.set(Math.sin(ang) * 0.81, 0.01, Math.cos(ang) * 0.8);
+    crown.add(gem);
+  }
+
+  crown.position.set(0, 0.96, 0.04);
+  crown.rotation.x = 0.08;
+  return crown;
+}
+
+/**
+ * Builds dark hooded fabric frame overarching forehead and sides (Ninja & Mystery).
+ */
+function buildStealthHood(hoodMat: THREE.Material): THREE.Group {
+  const hood = new THREE.Group();
+  const topArch = new THREE.Mesh(
+    new THREE.SphereGeometry(1.16, 36, 24, -Math.PI * 0.15, Math.PI * 1.3, 0, Math.PI * 0.54),
+    hoodMat
+  );
+  topArch.scale.set(1.06, 1.28, 1.02);
+  topArch.position.set(0, 0.14, -0.08);
+  hood.add(topArch);
+
+  [-1, 1].forEach((dir) => {
+    const drape = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.45, 14), hoodMat);
+    drape.scale.set(0.65, 1, 1.15);
+    drape.position.set(dir * 0.95, -0.08, 0.14);
+    drape.rotation.z = dir * 0.12;
+    hood.add(drape);
+  });
+
+  return hood;
+}
+
+/**
+ * Builds Spider-Man expressive shutter lens or glowing neon X-eye rig.
+ */
+function buildMaskEyeRig(
   side: -1 | 1,
   mask: MaskDefinition,
   emissiveMats: THREE.MeshStandardMaterial[],
   allMats: THREE.Material[]
 ) {
   const f = mask.features;
-  const isVenom = f.silhouette === 'venom-symbiote';
-  const isIron = f.silhouette === 'iron-helm' || mask.eyeAnimation.mode === 'iron-slit';
-  const isPanther = mask.eyeAnimation.mode === 'panther-glow';
-
   const pivot = new THREE.Group();
+  const pupilGroup = new THREE.Group();
+  const dummyGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+  const dummyMat = new THREE.MeshBasicMaterial({ visible: false });
+  allMats.push(dummyMat);
+  const upperLid = new THREE.Mesh(dummyGeo, dummyMat);
+  const lowerLid = new THREE.Mesh(dummyGeo, dummyMat);
 
-  // Outer sculpted teardrop/angular eye shape
-  const frameShape = new THREE.Shape();
-  if (isIron) {
-    frameShape.moveTo(-0.22, -0.02);
-    frameShape.lineTo(-0.14, 0.06);
-    frameShape.lineTo(0.18, 0.08);
-    frameShape.lineTo(0.22, -0.01);
-    frameShape.lineTo(0.14, -0.06);
-    frameShape.lineTo(-0.16, -0.06);
-    frameShape.closePath();
-  } else if (isVenom) {
-    frameShape.moveTo(-0.24 * side, -0.08);
-    frameShape.quadraticCurveTo(-0.12 * side, 0.16, 0.24 * side, 0.24);
-    frameShape.quadraticCurveTo(0.14 * side, 0.02, 0.2 * side, -0.1);
-    frameShape.quadraticCurveTo(0, -0.14, -0.24 * side, -0.08);
-  } else if (isPanther) {
-    frameShape.moveTo(-0.21 * side, -0.03);
-    frameShape.lineTo(-0.08 * side, 0.08);
-    frameShape.lineTo(0.22 * side, 0.11);
-    frameShape.lineTo(0.16 * side, -0.05);
-    frameShape.lineTo(-0.12 * side, -0.07);
-    frameShape.closePath();
-  } else {
-    // Classic Spider-Man / Deadpool expressive almond-teardrop lens
-    frameShape.moveTo(-0.22 * side, -0.04);
-    frameShape.quadraticCurveTo(-0.08 * side, 0.16, 0.23 * side, 0.15);
-    frameShape.quadraticCurveTo(0.18 * side, -0.11, -0.06 * side, -0.12);
-    frameShape.quadraticCurveTo(-0.18 * side, -0.11, -0.22 * side, -0.04);
+  // Open-eye cutout masks keep the center unobstructed so user's real eyes remain live!
+  if (f.openEyes) {
+    if (f.silhouette === 'cyber-half') {
+      const glowFrameMat = makePhysicalMat(f.accentColor, {
+        emissive: f.glowColor,
+        emissiveIntensity: 1.45,
+        roughness: 0.15,
+      });
+      emissiveMats.push(glowFrameMat);
+      allMats.push(glowFrameMat);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.022, 10, 24), glowFrameMat);
+      rim.scale.set(1.2, 0.68, 0.6);
+      pivot.add(rim);
+    } else if (f.silhouette === 'cool-bandana') {
+      const lensMat = makePhysicalMat('#09090d', {
+        metalness: 0.6,
+        roughness: 0.06,
+        clearcoat: 1.0,
+        opacity: 0.92,
+      });
+      const frameMat = makePhysicalMat('#d4af37', {
+        metalness: 0.92,
+        roughness: 0.18,
+      });
+      allMats.push(lensMat, frameMat);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.24, 24), lensMat);
+      lens.scale.set(1.18, 0.88, 1);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.016, 10, 28), frameMat);
+      rim.scale.set(1.18, 0.88, 0.5);
+      pivot.add(lens, rim);
+    }
+    pivot.add(pupilGroup, upperLid, lowerLid);
+    return { pivot, pupilGroup, upperLid, lowerLid };
   }
 
-  // Dark outer rubber/carbon bezel
-  const bezelGeo = new THREE.ExtrudeGeometry(frameShape, {
-    depth: 0.045,
-    bevelEnabled: true,
-    bevelThickness: 0.015,
-    bevelSize: 0.018,
-    bevelSegments: 3,
-  });
-  const bezelMat = makePhysicalMat(isIron ? '#111116' : '#09090d', {
-    metalness: 0.45,
-    roughness: 0.28,
-    clearcoat: 0.5,
-  });
-  allMats.push(bezelMat);
-  const bezelMesh = new THREE.Mesh(bezelGeo, bezelMat);
-  bezelMesh.position.z = -0.02;
-  pivot.add(bezelMesh);
+  // Glowing Neon X-Eyes (LED Mask & Mystery Mask)
+  if (f.silhouette === 'led-purge' || f.silhouette === 'mystery-hood') {
+    const xMat = makePhysicalMat(f.eyeColor, {
+      emissive: f.glowColor,
+      emissiveIntensity: 1.8,
+      roughness: 0.1,
+    });
+    emissiveMats.push(xMat);
+    allMats.push(xMat);
 
-  // Inner luminous / white tactical lens
-  const lensGeo = new THREE.ExtrudeGeometry(frameShape, {
-    depth: 0.025,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 2,
-  });
-  lensGeo.scale(0.8, 0.78, 1);
+    const barGeo = new THREE.BoxGeometry(0.32, 0.042, 0.04);
+    const bar1 = new THREE.Mesh(barGeo, xMat);
+    bar1.rotation.z = Math.PI * 0.25;
+    const bar2 = new THREE.Mesh(barGeo, xMat);
+    bar2.rotation.z = -Math.PI * 0.25;
+    pivot.add(bar1, bar2, pupilGroup, upperLid, lowerLid);
+    return { pivot, pupilGroup, upperLid, lowerLid };
+  }
 
-  const isGlowing = mask.eyeAnimation.glowResponsive;
-  const lensMat = makePhysicalMat(f.eyeColor, {
-    metalness: isGlowing ? 0.15 : 0.08,
-    roughness: isGlowing ? 0.12 : 0.22,
-    clearcoat: 0.85,
-    emissive: f.glowColor,
-    emissiveIntensity: isGlowing ? 1.35 : 0.28,
-  });
-  emissiveMats.push(lensMat);
-  allMats.push(lensMat);
+  // Spider-Man Expressive Lenses
+  if (mask.eyeAnimation.mode === 'spider-lens') {
+    const frameShape = new THREE.Shape();
+    frameShape.moveTo(-0.22 * side, -0.04);
+    frameShape.quadraticCurveTo(-0.08 * side, 0.17, 0.23 * side, 0.16);
+    frameShape.quadraticCurveTo(0.18 * side, -0.12, -0.06 * side, -0.13);
+    frameShape.quadraticCurveTo(-0.18 * side, -0.12, -0.22 * side, -0.04);
 
-  const lensMesh = new THREE.Mesh(lensGeo, lensMat);
-  lensMesh.position.z = 0.015;
-  pivot.add(lensMesh);
+    const bezelGeo = new THREE.ExtrudeGeometry(frameShape, {
+      depth: 0.045,
+      bevelEnabled: true,
+      bevelThickness: 0.016,
+      bevelSize: 0.02,
+      bevelSegments: 3,
+    });
+    const bezelMat = makePhysicalMat('#09090d', { metalness: 0.4, roughness: 0.28, clearcoat: 0.5 });
+    allMats.push(bezelMat);
+    const bezelMesh = new THREE.Mesh(bezelGeo, bezelMat);
+    bezelMesh.position.z = -0.02;
+    pivot.add(bezelMesh);
 
-  // Subtle iris / pupil dot inside lens for pupil gaze tracking
-  const pupilGroup = new THREE.Group();
-  pupilGroup.position.z = 0.052;
-  const pupilMat = makePhysicalMat(isGlowing ? '#ffffff' : '#0f172a', {
-    roughness: 0.15,
-    emissive: isGlowing ? '#ffffff' : undefined,
-    emissiveIntensity: isGlowing ? 0.8 : 0,
-    opacity: isVenom || f.silhouette === 'spider-cowl' || f.silhouette === 'deadpool-cowl' ? 0.18 : 0.82,
-  });
-  allMats.push(pupilMat);
-  const pupilDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(isIron ? 0.032 : 0.045, 20),
-    pupilMat
-  );
-  pupilGroup.add(pupilDisc);
-  pivot.add(pupilGroup);
+    const lensGeo = new THREE.ExtrudeGeometry(frameShape, {
+      depth: 0.025,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+    });
+    lensGeo.scale(0.8, 0.78, 1);
+    const lensMat = makePhysicalMat(f.eyeColor, {
+      metalness: 0.06,
+      roughness: 0.2,
+      clearcoat: 0.85,
+      emissive: f.glowColor,
+      emissiveIntensity: 0.25,
+    });
+    emissiveMats.push(lensMat);
+    allMats.push(lensMat);
+    const lensMesh = new THREE.Mesh(lensGeo, lensMat);
+    lensMesh.position.z = 0.015;
+    pivot.add(lensMesh);
 
-  // Mechanical shutter / eyelid blades for crisp independent blink & wink!
-  const lidMat = makePhysicalMat(isIron ? f.secondaryColor : '#0b0b10', {
-    metalness: f.metalness * 0.8,
-    roughness: 0.35,
-  });
-  allMats.push(lidMat);
+    const lidMat = makePhysicalMat('#0b0b10', { roughness: 0.35 });
+    allMats.push(lidMat);
+    const lidGeo = new THREE.BoxGeometry(0.48, 0.16, 0.06);
+    const sUpper = new THREE.Mesh(lidGeo, lidMat);
+    sUpper.position.set(0, 0.14, 0.04);
+    sUpper.scale.y = 0.02;
+    const sLower = new THREE.Mesh(lidGeo, lidMat);
+    sLower.position.set(0, -0.12, 0.04);
+    sLower.scale.y = 0.02;
+    pivot.add(pupilGroup, sUpper, sLower);
+    return { pivot, pupilGroup, upperLid: sUpper, lowerLid: sLower };
+  }
 
-  const lidGeo = new THREE.BoxGeometry(0.46, 0.16, 0.06);
-  const upperLid = new THREE.Mesh(lidGeo, lidMat);
-  upperLid.position.set(0, 0.14, 0.04);
-  upperLid.scale.y = 0.02; // open
-
-  const lowerLid = new THREE.Mesh(lidGeo, lidMat);
-  lowerLid.position.set(0, -0.12, 0.04);
-  lowerLid.scale.y = 0.02; // open
-
-  pivot.add(upperLid, lowerLid);
-
-  return { pivot, pupilGroup, upperLid, lowerLid };
-}
-
-/**
- * Builds realistic recessed cornea-clearcoat anatomical eyes for Anime, Animals, Robots & Horror.
- */
-function buildRealisticOrbitalEye(
-  mask: MaskDefinition,
-  emissiveMats: THREE.MeshStandardMaterial[],
-  allMats: THREE.Material[]
-) {
-  const f = mask.features;
-  const isPredator = mask.eyeAnimation.mode === 'predator-slit';
-  const isAnime = mask.eyeAnimation.mode === 'anime-iris';
-  const isCyber = mask.eyeAnimation.mode === 'cyber-aperture';
-
-  const pivot = new THREE.Group();
-  const radius = isAnime ? 0.2 : 0.175;
-
-  // Sclera / dark socket
-  const scleraColor = isCyber || f.silhouette === 'skull-cranium' ? '#09090d' : '#f1f5f9';
-  const scleraMat = makePhysicalMat(scleraColor, {
+  // Realistic Orbital Eyes (Lion, Fox, Skull, Demon, Anonymous, Joker)
+  const radius = f.silhouette === 'fox-kitsune' || f.silhouette === 'joker-clown' ? 0.17 : 0.18;
+  const isDarkSocket = f.silhouette === 'skull-cranium' || f.silhouette === 'fox-kitsune' || f.silhouette === 'anonymous-guy';
+  const scleraMat = makePhysicalMat(isDarkSocket ? '#09090d' : '#f1f5f9', {
     roughness: 0.18,
     clearcoat: 0.9,
   });
   allMats.push(scleraMat);
-  const scleraGeo = new THREE.SphereGeometry(radius, 28, 24);
-  scleraGeo.scale(1.12, isAnime ? 1.15 : 0.88, 0.6);
+  const scleraGeo = new THREE.SphereGeometry(radius, 24, 20);
+  scleraGeo.scale(1.12, isDarkSocket ? 0.65 : 0.88, 0.6);
   pivot.add(new THREE.Mesh(scleraGeo, scleraMat));
 
-  // Iris & Pupil Group
-  const pupilGroup = new THREE.Group();
   pupilGroup.position.z = radius * 0.56;
-
   const irisMat = makePhysicalMat(f.eyeColor, {
-    metalness: isCyber ? 0.6 : 0.15,
     roughness: 0.15,
     clearcoat: 1.0,
     emissive: f.glowColor,
-    emissiveIntensity: mask.eyeAnimation.glowResponsive ? 1.1 : 0.45,
+    emissiveIntensity: mask.eyeAnimation.glowResponsive ? 1.15 : 0.35,
   });
   emissiveMats.push(irisMat);
   allMats.push(irisMat);
 
-  const irisGeo = new THREE.SphereGeometry(radius * (isAnime ? 0.65 : 0.56), 24, 24);
-  irisGeo.scale(1, isAnime ? 1.15 : 1, 0.28);
+  const irisGeo = new THREE.SphereGeometry(radius * 0.56, 20, 20);
+  irisGeo.scale(1, 1, 0.28);
   pupilGroup.add(new THREE.Mesh(irisGeo, irisMat));
 
   const pupilMat = makePhysicalMat('#040407', { roughness: 0.1, clearcoat: 1 });
   allMats.push(pupilMat);
-  const pupilGeo = isPredator
-    ? new THREE.BoxGeometry(radius * 0.16, radius * 0.72, 0.03)
-    : isCyber
-      ? new THREE.TorusGeometry(radius * 0.3, 0.018, 12, 24)
-      : new THREE.SphereGeometry(radius * 0.3, 18, 18);
-  if (!isPredator && !isCyber) pupilGeo.scale(1, 1, 0.3);
-  const pupilCore = new THREE.Mesh(pupilGeo, pupilMat);
-  pupilCore.position.z = 0.024;
-  pupilGroup.add(pupilCore);
-
-  // Specular corneal catchlight
-  const catchMat = makePhysicalMat('#ffffff', { emissive: '#ffffff', emissiveIntensity: 1.3 });
-  allMats.push(catchMat);
-  const catchMesh = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.11, 10, 10), catchMat);
-  catchMesh.position.set(radius * 0.18, radius * 0.2, 0.035);
-  pupilGroup.add(catchMesh);
-
+  const isPredator = mask.eyeAnimation.mode === 'predator-slit';
+  const pGeo = isPredator ? new THREE.BoxGeometry(radius * 0.16, radius * 0.72, 0.03) : new THREE.SphereGeometry(radius * 0.3, 14, 14);
+  if (!isPredator) pGeo.scale(1, 1, 0.3);
+  const pCore = new THREE.Mesh(pGeo, pupilMat);
+  pCore.position.z = 0.024;
+  pupilGroup.add(pCore);
   pivot.add(pupilGroup);
 
-  // Contoured eyelids
-  const lidMat = makePhysicalMat(f.primaryColor, {
-    metalness: f.metalness,
-    roughness: f.roughness,
-  });
+  const lidMat = makePhysicalMat(f.primaryColor, { metalness: f.metalness, roughness: f.roughness });
   allMats.push(lidMat);
+  const uGeo = new THREE.SphereGeometry(radius * 1.18, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  uGeo.scale(1.14, 1.1, 0.65);
+  const oUpper = new THREE.Mesh(uGeo, lidMat);
+  oUpper.position.z = 0.015;
+  oUpper.rotation.x = -1.2;
 
-  const upperGeo = new THREE.SphereGeometry(radius * 1.18, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  upperGeo.scale(1.14, 1.1, 0.65);
-  const upperLid = new THREE.Mesh(upperGeo, lidMat);
-  upperLid.position.z = 0.015;
-  upperLid.rotation.x = -1.2;
+  const lGeo = new THREE.SphereGeometry(radius * 1.16, 20, 14, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52);
+  lGeo.scale(1.14, 1.08, 0.64);
+  const oLower = new THREE.Mesh(lGeo, lidMat);
+  oLower.position.z = 0.015;
+  oLower.rotation.x = 1.08;
+  pivot.add(oUpper, oLower);
 
-  const lowerGeo = new THREE.SphereGeometry(radius * 1.16, 24, 16, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52);
-  lowerGeo.scale(1.14, 1.08, 0.64);
-  const lowerLid = new THREE.Mesh(lowerGeo, lidMat);
-  lowerLid.position.z = 0.015;
-  lowerLid.rotation.x = 1.08;
-
-  pivot.add(upperLid, lowerLid);
-
-  // Orbital rim
-  const rimMat = makePhysicalMat(f.accentColor, { metalness: 0.4, roughness: 0.35 });
-  allMats.push(rimMat);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.05, 0.02, 10, 28), rimMat);
-  rim.scale.set(1.12, isAnime ? 1.15 : 0.9, 0.5);
-  rim.position.z = 0.025;
-  pivot.add(rim);
-
-  return { pivot, pupilGroup, upperLid, lowerLid };
+  return { pivot, pupilGroup, upperLid: oUpper, lowerLid: oLower };
 }
 
+/**
+ * Builds the 3D rigged mask mesh for any of the 16 masks in MASK_CATALOG.
+ */
 export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const f = mask.features;
   const root = new THREE.Group();
@@ -386,6 +476,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     map: pbr.map,
     bumpMap: pbr.bumpMap,
     roughnessMap: pbr.roughnessMap,
+    opacity: f.silhouette === 'shiva-divine' ? 0.52 : f.silhouette === 'joker-clown' ? 0.88 : 1.0,
   });
   const secondaryMat = makePhysicalMat(f.secondaryColor, {
     metalness: Math.min(0.95, f.metalness + 0.1),
@@ -395,328 +486,370 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     bumpMap: pbr.bumpMap,
   });
   const accentMat = makePhysicalMat(f.accentColor, {
-    metalness: Math.min(0.95, f.metalness + 0.25),
-    roughness: 0.26,
-    clearcoat: 0.45,
+    metalness: Math.min(0.95, f.metalness + 0.2),
+    roughness: 0.24,
+    clearcoat: 0.5,
   });
   const glowMat = makePhysicalMat(f.accentColor, {
-    metalness: 0.3,
-    roughness: 0.2,
+    metalness: 0.25,
+    roughness: 0.18,
     emissive: f.glowColor,
-    emissiveIntensity: 0.85,
+    emissiveIntensity: 1.3,
   });
 
   tintableMaterials.push(primaryMat);
   emissiveMaterials.push(glowMat);
   allMaterials.push(primaryMat, secondaryMat, accentMat, glowMat);
 
-  // 1. Sculpted Anatomical Full-Face Cowl / Helmet Shell (already centered on +Z)
-  const shellGeo = buildAnatomicalShellGeometry(mask);
-  const shellMesh = new THREE.Mesh(shellGeo, primaryMat);
-  shellMesh.position.set(0, f.silhouette === 'shinobi-mask' ? -0.1 : 0.02, 0.0);
-  headGroup.add(shellMesh);
+  // 1. Primary Shell Construction (Skipped for open-face Warrior/Royal where custom sculpted half-masks apply)
+  const skipBaseShell = f.silhouette === 'warrior-helm' || f.silhouette === 'royal-venetian';
+  if (!skipBaseShell) {
+    const shellMat = f.silhouette === 'king-royal' ? secondaryMat : primaryMat;
+    const shellGeo = buildAnatomicalShellGeometry(mask);
+    const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    shellMesh.position.set(0, 0.02, 0);
+    headGroup.add(shellMesh);
+  }
 
-  // 2. Character-Specific Hero Armor / Mask Layering
-  if (f.silhouette === 'iron-helm') {
-    // Iconic sculpted metallic gold faceplate over crimson helmet
-    const plateShape = new THREE.Shape();
-    plateShape.moveTo(-0.56, 0.42);
-    plateShape.lineTo(-0.22, 0.52);
-    plateShape.lineTo(0.22, 0.52);
-    plateShape.lineTo(0.56, 0.42);
-    plateShape.lineTo(0.62, 0.02);
-    plateShape.lineTo(0.46, -0.58);
-    plateShape.lineTo(0.22, -0.82);
-    plateShape.lineTo(-0.22, -0.82);
-    plateShape.lineTo(-0.46, -0.58);
-    plateShape.lineTo(-0.62, 0.02);
-    plateShape.closePath();
-
-    const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
-      depth: 0.14,
-      bevelEnabled: true,
-      bevelThickness: 0.06,
-      bevelSize: 0.04,
-      bevelSegments: 4,
+  // 2. Bespoke 3D Features per Mask
+  if (f.silhouette === 'king-royal') {
+    const goldMat = makePhysicalMat('#eab308', {
+      metalness: 0.92,
+      roughness: 0.18,
+      clearcoat: 0.85,
+      map: pbr.map,
+      bumpMap: pbr.bumpMap,
     });
-    // Curve faceplate slightly around face cylinder
-    const pPos = plateGeo.attributes.position;
-    for (let i = 0; i < pPos.count; i++) {
-      const px = pPos.getX(i);
-      const py = pPos.getY(i);
-      const pz = pPos.getZ(i);
-      const curveZ = -px * px * 0.36 - Math.max(0, py - 0.15) * 0.12;
-      pPos.setZ(i, pz + curveZ);
+    allMaterials.push(goldMat);
+    headGroup.add(buildVenetianDominoMask(false, goldMat, goldMat));
+    headGroup.add(buildRoyalCrown(goldMat, allMaterials));
+  } else if (f.silhouette === 'royal-venetian') {
+    const goldMat = makePhysicalMat('#d4af37', { metalness: 0.92, roughness: 0.18, clearcoat: 0.85 });
+    allMaterials.push(goldMat);
+    headGroup.add(buildVenetianDominoMask(true, primaryMat, goldMat));
+  } else if (f.silhouette === 'ninja-hood') {
+    headGroup.add(buildStealthHood(primaryMat));
+  } else if (f.silhouette === 'mystery-hood') {
+    const hoodMat = makePhysicalMat('#111827', { metalness: 0.15, roughness: 0.78 });
+    allMaterials.push(hoodMat);
+    headGroup.add(buildStealthHood(hoodMat));
+    // Glowing purple jagged neon grin
+    for (let z = -3; z <= 3; z++) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.04), glowMat);
+      seg.position.set(z * 0.095, -0.34 + Math.abs(z) * 0.028, 0.82 - Math.abs(z) * 0.04);
+      seg.rotation.z = (z % 2 === 0 ? 1 : -1) * 0.45;
+      headGroup.add(seg);
     }
-    plateGeo.computeVertexNormals();
-    const faceplate = new THREE.Mesh(plateGeo, secondaryMat);
-    faceplate.position.set(0, 0.08, 0.72);
-    headGroup.add(faceplate);
-  } else if (f.silhouette === 'spider-cowl') {
-    // Sleek contoured cobalt neck/jawline collar wings that hug the lower cowl seamlessly
+  } else if (f.silhouette === 'cyber-half') {
+    // 6 bright cyan glowing angled neon respirator fins on lower mask
     [-1, 1].forEach((dir) => {
-      const sideGeo = new THREE.SphereGeometry(
-        1.015,
-        20,
-        20,
-        dir < 0 ? -Math.PI * 0.08 : Math.PI * 0.88,
-        Math.PI * 0.2,
-        Math.PI * 0.42,
-        Math.PI * 0.46
-      );
-      sideGeo.scale(1.02, 1.24, 0.88);
-      const sideMesh = new THREE.Mesh(sideGeo, secondaryMat);
-      sideMesh.position.set(0, 0.02, 0.0);
-      headGroup.add(sideMesh);
+      for (let r = 0; r < 3; r++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34 - r * 0.05, 0.06), glowMat);
+        rib.position.set(dir * (0.12 + r * 0.14), -0.32 + r * 0.03, 0.84 - r * 0.06);
+        rib.rotation.z = dir * -0.18;
+        headGroup.add(rib);
+      }
     });
-  } else if (f.silhouette === 'deadpool-cowl') {
-    // Iconic sculpted dark charcoal eye patches wrapping each eye
-    [-1, 1].forEach((dir) => {
-      const patchGeo = new THREE.SphereGeometry(0.32, 20, 16);
-      patchGeo.scale(0.95, 1.45, 0.35);
-      const patch = new THREE.Mesh(patchGeo, secondaryMat);
-      patch.position.set(dir * 0.34, 0.18, 0.76);
-      patch.rotation.z = dir * -0.22;
-      patch.rotation.y = dir * 0.25;
-      headGroup.add(patch);
-    });
-  } else if (f.silhouette === 'panther-cowl') {
-    // Silver vibranium brow crest & cheekbone trim lines
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.1), accentMat);
-    crest.position.set(0, 0.56, 0.74);
-    crest.rotation.x = -0.35;
-    headGroup.add(crest);
-    [-1, 1].forEach((dir) => {
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.03, 0.06), f.hasCircuitGlow ? glowMat : accentMat);
-      trim.position.set(dir * 0.46, 0.02, 0.74);
-      trim.rotation.z = dir * 0.28;
-      trim.rotation.y = dir * 0.38;
-      headGroup.add(trim);
-    });
-  } else if (f.silhouette === 'samurai-kabuto') {
-    // Kabuto flared helmet brim + golden crescent maedate crest
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.24, 0.28, 32, 1, true, Math.PI * 0.6, Math.PI * 0.8), secondaryMat);
-    brim.position.set(0, 0.65, -0.04);
-    brim.rotation.x = -0.18;
-    headGroup.add(brim);
+  } else if (f.silhouette === 'cool-bandana') {
+    // Gold nose bridge connecting aviator sunglasses
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.04), secondaryMat);
+    bridge.position.set(0, 0.22, 0.86);
+    const browBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.02, 0.04), secondaryMat);
+    browBar.position.set(0, 0.3, 0.86);
+    headGroup.add(bridge, browBar);
+  } else if (f.silhouette === 'led-purge') {
+    // Glowing cyan stitched smile
+    for (let s = -3; s <= 3; s++) {
+      const stitch = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.12, 0.04), glowMat);
+      stitch.position.set(s * 0.1, -0.36 + Math.abs(s) * 0.025, 0.82 - Math.abs(s) * 0.045);
+      stitch.rotation.z = s * 0.08;
+      headGroup.add(stitch);
+    }
+    const mouthArc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.018, 8, 24, Math.PI * 0.72), glowMat);
+    mouthArc.position.set(0, -0.12, 0.74);
+    mouthArc.rotation.z = Math.PI * 1.14;
+    headGroup.add(mouthArc);
+  } else if (f.silhouette === 'shiva-divine') {
+    // Three sacred white Tripundra stripes on forehead + red center tilak
+    const whiteMat = makePhysicalMat('#ffffff', { roughness: 0.5, emissive: '#e2e8f0', emissiveIntensity: 0.25 });
+    const tilakMat = makePhysicalMat('#dc2626', { roughness: 0.3, emissive: '#b91c1c', emissiveIntensity: 0.3 });
+    const moonMat = makePhysicalMat('#fbbf24', { metalness: 0.7, roughness: 0.18, emissive: '#f59e0b', emissiveIntensity: 0.6 });
+    allMaterials.push(whiteMat, tilakMat, moonMat);
 
-    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 10, 28, Math.PI * 1.1), accentMat);
-    crescent.position.set(0, 0.96, 0.68);
-    crescent.rotation.z = -Math.PI * 0.05;
-    headGroup.add(crescent);
-  } else if (f.silhouette === 'shinobi-mask') {
-    // Brushed metal forehead plate headband
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.96, 0.18, 28, 1, true, -Math.PI * 0.42, Math.PI * 0.84), secondaryMat);
-    band.position.set(0, 0.58, 0.02);
-    headGroup.add(band);
+    for (let s = 0; s < 3; s++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.036, 0.05), whiteMat);
+      curveGeometryToFace(bar.geometry, 0.45, 0);
+      bar.position.set(0, 0.54 + s * 0.075, 0.76 - s * 0.03);
+      headGroup.add(bar);
+    }
+    const tilak = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 12), tilakMat);
+    tilak.scale.set(0.8, 1.3, 0.5);
+    tilak.position.set(0, 0.61, 0.8);
+    headGroup.add(tilak);
+
+    // Radiant golden crescent moon on upper temple
+    const moon = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.055, 12, 28, Math.PI * 1.25), moonMat);
+    moon.position.set(-0.74, 0.92, 0.18);
+    moon.rotation.z = 0.65;
+    headGroup.add(moon);
+
+    // Ornate golden circular kundal earrings
+    [-1, 1].forEach((dir) => {
+      const kundal = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.032, 10, 24), moonMat);
+      kundal.position.set(dir * 0.98, -0.22, 0.05);
+      kundal.rotation.y = Math.PI * 0.35 * dir;
+      headGroup.add(kundal);
+    });
+  } else if (f.silhouette === 'warrior-helm') {
+    // Bronze engraved browplate + nose guard + sculpted gladiator cheekplates (open eyes & mouth)
+    const browShape = new THREE.Shape();
+    browShape.moveTo(-0.82, 0.34);
+    browShape.quadraticCurveTo(-0.35, 0.58, 0, 0.68);
+    browShape.quadraticCurveTo(0.35, 0.58, 0.82, 0.34);
+    browShape.lineTo(0.76, 0.22);
+    browShape.quadraticCurveTo(0.36, 0.34, 0.1, 0.26);
+    browShape.lineTo(0.07, -0.18);
+    browShape.lineTo(-0.07, -0.18);
+    browShape.lineTo(-0.1, 0.26);
+    browShape.quadraticCurveTo(-0.36, 0.34, -0.76, 0.22);
+    browShape.closePath();
+
+    const browGeo = new THREE.ExtrudeGeometry(browShape, {
+      depth: 0.08,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.02,
+      bevelSegments: 3,
+    });
+    curveGeometryToFace(browGeo, 0.45, 0.06);
+    const browMesh = new THREE.Mesh(browGeo, primaryMat);
+    browMesh.position.set(0, 0.08, 0.86);
+    headGroup.add(browMesh);
+
+    [-1, 1].forEach((dir) => {
+      const cheekShape = new THREE.Shape();
+      cheekShape.moveTo(dir * 0.3, -0.02);
+      cheekShape.lineTo(dir * 0.78, 0.08);
+      cheekShape.lineTo(dir * 0.72, -0.62);
+      cheekShape.lineTo(dir * 0.34, -0.92);
+      cheekShape.lineTo(dir * 0.22, -0.66);
+      cheekShape.closePath();
+
+      const cGeo = new THREE.ExtrudeGeometry(cheekShape, {
+        depth: 0.07,
+        bevelEnabled: true,
+        bevelThickness: 0.02,
+        bevelSize: 0.015,
+        bevelSegments: 2,
+      });
+      curveGeometryToFace(cGeo, 0.48, 0.05);
+      const cheek = new THREE.Mesh(cGeo, primaryMat);
+      cheek.position.set(0, 0.02, 0.84);
+      headGroup.add(cheek);
+    });
+  } else if (f.silhouette === 'anonymous-guy') {
+    // Sleek black handlebar mustache + pointed goatee
+    [-1, 1].forEach((dir) => {
+      const stache = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 8, 16, Math.PI * 0.8), accentMat);
+      stache.position.set(dir * 0.16, -0.24, 0.82);
+      stache.rotation.z = dir > 0 ? Math.PI * 1.15 : Math.PI * 1.05;
+      headGroup.add(stache);
+    });
+    const goatee = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), accentMat);
+    goatee.scale.set(1, 1, 0.4);
+    goatee.rotation.x = Math.PI;
+    goatee.position.set(0, -0.78, 0.76);
+    headGroup.add(goatee);
+  } else if (f.silhouette === 'joker-clown') {
+    // Blue eye makeup diamonds, red nose bulb, forehead diamond, crimson smile
+    const blueMat = secondaryMat;
+    const redMat = accentMat;
+    [-1, 1].forEach((dir) => {
+      const topTri = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.26, 4), blueMat);
+      topTri.scale.set(1, 1, 0.25);
+      topTri.position.set(dir * 0.35, 0.36, 0.82);
+      const botTri = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 4), blueMat);
+      botTri.scale.set(1, 1, 0.25);
+      botTri.rotation.x = Math.PI;
+      botTri.position.set(dir * 0.35, -0.02, 0.82);
+      headGroup.add(topTri, botTri);
+    });
+    const redNose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 14), redMat);
+    redNose.position.set(0, -0.08, 0.98);
+    const fDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), redMat);
+    fDiamond.scale.set(0.8, 1.3, 0.3);
+    fDiamond.position.set(0, 0.66, 0.8);
+    const jokerSmile = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.048, 10, 24, Math.PI * 0.85), redMat);
+    jokerSmile.position.set(0, -0.26, 0.74);
+    jokerSmile.rotation.z = Math.PI * 1.08;
+    headGroup.add(redNose, fDiamond, jokerSmile);
+  } else if (f.silhouette === 'fox-kitsune') {
+    // Hand-painted crimson swirl cheek & brow markings
+    [-1, 1].forEach((dir) => {
+      const cheekMark = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.026, 8, 18, Math.PI * 0.65), secondaryMat);
+      cheekMark.position.set(dir * 0.42, -0.1, 0.76);
+      cheekMark.rotation.y = dir * 0.4;
+      cheekMark.rotation.z = dir * -0.4;
+      const browMark = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.042, 0.04), secondaryMat);
+      browMark.position.set(dir * 0.28, 0.46, 0.82);
+      browMark.rotation.z = dir * 0.35;
+      headGroup.add(cheekMark, browMark);
+    });
+  } else if (f.silhouette === 'skull-cranium') {
+    // Dark recessed nasal cavity + upper row of bone teeth
+    const nasalMat = accentMat;
+    const nasal = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 4), nasalMat);
+    nasal.scale.set(1, 1, 0.4);
+    nasal.position.set(0, -0.12, 0.94);
+    headGroup.add(nasal);
+
+    const toothMat = makePhysicalMat('#f8fafc', { roughness: 0.25 });
+    allMaterials.push(toothMat);
+    for (let t = -3; t <= 3; t++) {
+      const ang = (t / 3) * 0.55;
+      const uTooth = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.1, 0.05), toothMat);
+      uTooth.position.set(Math.sin(ang) * 0.28, -0.38, 0.54 + Math.cos(ang) * 0.36);
+      uTooth.rotation.y = ang;
+      headGroup.add(uTooth);
+    }
   }
 
-  if (f.hasVisorShield) {
-    const shieldMat = makePhysicalMat(f.accentColor, {
-      metalness: 0.3,
-      roughness: 0.08,
-      clearcoat: 1,
-      emissive: f.glowColor,
-      emissiveIntensity: 0.45,
-      opacity: 0.34,
-    });
-    allMaterials.push(shieldMat);
-    emissiveMaterials.push(shieldMat);
-    const shield = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 0.92, 0.32, 32, 1, true, -Math.PI * 0.38, Math.PI * 0.76),
-      shieldMat
-    );
-    shield.position.set(0, 0.18, 0.06);
-    headGroup.add(shield);
-  }
-
-  // 3. Sculpted Ears, Horns, Antlers & Wing Crests
+  // 3. Ears / Mane / Horns
   let leftEar: THREE.Group | undefined;
   let rightEar: THREE.Group | undefined;
   if (f.ears && f.ears !== 'none') {
     leftEar = new THREE.Group();
     rightEar = new THREE.Group();
-
-    if (f.ears === 'bat-pointed') {
-      const earGeo = new THREE.ConeGeometry(0.14, 0.78, 4);
-      earGeo.scale(0.6, 1, 1.3);
+    if (f.ears === 'lion-mane') {
+      const tuftGeo = new THREE.ConeGeometry(0.32, 0.78, 8);
+      for (let ring = 0; ring < 2; ring++) {
+        const count = ring === 0 ? 18 : 14;
+        const r = ring === 0 ? 1.04 : 1.18;
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + ring * 0.18;
+          const tuft = new THREE.Mesh(tuftGeo, i % 2 === 0 ? primaryMat : accentMat);
+          tuft.position.set(Math.cos(ang) * r, Math.sin(ang) * (r * 1.08) + 0.04, -0.1 - ring * 0.14);
+          tuft.rotation.z = ang - Math.PI / 2;
+          headGroup.add(tuft);
+        }
+      }
+    } else if (f.ears === 'cat-pointed') {
+      const earGeo = new THREE.ConeGeometry(0.22, 0.56, 8);
+      earGeo.scale(1, 1, 0.55);
       const l = new THREE.Mesh(earGeo, primaryMat);
       const r = new THREE.Mesh(earGeo, primaryMat);
+      const innerGeo = new THREE.ConeGeometry(0.12, 0.38, 6);
+      innerGeo.scale(1, 1, 0.4);
+      const li = new THREE.Mesh(innerGeo, secondaryMat);
+      li.position.z = 0.06;
+      const ri = new THREE.Mesh(innerGeo, secondaryMat);
+      ri.position.z = 0.06;
+      leftEar.add(l, li);
+      rightEar.add(r, ri);
+      leftEar.position.set(-0.58, 0.98, 0.08);
+      leftEar.rotation.z = 0.28;
+      rightEar.position.set(0.58, 0.98, 0.08);
+      rightEar.rotation.z = -0.28;
+    } else if (f.ears === 'oni-horns') {
+      const hornGeo = new THREE.ConeGeometry(0.14, 0.82, 12);
+      const hornMat = makePhysicalMat('#dc2626', { roughness: 0.28, clearcoat: 0.7 });
+      allMaterials.push(hornMat);
+      const l = new THREE.Mesh(hornGeo, hornMat);
+      l.rotation.z = 0.45;
+      l.rotation.x = -0.2;
+      const r = new THREE.Mesh(hornGeo, hornMat);
+      r.rotation.z = -0.45;
+      r.rotation.x = -0.2;
       leftEar.add(l);
       rightEar.add(r);
-      leftEar.position.set(-0.62, 1.05, 0.02);
-      leftEar.rotation.z = 0.08;
-      rightEar.position.set(0.62, 1.05, 0.02);
-      rightEar.rotation.z = -0.08;
-    } else if (f.ears === 'panther-short' || f.ears === 'cat-pointed' || f.ears === 'wolf-pointed') {
-      const h = f.ears === 'panther-short' ? 0.34 : f.ears === 'wolf-pointed' ? 0.62 : 0.48;
-      const earGeo = new THREE.ConeGeometry(0.19, h, 8);
-      earGeo.scale(1, 1, 0.6);
-      leftEar.add(new THREE.Mesh(earGeo, primaryMat));
-      rightEar.add(new THREE.Mesh(earGeo, primaryMat));
-      leftEar.position.set(-0.64, 0.94, 0.04);
-      leftEar.rotation.z = 0.32;
-      rightEar.position.set(0.64, 0.94, 0.04);
-      rightEar.rotation.z = -0.32;
-    } else if (f.ears === 'lion-mane') {
-      // Sculpted layered fur mane collar around cranium
-      const tuftGeo = new THREE.ConeGeometry(0.28, 0.72, 7);
-      for (let i = 0; i < 18; i++) {
-        const ang = (i / 18) * Math.PI * 2;
-        const tuft = new THREE.Mesh(tuftGeo, i % 2 === 0 ? primaryMat : accentMat);
-        tuft.position.set(Math.cos(ang) * 1.02, Math.sin(ang) * 1.12 + 0.04, -0.08);
-        tuft.rotation.z = ang - Math.PI / 2;
-        headGroup.add(tuft);
-      }
-    } else if (f.ears === 'oni-horns' || f.ears === 'dragon-horns') {
-      const hornGeo = new THREE.ConeGeometry(0.13, 0.76, 12);
-      const l = new THREE.Mesh(hornGeo, accentMat);
-      l.rotation.z = 0.52;
-      l.rotation.x = -0.22;
-      const r = new THREE.Mesh(hornGeo, accentMat);
-      r.rotation.z = -0.52;
-      r.rotation.x = -0.22;
-      leftEar.add(l);
-      rightEar.add(r);
-      leftEar.position.set(-0.56, 0.98, 0.14);
-      rightEar.position.set(0.56, 0.98, 0.14);
-    } else if (f.ears === 'antlers') {
-      const branchGeo = new THREE.CylinderGeometry(0.035, 0.06, 0.85, 8);
-      leftEar.add(new THREE.Mesh(branchGeo, secondaryMat));
-      rightEar.add(new THREE.Mesh(branchGeo, secondaryMat));
-      leftEar.position.set(-0.58, 1.08, 0.04);
-      leftEar.rotation.z = 0.4;
-      rightEar.position.set(0.58, 1.08, 0.04);
-      rightEar.rotation.z = -0.4;
-    } else if (f.ears === 'mech-fins' || f.ears === 'wing-crest') {
-      const finGeo = new THREE.BoxGeometry(0.1, 0.48, 0.34);
-      leftEar.add(new THREE.Mesh(finGeo, secondaryMat));
-      rightEar.add(new THREE.Mesh(finGeo, secondaryMat));
-      leftEar.position.set(-0.92, 0.16, 0.04);
-      rightEar.position.set(0.92, 0.16, 0.04);
-    } else if (f.ears === 'bear-round') {
-      const bEar = new THREE.SphereGeometry(0.22, 16, 14);
-      bEar.scale(1, 1, 0.55);
-      leftEar.add(new THREE.Mesh(bEar, primaryMat));
-      rightEar.add(new THREE.Mesh(bEar, primaryMat));
-      leftEar.position.set(-0.72, 0.84, 0.02);
-      rightEar.position.set(0.72, 0.84, 0.02);
+      leftEar.position.set(-0.54, 0.98, 0.16);
+      rightEar.position.set(0.54, 0.98, 0.16);
     }
-
     headGroup.add(leftEar, rightEar);
   }
 
-  // 4. Eye Rigs (Superhero Lenses vs Realistic Orbital Eyes)
-  const useHeroLens =
-    mask.eyeAnimation.mode === 'spider-lens' ||
-    mask.eyeAnimation.mode === 'iron-slit' ||
-    mask.eyeAnimation.mode === 'panther-glow' ||
-    mask.eyeAnimation.mode === 'venom-organic';
-
-  const leftRig = useHeroLens
-    ? buildSuperheroLensEye(-1, mask, emissiveMaterials, allMaterials)
-    : buildRealisticOrbitalEye(mask, emissiveMaterials, allMaterials);
-  const rightRig = useHeroLens
-    ? buildSuperheroLensEye(1, mask, emissiveMaterials, allMaterials)
-    : buildRealisticOrbitalEye(mask, emissiveMaterials, allMaterials);
-
+  // 4. Eye Rigs
+  const leftRig = buildMaskEyeRig(-1, mask, emissiveMaterials, allMaterials);
+  const rightRig = buildMaskEyeRig(1, mask, emissiveMaterials, allMaterials);
   const eyeX = mask.alignment.eyeSpacing;
   const eyeY = mask.alignment.eyeY;
-  const eyeZ = 0.81;
+  const eyeZ = f.silhouette === 'cool-bandana' ? 0.88 : 0.81;
   leftRig.pivot.position.set(-eyeX, eyeY, eyeZ);
-  leftRig.pivot.rotation.y = -0.18;
+  leftRig.pivot.rotation.y = f.silhouette === 'cool-bandana' ? -0.1 : -0.18;
   rightRig.pivot.position.set(eyeX, eyeY, eyeZ);
-  rightRig.pivot.rotation.y = 0.18;
-  if (f.silhouette === 'spider-cowl' || f.silhouette === 'deadpool-cowl') {
+  rightRig.pivot.rotation.y = f.silhouette === 'cool-bandana' ? 0.1 : 0.18;
+  if (f.silhouette === 'spider-cowl') {
     leftRig.pivot.scale.setScalar(1.16);
     rightRig.pivot.scale.setScalar(1.16);
   }
   headGroup.add(leftRig.pivot, rightRig.pivot);
 
-  // 5. Sculpted Eyebrow Ridges (hidden on fabric cowls like Spider-Man/Deadpool where lenses express brows)
-  const showBrowBar = f.silhouette !== 'spider-cowl' && f.silhouette !== 'deadpool-cowl';
-  const browGeo = new THREE.BoxGeometry(0.38, 0.065, 0.1);
-  const leftBrow = new THREE.Mesh(browGeo, f.hasCircuitGlow ? glowMat : accentMat);
+  // 5. Eyebrow Ridges
+  const showBrowBar =
+    !f.openEyes &&
+    f.silhouette !== 'spider-cowl' &&
+    f.silhouette !== 'led-purge' &&
+    f.silhouette !== 'mystery-hood' &&
+    f.silhouette !== 'fox-kitsune';
+  const browGeo = new THREE.BoxGeometry(0.36, 0.055, 0.09);
+  const leftBrow = new THREE.Mesh(browGeo, accentMat);
   leftBrow.position.set(-eyeX, eyeY + 0.2, 0.83);
-  leftBrow.rotation.z = -0.16;
+  leftBrow.rotation.z = f.silhouette === 'anonymous-guy' ? 0.14 : -0.16;
   leftBrow.visible = showBrowBar;
 
-  const rightBrow = new THREE.Mesh(browGeo, f.hasCircuitGlow ? glowMat : accentMat);
+  const rightBrow = new THREE.Mesh(browGeo, accentMat);
   rightBrow.position.set(eyeX, eyeY + 0.2, 0.83);
-  rightBrow.rotation.z = 0.16;
+  rightBrow.rotation.z = f.silhouette === 'anonymous-guy' ? -0.14 : 0.16;
   rightBrow.visible = showBrowBar;
   headGroup.add(leftBrow, rightBrow);
 
-  // 6. Snout / Beak / Respirator
-  if (f.hasBeak) {
-    const beakGeo = new THREE.ConeGeometry(0.18, 0.58, 6);
-    beakGeo.rotateX(Math.PI * 0.56);
-    const beak = new THREE.Mesh(beakGeo, accentMat);
-    beak.position.set(0, -0.04, 0.96);
-    headGroup.add(beak);
-  } else if (f.hasSnout) {
+  // 6. Snout (Lion & Fox)
+  if (f.hasSnout) {
     const snoutGeo = new THREE.SphereGeometry(0.28, 22, 18);
     snoutGeo.scale(1.06, 0.68, 1.12);
-    const snout = new THREE.Mesh(snoutGeo, secondaryMat);
-    snout.position.set(0, -0.16, 0.86);
+    const snout = new THREE.Mesh(snoutGeo, f.silhouette === 'fox-kitsune' ? primaryMat : secondaryMat);
+    snout.position.set(0, -0.16, 0.84);
     headGroup.add(snout);
 
     const noseMesh = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 12), accentMat);
     noseMesh.scale.set(1.25, 0.8, 0.8);
-    noseMesh.position.set(0, -0.07, 1.12);
+    noseMesh.position.set(0, -0.07, 1.1);
     headGroup.add(noseMesh);
   }
 
-  // 7. Articulated Lower Jaw (Venom Fangs & Tongue, Samurai Menpo, Predator Jaws, Armored Vents)
+  // 7. Articulated Lower Jaw (Lion, Demon, Skull)
   const jawGroup = new THREE.Group();
   jawGroup.position.set(0, mask.alignment.jawPivotY, 0.54);
 
-  if (mask.mouthAnimation.mode !== 'none' && !f.hasHalfCowlCutout) {
+  if (mask.mouthAnimation.mode !== 'none' && !f.openLowerFace) {
     const jawShell = new THREE.Mesh(
       new THREE.SphereGeometry(0.42, 24, 16, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.45),
-      f.silhouette === 'venom-symbiote' ? primaryMat : secondaryMat
+      f.silhouette === 'lion-head' ? secondaryMat : primaryMat
     );
-    jawShell.scale.set(1.02, 0.82, 0.95);
+    jawShell.scale.set(1.0, 0.82, 0.94);
     jawShell.position.set(0, -0.06, 0.12);
     jawGroup.add(jawShell);
 
     if (f.hasFangs) {
       const fangMat = makePhysicalMat('#f8fafc', { roughness: 0.16, clearcoat: 0.85 });
       allMaterials.push(fangMat);
-      const fangGeo = new THREE.ConeGeometry(0.034, 0.14, 8);
-      for (let t = -3; t <= 3; t++) {
-        const angle = (t / 3) * 0.65;
+      const fangGeo = new THREE.ConeGeometry(0.036, 0.15, 8);
+      for (let t = -2; t <= 2; t++) {
+        const angle = (t / 2) * 0.55;
         const lowerTooth = new THREE.Mesh(fangGeo, fangMat);
-        lowerTooth.position.set(Math.sin(angle) * 0.28, 0.04, Math.cos(angle) * 0.36);
+        lowerTooth.position.set(Math.sin(angle) * 0.26, 0.04, Math.cos(angle) * 0.36);
         lowerTooth.rotation.x = 0.15;
         jawGroup.add(lowerTooth);
-
-        const upperTooth = new THREE.Mesh(fangGeo, fangMat);
-        upperTooth.position.set(Math.sin(angle) * 0.28, mask.alignment.jawPivotY + 0.06, 0.56 + Math.cos(angle) * 0.34);
-        upperTooth.rotation.x = Math.PI;
-        headGroup.add(upperTooth);
       }
-    }
-
-    if (f.hasTongue) {
-      const tongueMat = makePhysicalMat('#be123c', { roughness: 0.18, clearcoat: 0.95 });
-      allMaterials.push(tongueMat);
-      const tongueGeo = new THREE.ConeGeometry(0.11, 0.42, 12);
-      tongueGeo.scale(1, 1, 0.35);
-      tongueGeo.rotateX(Math.PI * 0.55);
-      const tongue = new THREE.Mesh(tongueGeo, tongueMat);
-      tongue.position.set(0, -0.02, 0.42);
-      jawGroup.add(tongue);
-    }
-
-    if (mask.mouthAnimation.mode === 'armored-vent') {
-      for (let v = -1; v <= 1; v++) {
-        const vent = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.028, 0.05),
-          f.hasCircuitGlow ? glowMat : accentMat
-        );
-        vent.position.set(0, v * 0.055 - 0.04, 0.44);
-        jawGroup.add(vent);
+    } else if (f.silhouette === 'skull-cranium') {
+      const lToothMat = makePhysicalMat('#f8fafc', { roughness: 0.25 });
+      allMaterials.push(lToothMat);
+      for (let t = -3; t <= 3; t++) {
+        const angle = (t / 3) * 0.55;
+        const lTooth = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.09, 0.05), lToothMat);
+        lTooth.position.set(Math.sin(angle) * 0.27, 0.02, Math.cos(angle) * 0.35);
+        lTooth.rotation.y = angle;
+        jawGroup.add(lTooth);
       }
     }
   }
@@ -744,6 +877,37 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     basePrimaryColor: new THREE.Color(f.primaryColor),
     baseEyeGlowColor: new THREE.Color(f.glowColor),
   };
+}
+
+/**
+ * Optional dark obsidian mannequin bust used ONLY inside gallery thumbnails and 3D modal previews
+ * so open-face / half-face masks (King, Ninja, Cyber, Shiva, Warrior, Cool, Royal) read cleanly.
+ */
+export function buildPreviewMannequinBust(): THREE.Group {
+  const bust = new THREE.Group();
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#272734'),
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.95, 32, 24), skinMat);
+  head.scale.set(0.98, 1.2, 0.84);
+  head.position.set(0, 0.02, -0.02);
+  bust.add(head);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 0.9, 24), skinMat);
+  neck.position.set(0, -1.25, -0.14);
+  bust.add(neck);
+
+  // Subtle ambient eye glints behind open mask cutouts in preview
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+  [-1, 1].forEach((dir) => {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), eyeMat);
+    e.position.set(dir * 0.34, 0.16, 0.74);
+    bust.add(e);
+  });
+
+  return bust;
 }
 
 /**
@@ -790,12 +954,7 @@ export function applyTrackingToThreeMask(
   );
 
   // ================= REAL-TIME EYE SYNCHRONIZATION =================
-  const useHeroLens =
-    mask.eyeAnimation.mode === 'spider-lens' ||
-    mask.eyeAnimation.mode === 'iron-slit' ||
-    mask.eyeAnimation.mode === 'panther-glow' ||
-    mask.eyeAnimation.mode === 'venom-organic';
-
+  const f = mask.features;
   const visualLeftOpen = mirrored ? face.rightEyeOpen : face.leftEyeOpen;
   const visualRightOpen = mirrored ? face.leftEyeOpen : face.rightEyeOpen;
   const eyeFactor = custom.eyeIntensity;
@@ -803,19 +962,20 @@ export function applyTrackingToThreeMask(
   const lClosed = Math.max(0, Math.min(1, (1 - visualLeftOpen) * eyeFactor));
   const rClosed = Math.max(0, Math.min(1, (1 - visualRightOpen) * eyeFactor));
 
-  if (mask.supportsEyeSync) {
-    if (useHeroLens) {
-      // Shutter blades close inward over lens + lens narrows vertically when squinting/winking
+  if (mask.supportsEyeSync && !f.openEyes) {
+    if (mask.eyeAnimation.mode === 'spider-lens') {
       rig.leftUpperLid.scale.y = 0.02 + lClosed * 1.15;
       rig.leftLowerLid.scale.y = 0.02 + lClosed * 0.95;
       rig.rightUpperLid.scale.y = 0.02 + rClosed * 1.15;
       rig.rightLowerLid.scale.y = 0.02 + rClosed * 0.95;
 
-      // Expressive Spider-Man / Deadpool lens squint on brow furrow or blink
       const lScaleY = Math.max(mask.eyeAnimation.blinkScaleY, 1 - lClosed * 0.72 - face.browFurrow * 0.18);
       const rScaleY = Math.max(mask.eyeAnimation.blinkScaleY, 1 - rClosed * 0.72 - face.browFurrow * 0.18);
       rig.leftEyePivot.scale.y = lScaleY;
       rig.rightEyePivot.scale.y = rScaleY;
+    } else if (f.silhouette === 'led-purge' || f.silhouette === 'mystery-hood') {
+      rig.leftEyePivot.scale.y = Math.max(0.14, 1 - lClosed * 0.82);
+      rig.rightEyePivot.scale.y = Math.max(0.14, 1 - rClosed * 0.82);
     } else {
       rig.leftUpperLid.rotation.x = -1.2 + lClosed * 1.15;
       rig.leftLowerLid.rotation.x = 1.08 - lClosed * 0.95;
@@ -833,7 +993,6 @@ export function applyTrackingToThreeMask(
     }
   }
 
-  // ================= EYEBROWS =================
   if (mask.supportsBrowSync) {
     const lBrow = mirrored ? face.browRaiseRight : face.browRaiseLeft;
     const rBrow = mirrored ? face.browRaiseLeft : face.browRaiseRight;
@@ -841,7 +1000,6 @@ export function applyTrackingToThreeMask(
     rig.rightBrow.position.y = mask.alignment.eyeY + 0.2 + rBrow * 0.09 - face.browFurrow * 0.05;
   }
 
-  // ================= ARTICULATED MOUTH & JAW =================
   if (mask.supportsMouthSync && mask.mouthAnimation.mode !== 'none') {
     const jawAmt = Math.min(1.15, face.jawOpen * custom.mouthIntensity);
     rig.jawGroup.position.y = mask.alignment.jawPivotY - jawAmt * 0.16;
@@ -856,13 +1014,13 @@ export function applyTrackingToThreeMask(
     rig.rightEar.rotation.x = -twitch;
   }
 
-  // ================= CUSTOMIZATION & EYE GLOW BLINK RESPONSE =================
   const tint = new THREE.Color(custom.tintColor || '#ffffff');
   const isNeutralTint = custom.tintColor.toLowerCase() === '#ffffff';
 
   for (const m of rig.allMaterials) {
     if (m instanceof THREE.MeshStandardMaterial) {
-      m.opacity = custom.opacity;
+      const baseOp = f.silhouette === 'shiva-divine' ? 0.52 : f.silhouette === 'joker-clown' ? 0.88 : 1.0;
+      m.opacity = custom.opacity * baseOp;
     }
   }
   for (const tm of rig.tintableMaterials) {
@@ -872,15 +1030,9 @@ export function applyTrackingToThreeMask(
     tm.color.copy(c);
   }
 
-  const avgEyeOpen = (visualLeftOpen + visualRightOpen) * 0.5;
-  const blinkDim = mask.eyeAnimation.glowResponsive ? 0.25 + avgEyeOpen * 0.95 : 1.0;
-
+  const blinkAvg = (lClosed + rClosed) * 0.5;
+  const glowPulse = 0.7 + custom.eyeGlow * 0.85 + (mask.eyeAnimation.glowResponsive ? (1 - blinkAvg) * 0.45 : 0);
   for (const em of rig.emissiveMaterials) {
-    em.emissiveIntensity = (0.35 + custom.eyeGlow * 1.2) * blinkDim;
-    if (!isNeutralTint) {
-      em.emissive.copy(rig.baseEyeGlowColor).lerp(tint, 0.45);
-    } else {
-      em.emissive.copy(rig.baseEyeGlowColor);
-    }
+    em.emissiveIntensity = glowPulse * custom.brightness;
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { MaskDefinition } from '@/types/studio';
-import { buildThreeMask } from '@/masks/threeMaskBuilder';
+import { buildPreviewMannequinBust, buildThreeMask } from '@/masks/threeMaskBuilder';
 import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
 import { disposeObject3D } from '@/masks/glbAssetLoader';
 
@@ -62,6 +62,9 @@ export function getMaskThumbnail(mask: MaskDefinition): string {
   if (!sharedRenderer || !sharedScene || !sharedCamera) return '';
 
   const rig = buildThreeMask(mask);
+  if (mask.features.openEyes || mask.features.openLowerFace) {
+    rig.headGroup.add(buildPreviewMannequinBust());
+  }
   rig.headGroup.rotation.set(0.06, -0.22, 0);
   sharedScene.add(rig.root);
   sharedRenderer.render(sharedScene, sharedCamera);

@@ -26,8 +26,15 @@ export type MaskTextureKind =
   | 'scale-armor'
   | 'fur-pelt'
   | 'lacquer-oni'
+  | 'bone-weathered'
   | 'chrome-panel'
-  | 'bone-weathered';
+  | 'paisley-bandana'
+  | 'fox-kitsune'
+  | 'joker-paint'
+  | 'gold-filigree'
+  | 'bronze-engraved'
+  | 'porcelain-gloss'
+  | 'divine-blue';
 
 export interface MaskAlignmentConfig {
   offsetX: number;
@@ -92,11 +99,26 @@ export interface MaskGeometryFeatures {
     | 'ursine-predator'
     | 'dragon-helm'
     | 'avian-crest'
-    | 'skull-cranium';
+    | 'skull-cranium'
+    | 'king-royal'
+    | 'ninja-hood'
+    | 'cyber-half'
+    | 'shiva-divine'
+    | 'warrior-helm'
+    | 'anonymous-guy'
+    | 'cool-bandana'
+    | 'led-purge'
+    | 'lion-head'
+    | 'joker-clown'
+    | 'fox-kitsune'
+    | 'mystery-hood'
+    | 'royal-venetian';
   textureKind: MaskTextureKind;
   ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
   hasFaceplateSeams?: boolean;
   hasHalfCowlCutout?: boolean;
+  openEyes?: boolean;
+  openLowerFace?: boolean;
   hasVisorShield?: boolean;
   hasCrest?: boolean;
   hasBeak?: boolean;

@@ -12,7 +12,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { MaskDefinition } from '@/types/studio';
-import { applyTrackingToThreeMask, buildThreeMask } from '@/masks/threeMaskBuilder';
+import { applyTrackingToThreeMask, buildPreviewMannequinBust, buildThreeMask } from '@/masks/threeMaskBuilder';
 import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
 import { disposeObject3D } from '@/masks/glbAssetLoader';
 import { DEFAULT_MASK_CUSTOMIZATION } from '@/types/studio';
@@ -77,6 +77,9 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
     scene.add(ambient, key, fill, rim);
 
     const rig = buildThreeMask(mask);
+    if (mask.features.openEyes || mask.features.openLowerFace) {
+      rig.headGroup.add(buildPreviewMannequinBust());
+    }
     scene.add(rig.root);
 
     let raf = 0;

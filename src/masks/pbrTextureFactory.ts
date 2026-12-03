@@ -273,9 +273,72 @@ export function getPBRTextureBundle(
     }
     rough.fillStyle = kind === 'lacquer-oni' ? '#383838' : '#b8b8b8';
     rough.fillRect(0, 0, S, S);
+  } else if (kind === 'paisley-bandana') {
+    // Rich black cotton weave + crisp white paisley & floral scroll art
+    diff.fillStyle = '#0c0d12';
+    diff.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 4) {
+      diff.fillStyle = 'rgba(255,255,255,0.03)';
+      diff.fillRect(0, y, S, 1);
+      bump.fillStyle = y % 8 === 0 ? '#989898' : '#6c6c6c';
+      bump.fillRect(0, y, S, 2);
+    }
+    diff.strokeStyle = '#f1f5f9';
+    diff.fillStyle = '#e2e8f0';
+    for (let gy = 48; gy < S; gy += 96) {
+      for (let gx = 48; gx < S; gx += 96) {
+        diff.lineWidth = 2.2;
+        diff.beginPath();
+        diff.ellipse(gx, gy, 18, 10, 0.55, 0, Math.PI * 2);
+        diff.stroke();
+        diff.beginPath();
+        diff.arc(gx + 14, gy - 12, 6, 0, Math.PI * 2);
+        diff.stroke();
+        diff.beginPath();
+        diff.arc(gx - 18, gy + 14, 3.5, 0, Math.PI * 2);
+        diff.fill();
+      }
+    }
+    rough.fillStyle = '#cccccc';
+    rough.fillRect(0, 0, S, S);
+  } else if (kind === 'gold-filigree' || kind === 'bronze-engraved') {
+    const isBronze = kind === 'bronze-engraved';
+    for (let y = 0; y < S; y += 3) {
+      diff.fillStyle = isBronze ? 'rgba(0,0,0,0.08)' : 'rgba(255,248,210,0.08)';
+      diff.fillRect(0, y, S, 1);
+    }
+    diff.strokeStyle = isBronze ? 'rgba(35,22,8,0.45)' : 'rgba(120,75,10,0.42)';
+    bump.strokeStyle = '#ffffff';
+    diff.lineWidth = 2.4;
+    bump.lineWidth = 3.2;
+    for (let gy = 32; gy < S; gy += 64) {
+      for (let gx = 32; gx < S; gx += 64) {
+        [diff, bump].forEach((c2d) => {
+          c2d.beginPath();
+          c2d.arc(gx, gy, 20, 0, Math.PI * 1.4);
+          c2d.stroke();
+          c2d.beginPath();
+          c2d.arc(gx + 10, gy + 10, 12, Math.PI, Math.PI * 2.4);
+          c2d.stroke();
+        });
+      }
+    }
+    rough.fillStyle = isBronze ? '#525252' : '#2e2e2e';
+    rough.fillRect(0, 0, S, S);
+  } else if (kind === 'fox-kitsune' || kind === 'porcelain-gloss' || kind === 'joker-paint' || kind === 'divine-blue') {
+    // Smooth glossy porcelain / stylized paint grain
+    for (let i = 0; i < 400; i++) {
+      const px = Math.abs((Math.sin(i * 41.3) * 43758.5) % 1) * S;
+      const py = Math.abs((Math.sin(i * 67.1) * 43758.5) % 1) * S;
+      diff.fillStyle = 'rgba(255,255,255,0.04)';
+      diff.fillRect(px, py, 4, 4);
+    }
+    rough.fillStyle = kind === 'divine-blue' ? '#9e9e9e' : '#303030';
+    rough.fillRect(0, 0, S, S);
   }
 
-  const repeat = kind === 'web-hex' ? 1 : 2;
+  const singleRepeatKinds: MaskTextureKind[] = ['web-hex', 'fox-kitsune', 'joker-paint', 'divine-blue'];
+  const repeat = singleRepeatKinds.includes(kind) ? 1 : 2;
   const bundle: PBRTextureBundle = {
     map: finalizeTexture(diffC, true, repeat),
     bumpMap: finalizeTexture(bumpC, false, repeat),
