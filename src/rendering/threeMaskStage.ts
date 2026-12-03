@@ -41,11 +41,15 @@ export class ThreeMaskStage {
 
   resize(width: number, height: number) {
     if (width <= 0 || height <= 0) return;
-    if (this.width === width && this.height === height) return;
-    this.width = width;
-    this.height = height;
-    this.renderer.setSize(width, height, false);
-    const aspect = width / height;
+    const maxW = 960;
+    const scale = width > maxW ? maxW / width : 1;
+    const rw = Math.max(2, Math.round(width * scale));
+    const rh = Math.max(2, Math.round(height * scale));
+    if (this.width === rw && this.height === rh) return;
+    this.width = rw;
+    this.height = rh;
+    this.renderer.setSize(rw, rh, false);
+    const aspect = rw / rh;
     this.camera.left = -2 * aspect;
     this.camera.right = 2 * aspect;
     this.camera.top = 2;
@@ -90,7 +94,7 @@ export class ThreeMaskStage {
 
     faces.forEach((face, idx) => {
       const rig = this.getOrCreateRig(mask, idx);
-      applyTrackingToThreeMask(rig, mask, face, customization, width, height, mirrored, timeSec);
+      applyTrackingToThreeMask(rig, mask, face, customization, this.width, this.height, mirrored, timeSec);
     });
 
     this.renderer.render(this.scene, this.camera);

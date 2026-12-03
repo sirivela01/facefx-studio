@@ -20,7 +20,12 @@ async function assetExists(url: string): Promise<boolean> {
 export class FaceLandmarkerService {
   private landmarker: FaceLandmarker | null = null;
   private loadingPromise: Promise<FaceLandmarker> | null = null;
-  private lastVideoTime = -1;
+  private lastTimestampMs = -1;
+  private detCanvas: HTMLCanvasElement | null = null;
+  private detCtx: CanvasRenderingContext2D | null = null;
+  private currentDelegate: 'GPU' | 'CPU' = 'GPU';
+  private modelPath = CDN_MODEL_PATH;
+  private wasmPath = CDN_WASM_PATH;
 
   async init(onProgress?: (msg: string) => void): Promise<FaceLandmarker> {
     if (this.landmarker) return this.landmarker;
@@ -29,34 +34,35 @@ export class FaceLandmarkerService {
     this.loadingPromise = (async () => {
       onProgress?.('Loading MediaPipe vision runtime...');
       const hasLocalWasm = await assetExists(`${LOCAL_WASM_PATH}/vision_wasm_internal.js`);
-      const wasmPath = hasLocalWasm ? LOCAL_WASM_PATH : CDN_WASM_PATH;
-      const vision = await FilesetResolver.forVisionTasks(wasmPath);
+      this.wasmPath = hasLocalWasm ? LOCAL_WASM_PATH : CDN_WASM_PATH;
+      const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
 
       onProgress?.('Loading AI Face Landmarker model...');
       const hasLocalModel = await assetExists(LOCAL_MODEL_PATH);
-      const modelPath = hasLocalModel ? LOCAL_MODEL_PATH : CDN_MODEL_PATH;
+      this.modelPath = hasLocalModel ? LOCAL_MODEL_PATH : CDN_MODEL_PATH;
 
       const options = {
         baseOptions: {
-          modelAssetPath: modelPath,
+          modelAssetPath: this.modelPath,
           delegate: 'GPU' as const,
         },
         runningMode: 'VIDEO' as const,
         numFaces: 2,
         outputFaceBlendshapes: true,
         outputFacialTransformationMatrixes: true,
-        minFaceDetectionConfidence: 0.45,
-        minFacePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
+        minFaceDetectionConfidence: 0.35,
+        minFacePresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35,
       };
 
       try {
+        this.currentDelegate = 'GPU';
         this.landmarker = await FaceLandmarker.createFromOptions(vision, options);
       } catch {
-        // CPU delegate fallback if WebGL delegate fails on certain mobile/laptop drivers
+        this.currentDelegate = 'CPU';
         this.landmarker = await FaceLandmarker.createFromOptions(vision, {
           ...options,
-          baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
+          baseOptions: { modelAssetPath: this.modelPath, delegate: 'CPU' },
         });
       }
       onProgress?.('Face tracking ready');
@@ -71,13 +77,62 @@ export class FaceLandmarkerService {
     }
   }
 
-  detectVideoFrame(video: HTMLVideoElement, timestampMs: number): TrackedFaceState[] {
-    if (!this.landmarker || video.readyState < 2 || video.videoWidth === 0) return [];
-    if (video.currentTime === this.lastVideoTime) return [];
-    this.lastVideoTime = video.currentTime;
+  private async switchToCpuFallback() {
+    if (this.currentDelegate === 'CPU') return;
+    this.currentDelegate = 'CPU';
+    try {
+      this.landmarker?.close();
+      this.landmarker = null;
+      const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
+      this.landmarker = await FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: this.modelPath, delegate: 'CPU' },
+        runningMode: 'VIDEO',
+        numFaces: 2,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+        minFaceDetectionConfidence: 0.35,
+        minFacePresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35,
+      });
+    } catch {
+      // ignore
+    }
+  }
 
-    const result = this.landmarker.detectForVideo(video, timestampMs);
-    return this.parseResult(result);
+  detectVideoFrame(video: HTMLVideoElement, timestampMs: number): TrackedFaceState[] {
+    if (!this.landmarker || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      return [];
+    }
+
+    // Downscale frame to 384px wide for fast, stall-free tracking even on 1080p/4K feeds
+    const targetW = Math.min(384, video.videoWidth);
+    const targetH = Math.max(2, Math.round((video.videoHeight / video.videoWidth) * targetW));
+    if (!this.detCanvas) {
+      this.detCanvas = document.createElement('canvas');
+      this.detCtx = this.detCanvas.getContext('2d', { willReadFrequently: false });
+    }
+    if (this.detCanvas.width !== targetW || this.detCanvas.height !== targetH) {
+      this.detCanvas.width = targetW;
+      this.detCanvas.height = targetH;
+    }
+
+    const ts = Math.max(this.lastTimestampMs + 1, Math.floor(timestampMs));
+    this.lastTimestampMs = ts;
+
+    try {
+      if (this.detCtx) {
+        this.detCtx.drawImage(video, 0, 0, targetW, targetH);
+        const result = this.landmarker.detectForVideo(this.detCanvas, ts);
+        return this.parseResult(result);
+      }
+      const result = this.landmarker.detectForVideo(video, ts);
+      return this.parseResult(result);
+    } catch {
+      if (this.currentDelegate === 'GPU') {
+        void this.switchToCpuFallback();
+      }
+      return [];
+    }
   }
 
   private parseResult(result: FaceLandmarkerResult): TrackedFaceState[] {

@@ -374,7 +374,7 @@ export interface StudioSettings {
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   theme: 'obsidian',
-  defaultResolution: '1080p',
+  defaultResolution: '720p',
   defaultFps: 30,
   preferredCameraId: '',
   preferredMicId: '',

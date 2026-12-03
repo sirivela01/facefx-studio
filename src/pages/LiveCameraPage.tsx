@@ -126,89 +126,93 @@ export const LiveCameraPage: React.FC = () => {
   const startRenderLoop = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
     let lastTelemetryPush = 0;
+    let lastDetectMs = 0;
+    let cachedFaces: SmoothedExpressionState[] = [];
+    let lastRawCount = 0;
 
     const tick = (now: number) => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const stage = threeStageRef.current;
-      if (!video || !canvas || !stage) {
-        rafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-
-      if (video.readyState >= 2 && video.videoWidth > 0) {
-        const w = video.videoWidth;
-        const h = video.videoHeight;
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-        }
-
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          const curProj = projectRef.current;
-          const isMirrored = mirroredRef.current;
-          const curZoom = zoomRef.current;
-          const timeSec = now / 1000;
-
-          // 1. Face detection + smoothing
-          const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
-          let smoothedFaces: SmoothedExpressionState[] = [];
-          if (rawFaces.length > 0) {
-            smoothedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
-          } else {
-            const held = smootherRef.current.getWithOcclusionHold(0, now);
-            if (held) smoothedFaces = [held];
+      try {
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        const stage = threeStageRef.current;
+        if (video && canvas && stage && video.readyState >= 2 && video.videoWidth > 0) {
+          const w = video.videoWidth;
+          const h = video.videoHeight;
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
           }
 
-          // 2. Apply active filter CSS + draw video frame with mirror & zoom
-          const preset = getFilterPresetById(curProj.activeFilterId);
-          const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
-          const cssFilter = buildFilterCssString(effAdj);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const curProj = projectRef.current;
+            const isMirrored = mirroredRef.current;
+            const curZoom = zoomRef.current;
+            const timeSec = now / 1000;
 
-          ctx.save();
-          ctx.filter = cssFilter;
-          ctx.translate(w / 2, h / 2);
-          ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
-          ctx.drawImage(video, -w / 2, -h / 2, w, h);
-          ctx.restore();
+            // 1. Face detection at ~30Hz + smooth interpolation at full 60fps
+            if (now - lastDetectMs >= 28) {
+              lastDetectMs = now;
+              const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
+              lastRawCount = rawFaces.length;
+              if (rawFaces.length > 0) {
+                cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+              } else {
+                const held = smootherRef.current.getWithOcclusionHold(0, now);
+                cachedFaces = held ? [held] : [];
+              }
+            }
 
-          // 3. Render 3D AI Face Mask with independent eye sync & customization
-          const activeMask = getMaskById(curProj.activeMaskId);
-          if (activeMask && smoothedFaces.length > 0) {
-            // Adjust face center & scale when digital zoom > 1
-            const zoomedFaces = smoothedFaces.map((f) => ({
-              ...f,
-              centerX: 0.5 + (f.centerX - 0.5) * curZoom,
-              centerY: 0.5 + (f.centerY - 0.5) * curZoom,
-              faceScale: f.faceScale * curZoom,
-            }));
-            const maskCanvas = stage.renderMasks(
-              activeMask,
-              zoomedFaces,
-              curProj.maskCustomization,
-              w,
-              h,
-              isMirrored,
-              timeSec
-            );
-            if (maskCanvas) {
-              ctx.drawImage(maskCanvas, 0, 0, w, h);
+            // 2. Apply active filter CSS + draw video frame with mirror & zoom
+            const preset = getFilterPresetById(curProj.activeFilterId);
+            const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
+            const cssFilter = buildFilterCssString(effAdj);
+
+            ctx.save();
+            ctx.filter = cssFilter;
+            ctx.translate(w / 2, h / 2);
+            ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
+            ctx.drawImage(video, -w / 2, -h / 2, w, h);
+            ctx.restore();
+
+            // 3. Render 3D AI Face Mask with independent eye sync & customization
+            const activeMask = getMaskById(curProj.activeMaskId);
+            if (activeMask && cachedFaces.length > 0) {
+              const zoomedFaces = cachedFaces.map((f) => ({
+                ...f,
+                centerX: 0.5 + (f.centerX - 0.5) * curZoom,
+                centerY: 0.5 + (f.centerY - 0.5) * curZoom,
+                faceScale: f.faceScale * curZoom,
+              }));
+              const maskCanvas = stage.renderMasks(
+                activeMask,
+                zoomedFaces,
+                curProj.maskCustomization,
+                w,
+                h,
+                isMirrored,
+                timeSec
+              );
+              if (maskCanvas) {
+                ctx.drawImage(maskCanvas, 0, 0, w, h);
+              }
+            }
+
+            // 4. Filter overlays & Frame borders
+            renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);
+            renderFrameOnCanvas(ctx, w, h, curProj.frameConfig, timeSec);
+
+            if (now - lastTelemetryPush > 90) {
+              lastTelemetryPush = now;
+              setTelemetry({
+                faces: lastRawCount,
+                faceState: cachedFaces[0] ?? null,
+              });
             }
           }
-
-          // 4. Filter overlays & Frame borders
-          renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);
-          renderFrameOnCanvas(ctx, w, h, curProj.frameConfig, timeSec);
-
-          if (now - lastTelemetryPush > 90) {
-            lastTelemetryPush = now;
-            setTelemetry({
-              faces: rawFaces.length,
-              faceState: smoothedFaces[0] ?? null,
-            });
-          }
         }
+      } catch (err) {
+        console.warn('Render frame warning:', err);
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -244,10 +248,12 @@ export const LiveCameraPage: React.FC = () => {
       setCameraActive(true);
       smootherRef.current.reset();
 
-      setTrackerStatus('Initializing MediaPipe Face Landmarker...');
+      // Start live camera canvas immediately so video never waits or freezes
+      startRenderLoop();
+
+      setTrackerStatus('Initializing AI Face Tracking...');
       await faceLandmarkerService.init((msg) => setTrackerStatus(msg));
       setTrackerStatus('Tracking Active');
-      startRenderLoop();
     } catch (err) {
       const message =
         err instanceof Error
@@ -482,8 +488,20 @@ export const LiveCameraPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className={`${showCustomize || lastRecording ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4`}>
           <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] aspect-video flex items-center justify-center shadow-2xl">
-            {/* Hidden raw source video */}
-            <video ref={videoRef} playsInline muted className="hidden" />
+            {/* Keep video element actively decoded by compositor (never display:none) */}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{
+                position: 'absolute',
+                width: 2,
+                height: 2,
+                opacity: 0.001,
+                pointerEvents: 'none',
+              }}
+            />
 
             {/* Live Composited AR Canvas (Camera + 3D Mask + Eye Sync + Filter + Frame) */}
             <canvas
