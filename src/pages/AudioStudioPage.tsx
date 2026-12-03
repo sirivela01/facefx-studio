@@ -638,7 +638,7 @@ export const AudioStudioPage: React.FC = () => {
 
           {project.audioTracks.length === 0 ? (
             <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-zinc-400">
-              No extra audio tracks added yet. Add historical, inspiring, or love background music, sound effects, upload an audio file, or record a voiceover.
+              No extra audio tracks added yet. Add sound effects, upload an audio file, or record a voiceover.
             </div>
           ) : (
             <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
