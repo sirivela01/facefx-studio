@@ -8,23 +8,102 @@ export type NavSection =
   | 'settings';
 
 export type MaskCategory =
-  | 'animal'
-  | 'anime'
   | 'superhero'
+  | 'anime'
+  | 'animal'
   | 'robot'
-  | 'additional';
+  | 'fantasy'
+  | 'horror';
+
+export type MaskTextureKind =
+  | 'web-hex'
+  | 'brushed-alloy'
+  | 'vibranium-weave'
+  | 'tactical-kevlar'
+  | 'carbon-cowl'
+  | 'symbiote-organic'
+  | 'scale-armor'
+  | 'fur-pelt'
+  | 'lacquer-oni'
+  | 'chrome-panel'
+  | 'bone-weathered';
+
+export interface MaskAlignmentConfig {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  scaleMultiplier: number;
+  eyeSpacing: number;
+  eyeY: number;
+  jawPivotY: number;
+}
+
+export interface MaskEyeAnimConfig {
+  mode:
+    | 'spider-lens'
+    | 'iron-slit'
+    | 'panther-glow'
+    | 'venom-organic'
+    | 'anime-iris'
+    | 'cyber-aperture'
+    | 'predator-slit';
+  blinkScaleY: number;
+  winkIndependent: boolean;
+  glowResponsive: boolean;
+  trackPupil: boolean;
+}
+
+export interface MaskMouthAnimConfig {
+  mode: 'none' | 'venom-jaw' | 'armored-vent' | 'predator-jaw' | 'anime-lip';
+  maxJawAngle: number;
+  smileSpread: number;
+}
+
+export interface MaskBlendshapeMap {
+  leftBlink: string;
+  rightBlink: string;
+  jawOpen: string;
+  smileLeft: string;
+  smileRight: string;
+  browDownLeft: string;
+  browDownRight: string;
+  browInnerUp: string;
+}
 
 export interface MaskGeometryFeatures {
-  baseShape: 'feline' | 'canine' | 'ursine' | 'dragon' | 'avian' | 'ape' | 'humanoid' | 'armored' | 'mecha' | 'skull' | 'alien' | 'carnival' | 'pumpkin' | 'visor';
-  ears?: 'lion-round' | 'pointed-cat' | 'wolf' | 'bear' | 'horn-curved' | 'elf' | 'mech-fin' | 'none';
-  hasMane?: boolean;
-  hasStripes?: boolean;
-  hasSnout?: boolean;
+  silhouette:
+    | 'spider-cowl'
+    | 'iron-helm'
+    | 'panther-cowl'
+    | 'deadpool-cowl'
+    | 'bat-cowl'
+    | 'venom-symbiote'
+    | 'tactical-helm'
+    | 'armored-helm'
+    | 'shinobi-mask'
+    | 'samurai-kabuto'
+    | 'oni-half'
+    | 'hollow-reaper'
+    | 'robot-chassis'
+    | 'android-plate'
+    | 'feline-predator'
+    | 'canine-predator'
+    | 'ursine-predator'
+    | 'dragon-helm'
+    | 'avian-crest'
+    | 'skull-cranium';
+  textureKind: MaskTextureKind;
+  ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
+  hasFaceplateSeams?: boolean;
+  hasHalfCowlCutout?: boolean;
+  hasVisorShield?: boolean;
+  hasCrest?: boolean;
   hasBeak?: boolean;
-  hasVisor?: boolean;
-  hasHorns?: boolean;
-  hasHalo?: boolean;
-  eyeShape: 'round' | 'feline-slit' | 'anime-large' | 'visor-glow' | 'cyber-lens' | 'hollow-glow' | 'googly';
+  hasSnout?: boolean;
+  hasFangs?: boolean;
+  hasTongue?: boolean;
+  hasStripes?: boolean;
+  hasCircuitGlow?: boolean;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -32,8 +111,8 @@ export interface MaskGeometryFeatures {
   glowColor: string;
   metalness: number;
   roughness: number;
-  browStyle: 'fierce' | 'expressive' | 'armored' | 'arched' | 'cyber';
-  mouthStyle: 'feline-jaw' | 'fangs' | 'anime' | 'vent' | 'plated' | 'stitched';
+  clearcoat: number;
+  bumpScale: number;
 }
 
 export interface MaskDefinition {
@@ -45,6 +124,12 @@ export interface MaskDefinition {
   supportsEyeSync: boolean;
   supportsMouthSync: boolean;
   supportsBrowSync: boolean;
+  modelUrl?: string;
+  textureUrl?: string;
+  alignment: MaskAlignmentConfig;
+  eyeAnimation: MaskEyeAnimConfig;
+  mouthAnimation: MaskMouthAnimConfig;
+  blendshapeMap: MaskBlendshapeMap;
   features: MaskGeometryFeatures;
 }
 

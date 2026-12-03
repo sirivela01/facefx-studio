@@ -55,7 +55,7 @@ function createBlankProject(name = 'Untitled Studio Project'): StudioProject {
     aspectRatio: '16:9',
     clips: [],
     audioTracks: [],
-    activeMaskId: 'lion',
+    activeMaskId: 'spider-man',
     maskCustomization: { ...DEFAULT_MASK_CUSTOMIZATION },
     activeFilterId: null,
     colorAdjustments: { ...DEFAULT_COLOR_ADJUSTMENTS },

@@ -2,14 +2,20 @@ import * as THREE from 'three';
 import { MaskCustomization, MaskDefinition } from '@/types/studio';
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { applyTrackingToThreeMask, buildThreeMask, RiggedMaskInstance } from '@/masks/threeMaskBuilder';
+import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
+import { disposeObject3D, loadCachedGlbModel } from '@/masks/glbAssetLoader';
+
+const MAX_CACHED_MASKS = 8;
 
 export class ThreeMaskStage {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.OrthographicCamera;
+  private envTex: THREE.Texture;
   private rigs = new Map<string, RiggedMaskInstance[]>();
-  private width = 1280;
-  private height = 720;
+  private glbLoaded = new Set<string>();
+  private width = 960;
+  private height = 540;
 
   constructor() {
     this.renderer = new THREE.WebGLRenderer({
@@ -20,21 +26,26 @@ export class ThreeMaskStage {
     });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(1);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.setSize(this.width, this.height, false);
 
     this.scene = new THREE.Scene();
+    this.envTex = createStudioEnvironmentTexture(this.renderer);
+    this.scene.environment = this.envTex;
+
     const aspect = this.width / this.height;
     this.camera = new THREE.OrthographicCamera(-2 * aspect, 2 * aspect, 2, -2, 0.1, 100);
     this.camera.position.set(0, 0, 10);
 
-    // 3-Point Studio Lighting
-    const ambient = new THREE.AmbientLight(0xffffff, 0.85);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-    keyLight.position.set(2.5, 4, 6);
-    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
-    fillLight.position.set(-4, -1, 4);
-    const rimLight = new THREE.DirectionalLight(0xc084fc, 0.85);
-    rimLight.position.set(0, 3, -5);
+    // 3-Point Cinematic Studio Lighting
+    const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    keyLight.position.set(2.8, 4.2, 6);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
+    fillLight.position.set(-4.5, -1.2, 4.5);
+    const rimLight = new THREE.DirectionalLight(0xc084fc, 1.15);
+    rimLight.position.set(0, 3.5, -5);
 
     this.scene.add(ambient, keyLight, fillLight, rimLight);
   }
@@ -57,7 +68,33 @@ export class ThreeMaskStage {
     this.camera.updateProjectionMatrix();
   }
 
+  private evictOldestIfNeeded(activeId: string) {
+    if (this.rigs.size <= MAX_CACHED_MASKS) return;
+    for (const [id, pool] of this.rigs.entries()) {
+      if (id === activeId) continue;
+      for (const rig of pool) {
+        this.scene.remove(rig.root);
+        disposeObject3D(rig.root);
+      }
+      this.rigs.delete(id);
+      if (this.rigs.size <= MAX_CACHED_MASKS) break;
+    }
+  }
+
   private getOrCreateRig(mask: MaskDefinition, slotIndex: number): RiggedMaskInstance {
+    // Lazy load custom GLB asset if configured
+    if (mask.modelUrl && !this.glbLoaded.has(mask.modelUrl)) {
+      this.glbLoaded.add(mask.modelUrl);
+      void loadCachedGlbModel(mask.modelUrl).then((glbGroup) => {
+        if (!glbGroup) return;
+        const pool = this.rigs.get(mask.id);
+        if (pool?.[slotIndex]) {
+          pool[slotIndex].headGroup.clear();
+          pool[slotIndex].headGroup.add(glbGroup);
+        }
+      });
+    }
+
     let pool = this.rigs.get(mask.id);
     if (!pool) {
       pool = [];
@@ -69,6 +106,7 @@ export class ThreeMaskStage {
       this.scene.add(rig.root);
       pool.push(rig);
     }
+    this.evictOldestIfNeeded(mask.id);
     return pool[slotIndex];
   }
 
@@ -87,7 +125,6 @@ export class ThreeMaskStage {
 
     this.resize(width, height);
 
-    // Hide all rigs first
     for (const pool of this.rigs.values()) {
       for (const r of pool) r.root.visible = false;
     }
@@ -102,7 +139,11 @@ export class ThreeMaskStage {
   }
 
   dispose() {
-    this.renderer.dispose();
+    for (const pool of this.rigs.values()) {
+      for (const r of pool) disposeObject3D(r.root);
+    }
     this.rigs.clear();
+    this.envTex.dispose();
+    this.renderer.dispose();
   }
 }

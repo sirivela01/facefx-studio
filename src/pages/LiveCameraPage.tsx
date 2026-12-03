@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
 import { MASK_CATALOG, MASK_CATEGORIES, getMaskById } from '@/masks/maskCatalog';
-import { getMaskThumbnail } from '@/masks/maskThumbnailGenerator';
+import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
 import { MaskCategory } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import {
@@ -753,11 +753,9 @@ export const LiveCameraPage: React.FC = () => {
                     : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
                 }`}
               >
-                <img
-                  src={getMaskThumbnail(mask)}
-                  alt={mask.name}
-                  className="aspect-square rounded-lg object-cover mb-1.5 bg-[#09090f]"
-                />
+                <div className="aspect-square rounded-lg mb-1.5 bg-[#09090f] overflow-hidden">
+                  <MaskThumbnailImage mask={mask} className="w-full h-full object-contain p-1" />
+                </div>
                 <div className="text-[11px] font-medium truncate">{mask.name}</div>
               </button>
             );

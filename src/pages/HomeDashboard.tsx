@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
 import { MASK_CATALOG } from '@/masks/maskCatalog';
-import { getMaskThumbnail } from '@/masks/maskThumbnailGenerator';
+import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
 import { FILTER_PRESETS } from '@/filters/filterPresets';
 
 const FEATURED_TEMPLATES = [
@@ -217,10 +217,9 @@ export const HomeDashboard: React.FC = () => {
               className="glass-card rounded-2xl p-3 text-left hover:border-violet-500/50 hover:-translate-y-0.5 transition-all group"
             >
               <div className="aspect-square rounded-xl overflow-hidden bg-[#0b0b12] mb-2.5 border border-white/5 relative">
-                <img
-                  src={getMaskThumbnail(mask)}
-                  alt={mask.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                <MaskThumbnailImage
+                  mask={mask}
+                  className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform"
                 />
                 <span className="absolute top-1.5 right-1.5 text-[10px] px-1.5 py-0.5 rounded-md bg-black/70 text-cyan-300 font-medium">
                   Eye Sync

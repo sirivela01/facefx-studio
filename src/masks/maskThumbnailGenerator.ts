@@ -1,254 +1,130 @@
+import { useEffect, useState } from 'react';
+import * as THREE from 'three';
 import { MaskDefinition } from '@/types/studio';
+import { buildThreeMask } from '@/masks/threeMaskBuilder';
+import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
+import { disposeObject3D } from '@/masks/glbAssetLoader';
 
-const cache = new Map<string, string>();
+const thumbCache = new Map<string, string>();
+const listeners = new Map<string, Set<(url: string) => void>>();
+const queue: MaskDefinition[] = [];
+let processingQueue = false;
 
-export function getMaskThumbnail(mask: MaskDefinition): string {
-  const existing = cache.get(mask.id);
-  if (existing) return existing;
+let sharedRenderer: THREE.WebGLRenderer | null = null;
+let sharedScene: THREE.Scene | null = null;
+let sharedCamera: THREE.PerspectiveCamera | null = null;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = 240;
-  canvas.height = 240;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  const f = mask.features;
-
-  // Studio dark gradient backdrop
-  const bg = ctx.createRadialGradient(120, 100, 12, 120, 120, 140);
-  bg.addColorStop(0, `${f.glowColor}38`);
-  bg.addColorStop(0.55, '#171726');
-  bg.addColorStop(1, '#09090f');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 240, 240);
-
-  ctx.save();
-  ctx.translate(120, 126);
-
-  // Mane / Halo
-  if (f.hasMane) {
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2;
-      ctx.save();
-      ctx.rotate(a);
-      ctx.fillStyle = i % 2 === 0 ? f.accentColor : f.primaryColor;
-      ctx.beginPath();
-      ctx.moveTo(-16, -54);
-      ctx.lineTo(0, -90);
-      ctx.lineTo(16, -54);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-  if (f.hasHalo) {
-    ctx.strokeStyle = f.glowColor;
-    ctx.lineWidth = 4;
-    ctx.shadowColor = f.glowColor;
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.ellipse(0, -76, 46, 12, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-  }
-
-  // Ears / Horns
-  if (f.ears === 'pointed-cat' || f.ears === 'wolf') {
-    const h = f.ears === 'wolf' ? 48 : 38;
-    [-1, 1].forEach((dir) => {
-      ctx.fillStyle = f.primaryColor;
-      ctx.beginPath();
-      ctx.moveTo(dir * 26, -42);
-      ctx.lineTo(dir * 56, -42 - h);
-      ctx.lineTo(dir * 58, -14);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = f.secondaryColor;
-      ctx.beginPath();
-      ctx.moveTo(dir * 32, -38);
-      ctx.lineTo(dir * 51, -36 - h * 0.65);
-      ctx.lineTo(dir * 51, -20);
-      ctx.closePath();
-      ctx.fill();
-    });
-  } else if (f.ears === 'lion-round' || f.ears === 'bear') {
-    [-1, 1].forEach((dir) => {
-      ctx.fillStyle = f.primaryColor;
-      ctx.beginPath();
-      ctx.arc(dir * 46, -52, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = f.secondaryColor;
-      ctx.beginPath();
-      ctx.arc(dir * 46, -52, 10, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  } else if (f.ears === 'horn-curved') {
-    [-1, 1].forEach((dir) => {
-      ctx.fillStyle = f.accentColor;
-      ctx.beginPath();
-      ctx.moveTo(dir * 24, -52);
-      ctx.quadraticCurveTo(dir * 66, -88, dir * 48, -104);
-      ctx.quadraticCurveTo(dir * 40, -74, dir * 40, -48);
-      ctx.closePath();
-      ctx.fill();
-    });
-  } else if (f.ears === 'elf') {
-    [-1, 1].forEach((dir) => {
-      ctx.fillStyle = f.primaryColor;
-      ctx.beginPath();
-      ctx.moveTo(dir * 56, -12);
-      ctx.lineTo(dir * 96, -34);
-      ctx.lineTo(dir * 56, 8);
-      ctx.closePath();
-      ctx.fill();
-    });
-  } else if (f.ears === 'mech-fin') {
-    [-1, 1].forEach((dir) => {
-      ctx.fillStyle = f.glowColor;
-      ctx.fillRect(dir > 0 ? 54 : -64, -36, 10, 44);
-    });
-  }
-
-  // Head Silhouette
-  const grad = ctx.createLinearGradient(-45, -60, 45, 65);
-  grad.addColorStop(0, f.primaryColor);
-  grad.addColorStop(1, f.secondaryColor);
-  ctx.fillStyle = f.baseShape === 'visor' ? '#121220' : grad;
-  ctx.strokeStyle = f.accentColor;
-  ctx.lineWidth = 3;
-
-  ctx.beginPath();
-  if (f.baseShape === 'carnival') {
-    ctx.ellipse(0, -10, 62, 32, 0, 0, Math.PI * 2);
-  } else if (f.baseShape === 'armored' || f.baseShape === 'mecha') {
-    ctx.moveTo(-48, -46);
-    ctx.lineTo(0, -64);
-    ctx.lineTo(48, -46);
-    ctx.lineTo(54, 14);
-    ctx.lineTo(28, 58);
-    ctx.lineTo(-28, 58);
-    ctx.lineTo(-54, 14);
-    ctx.closePath();
-  } else {
-    ctx.ellipse(0, 0, 56, f.baseShape === 'alien' ? 68 : 60, 0, 0, Math.PI * 2);
-  }
-  ctx.fill();
-  ctx.stroke();
-
-  // Stripes
-  if (f.hasStripes) {
-    ctx.fillStyle = f.accentColor;
-    [-18, 0, 18].forEach((sx, idx) => {
-      ctx.fillRect(sx - 3, -52 + Math.abs(idx - 1) * 6, 6, 20);
-    });
-  }
-
-  // Visor overlay
-  if (f.hasVisor) {
-    ctx.fillStyle = `${f.glowColor}44`;
-    ctx.strokeStyle = f.glowColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-48, -26, 96, 30, 12);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Eyes (glowing & expressive)
-  [-24, 24].forEach((ex) => {
-    ctx.fillStyle = f.eyeShape === 'visor-glow' || f.eyeShape === 'hollow-glow' ? '#09090f' : '#ffffff';
-    ctx.beginPath();
-    if (f.eyeShape === 'visor-glow') {
-      ctx.roundRect(ex - 16, -20, 32, 14, 6);
-    } else if (f.eyeShape === 'anime-large') {
-      ctx.ellipse(ex, -12, 15, 18, 0, 0, Math.PI * 2);
-    } else {
-      ctx.ellipse(ex, -12, 14, 12, 0, 0, Math.PI * 2);
-    }
-    ctx.fill();
-
-    ctx.shadowColor = f.glowColor;
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = f.eyeColor;
-    ctx.beginPath();
-    if (f.eyeShape === 'visor-glow') {
-      ctx.roundRect(ex - 11, -17, 22, 8, 4);
-    } else {
-      ctx.arc(ex, -12, 8, 0, Math.PI * 2);
-    }
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    if (f.eyeShape === 'feline-slit') {
-      ctx.fillStyle = '#09090f';
-      ctx.fillRect(ex - 1.8, -19, 3.6, 14);
-    } else if (f.eyeShape !== 'visor-glow') {
-      ctx.fillStyle = '#09090f';
-      ctx.beginPath();
-      ctx.arc(ex, -12, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Catchlight
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(ex + 3, -15, 2.4, 0, Math.PI * 2);
-    ctx.fill();
+function ensureSnapshotRig() {
+  if (sharedRenderer && sharedScene && sharedCamera) return;
+  const renderer = new THREE.WebGLRenderer({
+    alpha: true,
+    antialias: true,
+    preserveDrawingBuffer: true,
+    powerPreference: 'high-performance',
   });
+  renderer.setClearColor(0x000000, 0);
+  renderer.setPixelRatio(1);
+  renderer.setSize(320, 320, false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.2;
 
-  // Snout / Beak / Mouth
-  if (f.hasBeak) {
-    ctx.fillStyle = f.accentColor;
-    ctx.beginPath();
-    ctx.moveTo(-14, 4);
-    ctx.lineTo(14, 4);
-    ctx.lineTo(0, 32);
-    ctx.closePath();
-    ctx.fill();
-  } else if (f.hasSnout) {
-    ctx.fillStyle = f.secondaryColor;
-    ctx.beginPath();
-    ctx.ellipse(0, 18, 22, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = f.accentColor;
-    ctx.beginPath();
-    ctx.ellipse(0, 10, 9, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  const scene = new THREE.Scene();
+  scene.environment = createStudioEnvironmentTexture(renderer);
 
-  if (f.mouthStyle === 'fangs') {
-    ctx.fillStyle = '#ffffff';
-    [-10, 10].forEach((fx) => {
-      ctx.beginPath();
-      ctx.moveTo(fx - 4, 28);
-      ctx.lineTo(fx + 4, 28);
-      ctx.lineTo(fx, 40);
-      ctx.closePath();
-      ctx.fill();
-    });
-  } else if (f.mouthStyle === 'vent') {
-    ctx.fillStyle = f.glowColor;
-    [-6, 0, 6].forEach((vy) => {
-      ctx.fillRect(-16, 28 + vy, 32, 2.5);
-    });
-  } else if (f.mouthStyle === 'stitched') {
-    ctx.strokeStyle = f.glowColor;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(-20, 30);
-    ctx.lineTo(20, 30);
-    ctx.stroke();
-    [-14, -5, 5, 14].forEach((sx) => {
-      ctx.beginPath();
-      ctx.moveTo(sx, 24);
-      ctx.lineTo(sx, 36);
-      ctx.stroke();
-    });
-  }
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+  camera.position.set(0.35, 0.18, 4.4);
+  camera.lookAt(0, 0.05, 0);
 
-  ctx.restore();
+  const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+  const key = new THREE.DirectionalLight(0xffffff, 2.0);
+  key.position.set(2.5, 4, 5);
+  const fill = new THREE.DirectionalLight(0x93c5fd, 0.9);
+  fill.position.set(-4, 0, 4);
+  const rim = new THREE.DirectionalLight(0xc084fc, 1.3);
+  rim.position.set(0, 3, -5);
 
-  const url = canvas.toDataURL('image/png');
-  cache.set(mask.id, url);
+  scene.add(ambient, key, fill, rim);
+
+  sharedRenderer = renderer;
+  sharedScene = scene;
+  sharedCamera = camera;
+}
+
+/**
+ * Renders an authentic 3D WebGL PBR snapshot of the wearable mask on a
+ * transparent background (zero 2D cartoon drawings).
+ */
+export function getMaskThumbnail(mask: MaskDefinition): string {
+  const cached = thumbCache.get(mask.id);
+  if (cached) return cached;
+
+  ensureSnapshotRig();
+  if (!sharedRenderer || !sharedScene || !sharedCamera) return '';
+
+  const rig = buildThreeMask(mask);
+  rig.headGroup.rotation.set(0.06, -0.22, 0);
+  sharedScene.add(rig.root);
+  sharedRenderer.render(sharedScene, sharedCamera);
+  const dataUrl = sharedRenderer.domElement.toDataURL('image/png');
+  sharedScene.remove(rig.root);
+  disposeObject3D(rig.root);
+
+  thumbCache.set(mask.id, dataUrl);
+  return dataUrl;
+}
+
+function scheduleQueueDrain() {
+  if (processingQueue || queue.length === 0) return;
+  processingQueue = true;
+
+  const step = () => {
+    const batch = queue.splice(0, 2);
+    for (const mask of batch) {
+      const url = getMaskThumbnail(mask);
+      const subs = listeners.get(mask.id);
+      if (subs) {
+        subs.forEach((cb) => cb(url));
+        listeners.delete(mask.id);
+      }
+    }
+    if (queue.length > 0) {
+      requestAnimationFrame(step);
+    } else {
+      processingQueue = false;
+    }
+  };
+
+  requestAnimationFrame(step);
+}
+
+/**
+ * Non-blocking React hook that renders 3D WebGL transparent thumbnails in small
+ * batches so the Mask Gallery opens instantly without main-thread frame drops.
+ */
+export function useMaskThumbnail(mask: MaskDefinition): string | null {
+  const [url, setUrl] = useState<string | null>(() => thumbCache.get(mask.id) ?? null);
+
+  useEffect(() => {
+    const cached = thumbCache.get(mask.id);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+
+    let set = listeners.get(mask.id);
+    if (!set) {
+      set = new Set();
+      listeners.set(mask.id, set);
+      queue.push(mask);
+      scheduleQueueDrain();
+    }
+    const cb = (rendered: string) => setUrl(rendered);
+    set.add(cb);
+
+    return () => {
+      listeners.get(mask.id)?.delete(cb);
+    };
+  }, [mask]);
+
   return url;
 }
