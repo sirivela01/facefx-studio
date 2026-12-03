@@ -192,6 +192,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     settings.includeOriginalAudio || settings.includeCleanedAudio || settings.includeBackgroundMusic;
 
   if (wantAnyAudio) {
+    let voiceBufferForDucking: AudioBuffer | null = null;
     // Original or AI-Cleaned Voice Audio
     if (!input.muteOriginalVideoAudio && (settings.includeCleanedAudio || settings.includeOriginalAudio)) {
       const useCleaned = settings.includeCleanedAudio && Boolean(input.cleanedAudioUrl);
@@ -199,6 +200,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         try {
           const res = await fetch(input.cleanedAudioUrl);
           const buf = await audioCtx.decodeAudioData(await res.arrayBuffer());
+          voiceBufferForDucking = buf;
           const src = audioCtx.createBufferSource();
           src.buffer = buf;
           const g = audioCtx.createGain();
@@ -215,6 +217,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
           try {
             const res = await fetch(firstMain.objectUrl);
             const buf = await audioCtx.decodeAudioData(await res.arrayBuffer());
+            voiceBufferForDucking = buf;
             const src = audioCtx.createBufferSource();
             src.buffer = buf;
             src.playbackRate.value = firstMain.speed;
@@ -229,6 +232,26 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
       }
     }
 
+    // Build automatic music ducking envelope from voice track when speech is present
+    const shouldDuckMusic =
+      input.noiseRemoval.autoDuckMusic !== false && voiceBufferForDucking !== null;
+    const duckSteps: { timeSec: number; duckFactor: number }[] = [];
+    if (shouldDuckMusic && voiceBufferForDucking) {
+      const ch = voiceBufferForDucking.getChannelData(0);
+      const sr = voiceBufferForDucking.sampleRate;
+      const winSamples = Math.max(1, Math.floor(sr * 0.12));
+      for (let off = 0; off < ch.length; off += winSamples) {
+        let sumSq = 0;
+        const end = Math.min(ch.length, off + winSamples);
+        for (let i = off; i < end; i++) sumSq += ch[i] * ch[i];
+        const rms = Math.sqrt(sumSq / Math.max(1, end - off));
+        duckSteps.push({
+          timeSec: off / sr,
+          duckFactor: rms > 0.028 ? 0.36 : 1.0,
+        });
+      }
+    }
+
     // Background Music / Voiceover / SFX tracks
     if (settings.includeBackgroundMusic) {
       for (const track of audioTracks) {
@@ -239,18 +262,21 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
           const src = audioCtx.createBufferSource();
           src.buffer = buf;
           const g = audioCtx.createGain();
+          const duckGain = audioCtx.createGain();
+          duckGain.gain.value = 1.0;
+
           const baseVol =
             track.kind === 'music'
               ? track.volume * (input.noiseRemoval.musicVolume / 100)
               : track.volume;
           const startAt = audioCtx.currentTime + track.startTime;
           const clipTrimDur = Math.max(0.1, track.trimEnd - track.trimStart);
-          const playDur =
-            track.kind === 'music'
-              ? Math.max(0.2, totalDuration - track.startTime)
-              : clipTrimDur;
+          const shouldLoop = track.kind === 'music' && track.loop !== false;
+          const playDur = shouldLoop
+            ? Math.max(0.2, totalDuration - track.startTime)
+            : clipTrimDur;
 
-          if (track.kind === 'music') {
+          if (shouldLoop) {
             src.loop = true;
             src.loopStart = Math.max(0, track.trimStart);
             src.loopEnd = Math.min(buf.duration, Math.max(track.trimStart + 0.1, track.trimEnd));
@@ -267,7 +293,18 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
             g.gain.linearRampToValueAtTime(0.0001, startAt + playDur);
           }
 
-          src.connect(g).connect(destNode);
+          if (track.kind === 'music' && duckSteps.length > 0) {
+            let lastFactor = 1.0;
+            for (const step of duckSteps) {
+              if (step.timeSec < track.startTime || step.timeSec > track.startTime + playDur) continue;
+              if (step.duckFactor !== lastFactor) {
+                duckGain.gain.linearRampToValueAtTime(step.duckFactor, audioCtx.currentTime + step.timeSec);
+                lastFactor = step.duckFactor;
+              }
+            }
+          }
+
+          src.connect(g).connect(duckGain).connect(destNode);
           src.start(startAt, track.trimStart, playDur);
           scheduledSources.push(src);
         } catch {

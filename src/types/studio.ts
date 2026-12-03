@@ -401,6 +401,8 @@ export interface AudioTrack {
   muted: boolean;
   fadeIn: number; // seconds
   fadeOut: number; // seconds
+  loop?: boolean;
+  licenseNote?: string;
 }
 
 export interface NoiseRemovalConfig {
@@ -414,6 +416,7 @@ export interface NoiseRemovalConfig {
   voiceVolume: number; // 0..200 (%)
   originalAudioVolume: number; // 0..200 (%)
   musicVolume: number; // 0..200 (%)
+  autoDuckMusic?: boolean;
 }
 
 export const DEFAULT_NOISE_REMOVAL: NoiseRemovalConfig = {
@@ -427,6 +430,7 @@ export const DEFAULT_NOISE_REMOVAL: NoiseRemovalConfig = {
   voiceVolume: 115,
   originalAudioVolume: 100,
   musicVolume: 55,
+  autoDuckMusic: true,
 };
 
 export interface ExportSettings {

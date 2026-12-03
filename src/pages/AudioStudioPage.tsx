@@ -6,6 +6,7 @@ import {
   Music,
   Pause,
   Play,
+  Repeat,
   RotateCcw,
   Sparkles,
   Square,
@@ -27,6 +28,7 @@ import {
 import {
   BUILTIN_SFX_PRESETS,
   BuiltInMusicPreset,
+  HISTORICAL_COPYRIGHT_NOTICE,
   generateBuiltInAudioTrack,
 } from '@/audio/audioStudioEngine';
 import { BackgroundMusicLibrary } from '@/components/BackgroundMusicLibrary';
@@ -254,6 +256,8 @@ export const AudioStudioPage: React.FC = () => {
           muted: false,
           fadeIn: kind === 'music' ? 0.8 : 0,
           fadeOut: kind === 'music' ? 1.2 : 0,
+          loop: kind === 'music',
+          licenseNote: HISTORICAL_COPYRIGHT_NOTICE,
         },
       ],
     }), true);
@@ -288,6 +292,7 @@ export const AudioStudioPage: React.FC = () => {
             muted: false,
             fadeIn: 0.8,
             fadeOut: 1.2,
+            loop: true,
           },
         ],
       }), true);
@@ -670,26 +675,58 @@ export const AudioStudioPage: React.FC = () => {
 
         {/* Active Project Audio Tracks */}
         <div className="glass-panel rounded-2xl p-5 space-y-4">
-          <h2 className="font-display font-bold text-base text-white">
-            Project Audio Tracks ({project.audioTracks.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display font-bold text-base text-white">
+              Project Audio Tracks ({project.audioTracks.length})
+            </h2>
+            <button
+              onClick={() => setCfg({ autoDuckMusic: cfg.autoDuckMusic === false })}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                cfg.autoDuckMusic !== false
+                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                  : 'bg-white/5 border-white/10 text-zinc-400'
+              }`}
+            >
+              Auto-Duck on Speech: {cfg.autoDuckMusic !== false ? 'ON' : 'OFF'}
+            </button>
+          </div>
 
           {project.audioTracks.length === 0 ? (
             <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center text-xs text-zinc-400">
-              No extra audio tracks added yet. Add background music, sound effects, upload an audio file, or record a voiceover.
+              No extra audio tracks added yet. Add historical, inspiring, or love background music, sound effects, upload an audio file, or record a voiceover.
             </div>
           ) : (
-            <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
               {project.audioTracks.map((trk) => (
-                <div key={trk.id} className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs">
+                <div key={trk.id} className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <span className="font-semibold text-white">{trk.name}</span>
                       <span className="ml-2 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] uppercase">
                         {trk.kind}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      {trk.kind === 'music' && (
+                        <button
+                          onClick={() =>
+                            updateProject((p) => ({
+                              ...p,
+                              audioTracks: p.audioTracks.map((a) =>
+                                a.id === trk.id ? { ...a, loop: a.loop === false } : a
+                              ),
+                            }))
+                          }
+                          title="Loop music across timeline"
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 border ${
+                            trk.loop !== false
+                              ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                              : 'bg-white/5 border-white/10 text-zinc-400'
+                          }`}
+                        >
+                          <Repeat className="w-3 h-3" /> Loop
+                        </button>
+                      )}
                       <button
                         onClick={() =>
                           updateProject((p) => ({
@@ -769,6 +806,67 @@ export const AudioStudioPage: React.FC = () => {
                             ...p,
                             audioTracks: p.audioTracks.map((a) =>
                               a.id === trk.id ? { ...a, fadeOut: parseFloat(e.target.value) } : a
+                            ),
+                          }))
+                        }
+                        className="w-full h-1"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Trim & Timeline Sync Controls */}
+                  <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/5">
+                    <label className="space-y-1">
+                      <span className="text-zinc-400">Sync Start ({trk.startTime.toFixed(1)}s)</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={60}
+                        step={0.2}
+                        value={trk.startTime}
+                        onChange={(e) =>
+                          updateProject((p) => ({
+                            ...p,
+                            audioTracks: p.audioTracks.map((a) =>
+                              a.id === trk.id ? { ...a, startTime: parseFloat(e.target.value) } : a
+                            ),
+                          }))
+                        }
+                        className="w-full h-1"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-zinc-400">Trim In ({trk.trimStart.toFixed(1)}s)</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, trk.trimEnd - 0.5)}
+                        step={0.2}
+                        value={trk.trimStart}
+                        onChange={(e) =>
+                          updateProject((p) => ({
+                            ...p,
+                            audioTracks: p.audioTracks.map((a) =>
+                              a.id === trk.id ? { ...a, trimStart: parseFloat(e.target.value) } : a
+                            ),
+                          }))
+                        }
+                        className="w-full h-1"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-zinc-400">Trim Out ({trk.trimEnd.toFixed(1)}s)</span>
+                      <input
+                        type="range"
+                        min={Math.min(trk.duration, trk.trimStart + 0.5)}
+                        max={trk.duration}
+                        step={0.2}
+                        value={trk.trimEnd}
+                        onChange={(e) =>
+                          updateProject((p) => ({
+                            ...p,
+                            audioTracks: p.audioTracks.map((a) =>
+                              a.id === trk.id ? { ...a, trimEnd: parseFloat(e.target.value) } : a
                             ),
                           }))
                         }

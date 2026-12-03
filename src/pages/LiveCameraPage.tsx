@@ -95,6 +95,8 @@ export const LiveCameraPage: React.FC = () => {
   const [showMusicDrawer, setShowMusicDrawer] = useState(false);
   const [selectedLiveMusic, setSelectedLiveMusic] = useState<SelectedLiveMusic | null>(null);
   const [liveMusicVolume, setLiveMusicVolume] = useState(0.35);
+  const [liveMicVolume, setLiveMicVolume] = useState(1.0);
+  const [liveAutoDuck, setLiveAutoDuck] = useState(true);
   const [liveMusicMonitor, setLiveMusicMonitor] = useState(false);
 
   const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
@@ -360,7 +362,9 @@ export const LiveCameraPage: React.FC = () => {
           streamRef.current,
           musicUrl,
           liveMusicVolume,
-          liveMusicMonitor
+          liveMusicMonitor,
+          liveMicVolume,
+          liveAutoDuck
         );
       }
       recorderRef.current.start(canvas, audioStreamForRecorder, recFps, 10_000_000);
@@ -905,6 +909,19 @@ export const LiveCameraPage: React.FC = () => {
         onVolumeChange={(v) => {
           setLiveMusicVolume(v);
           liveMusicMixerRef.current.setVolume(v);
+        }}
+        micVolume={liveMicVolume}
+        onMicVolumeChange={(v) => {
+          setLiveMicVolume(v);
+          liveMusicMixerRef.current.setMicVolume(v);
+        }}
+        autoDuck={liveAutoDuck}
+        onToggleAutoDuck={() => {
+          setLiveAutoDuck((prev) => {
+            const next = !prev;
+            liveMusicMixerRef.current.setAutoDuck(next);
+            return next;
+          });
         }}
         monitorSpeakers={liveMusicMonitor}
         onToggleMonitor={() => {
