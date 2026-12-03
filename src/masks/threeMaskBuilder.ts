@@ -73,7 +73,7 @@ function buildAnatomicalShellGeometry(mask: MaskDefinition): THREE.BufferGeometr
   const thetaStart = isHalfCowl ? Math.PI * 0.06 : isShinobi ? Math.PI * 0.44 : Math.PI * 0.08;
   const thetaLen = isHalfCowl ? Math.PI * 0.52 : isShinobi ? Math.PI * 0.44 : Math.PI * 0.84;
 
-  const geo = new THREE.SphereGeometry(1.0, 52, 40, -Math.PI * 0.12, Math.PI * 1.24, thetaStart, thetaLen);
+  const geo = new THREE.SphereGeometry(1.0, 56, 44, -Math.PI * 0.08, Math.PI * 1.16, thetaStart, thetaLen);
   const pos = geo.attributes.position;
 
   for (let i = 0; i < pos.count; i++) {
@@ -81,21 +81,19 @@ function buildAnatomicalShellGeometry(mask: MaskDefinition): THREE.BufferGeometr
     let y = pos.getY(i);
     let z = pos.getZ(i);
 
-    // Rotate sphere forward-facing (+Z)
-    // Default SphereGeometry phi=0 starts at +X, phi=PI/2 is +Z
-    // Map cleanly by working in normalized anatomical coordinates:
-    // Taper jaw below y < -0.1
+    // SphereGeometry with phi in [-0.08π, 1.08π] already faces +Z symmetrically (x ∈ [-1, 1], z > 0 front).
+    // Taper jawline naturally below y < -0.05
     if (y < -0.05) {
       const jawT = Math.min(1, (-0.05 - y) / 0.9);
-      const jawTaper = f.silhouette === 'iron-helm' || f.silhouette === 'robot-chassis' ? 0.24 : 0.34;
+      const jawTaper = f.silhouette === 'iron-helm' || f.silhouette === 'robot-chassis' ? 0.22 : 0.30;
       x *= 1 - jawT * jawTaper;
-      z *= 1 - jawT * 0.14;
+      z *= 1 - jawT * 0.12;
       y -= jawT * 0.12;
     }
 
-    // Cranial width & depth proportions
-    x *= f.silhouette === 'venom-symbiote' ? 0.94 : 0.92;
-    y *= 1.15;
+    // Full-face wearable anatomical proportions (covers entire forehead, cheeks, jaw & chin)
+    x *= f.silhouette === 'venom-symbiote' ? 1.04 : 1.02;
+    y *= 1.24;
     z *= 0.88;
 
     if (z > 0.05) {
@@ -412,12 +410,10 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   emissiveMaterials.push(glowMat);
   allMaterials.push(primaryMat, secondaryMat, accentMat, glowMat);
 
-  // 1. Sculpted Anatomical Cowl / Helmet Shell
+  // 1. Sculpted Anatomical Full-Face Cowl / Helmet Shell (already centered on +Z)
   const shellGeo = buildAnatomicalShellGeometry(mask);
-  // Rotate shell so +Z faces camera (SphereGeometry starts phi=0 at +X; rotateY(-PI/2) aligns phi=PI/2 to +Z)
-  shellGeo.rotateY(-Math.PI / 2);
   const shellMesh = new THREE.Mesh(shellGeo, primaryMat);
-  shellMesh.position.set(0, f.silhouette === 'shinobi-mask' ? -0.1 : 0.02, 0.04);
+  shellMesh.position.set(0, f.silhouette === 'shinobi-mask' ? -0.1 : 0.02, 0.0);
   headGroup.add(shellMesh);
 
   // 2. Character-Specific Hero Armor / Mask Layering
@@ -457,14 +453,21 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     faceplate.position.set(0, 0.08, 0.72);
     headGroup.add(faceplate);
   } else if (f.silhouette === 'spider-cowl') {
-    // Cobalt side-temple & jaw tactical panels
+    // Sleek contoured cobalt neck/jawline collar wings that hug the lower cowl seamlessly
     [-1, 1].forEach((dir) => {
-      const panelGeo = new THREE.BoxGeometry(0.22, 0.82, 0.42);
-      const panel = new THREE.Mesh(panelGeo, secondaryMat);
-      panel.position.set(dir * 0.78, -0.05, 0.2);
-      panel.rotation.y = dir * -0.4;
-      panel.rotation.z = dir * -0.1;
-      headGroup.add(panel);
+      const sideGeo = new THREE.SphereGeometry(
+        1.015,
+        20,
+        20,
+        dir < 0 ? -Math.PI * 0.08 : Math.PI * 0.88,
+        Math.PI * 0.2,
+        Math.PI * 0.42,
+        Math.PI * 0.46
+      );
+      sideGeo.scale(1.02, 1.24, 0.88);
+      const sideMesh = new THREE.Mesh(sideGeo, secondaryMat);
+      sideMesh.position.set(0, 0.02, 0.0);
+      headGroup.add(sideMesh);
     });
   } else if (f.silhouette === 'deadpool-cowl') {
     // Iconic sculpted dark charcoal eye patches wrapping each eye
@@ -619,21 +622,29 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
   const eyeX = mask.alignment.eyeSpacing;
   const eyeY = mask.alignment.eyeY;
-  leftRig.pivot.position.set(-eyeX, eyeY, 0.78);
+  const eyeZ = 0.81;
+  leftRig.pivot.position.set(-eyeX, eyeY, eyeZ);
   leftRig.pivot.rotation.y = -0.18;
-  rightRig.pivot.position.set(eyeX, eyeY, 0.78);
+  rightRig.pivot.position.set(eyeX, eyeY, eyeZ);
   rightRig.pivot.rotation.y = 0.18;
+  if (f.silhouette === 'spider-cowl' || f.silhouette === 'deadpool-cowl') {
+    leftRig.pivot.scale.setScalar(1.16);
+    rightRig.pivot.scale.setScalar(1.16);
+  }
   headGroup.add(leftRig.pivot, rightRig.pivot);
 
-  // 5. Sculpted Eyebrow Ridges
+  // 5. Sculpted Eyebrow Ridges (hidden on fabric cowls like Spider-Man/Deadpool where lenses express brows)
+  const showBrowBar = f.silhouette !== 'spider-cowl' && f.silhouette !== 'deadpool-cowl';
   const browGeo = new THREE.BoxGeometry(0.38, 0.065, 0.1);
   const leftBrow = new THREE.Mesh(browGeo, f.hasCircuitGlow ? glowMat : accentMat);
-  leftBrow.position.set(-eyeX, eyeY + 0.2, 0.82);
+  leftBrow.position.set(-eyeX, eyeY + 0.2, 0.83);
   leftBrow.rotation.z = -0.16;
+  leftBrow.visible = showBrowBar;
 
   const rightBrow = new THREE.Mesh(browGeo, f.hasCircuitGlow ? glowMat : accentMat);
-  rightBrow.position.set(eyeX, eyeY + 0.2, 0.82);
+  rightBrow.position.set(eyeX, eyeY + 0.2, 0.83);
   rightBrow.rotation.z = 0.16;
+  rightBrow.visible = showBrowBar;
   headGroup.add(leftBrow, rightBrow);
 
   // 6. Snout / Beak / Respirator
@@ -766,7 +777,7 @@ export function applyTrackingToThreeMask(
   rig.root.position.set(worldX, worldY, align.offsetZ);
 
   const baseScale =
-    Math.max(0.28, face.faceScale * frustumW * 1.15 * align.scaleMultiplier) * custom.size;
+    Math.max(0.32, face.faceScale * frustumW * 1.48 * align.scaleMultiplier) * custom.size;
   rig.root.scale.setScalar(baseScale);
 
   const yawSign = mirrored ? 1 : -1;
