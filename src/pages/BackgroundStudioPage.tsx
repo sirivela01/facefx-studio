@@ -6,7 +6,6 @@ import {
   Film,
   FlipHorizontal2,
   Image as ImageIcon,
-  Music,
   Pause,
   Play,
   RotateCcw,
@@ -33,8 +32,6 @@ import {
 } from '@/backgrounds/selfieSegmentationService';
 import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
-import { LiveMusicMixer, generateBuiltInAudioTrack } from '@/audio/audioStudioEngine';
-import { LiveMusicDrawer, SelectedLiveMusic } from '@/components/LiveMusicDrawer';
 import {
   buildFilterCssString,
   getFilterPresetById,
@@ -53,7 +50,6 @@ export const BackgroundStudioPage: React.FC = () => {
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
-  const liveMusicMixerRef = useRef<LiveMusicMixer>(new LiveMusicMixer());
   const rafRef = useRef<number>(0);
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -67,12 +63,6 @@ export const BackgroundStudioPage: React.FC = () => {
   const [recElapsed, setRecElapsed] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
   const [savedToProject, setSavedToProject] = useState(false);
-  const [showMusicDrawer, setShowMusicDrawer] = useState(false);
-  const [selectedLiveMusic, setSelectedLiveMusic] = useState<SelectedLiveMusic | null>(null);
-  const [liveMusicVolume, setLiveMusicVolume] = useState(0.35);
-  const [liveMicVolume, setLiveMicVolume] = useState(1.0);
-  const [liveAutoDuck, setLiveAutoDuck] = useState(true);
-  const [liveMusicMonitor, setLiveMusicMonitor] = useState(false);
 
   const bgConfig: VirtualBackgroundConfig = project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
 
@@ -89,7 +79,6 @@ export const BackgroundStudioPage: React.FC = () => {
     threeStageRef.current = new ThreeMaskStage();
     return () => {
       cancelAnimationFrame(rafRef.current);
-      liveMusicMixerRef.current.stop();
       stopMediaStream(streamRef.current);
       threeStageRef.current?.dispose();
     };
@@ -105,7 +94,6 @@ export const BackgroundStudioPage: React.FC = () => {
 
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
-    liveMusicMixerRef.current.stop();
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -255,34 +243,16 @@ export const BackgroundStudioPage: React.FC = () => {
     }
   };
 
-  const handleStartRecording = async () => {
+  const handleStartRecording = () => {
     if (!canvasRef.current || !cameraActive) return;
     setLastRecording(null);
     setSavedToProject(false);
     try {
-      let audioStreamForRecorder: MediaStream | null = streamRef.current;
-      if (selectedLiveMusic) {
-        const musicUrl =
-          selectedLiveMusic.customUrl ?? (await generateBuiltInAudioTrack(selectedLiveMusic.id)).url;
-        audioStreamForRecorder = await liveMusicMixerRef.current.createMixedStream(
-          streamRef.current,
-          musicUrl,
-          liveMusicVolume,
-          liveMusicMonitor,
-          liveMicVolume,
-          liveAutoDuck
-        );
-      }
-      recorderRef.current.start(canvasRef.current, audioStreamForRecorder, 30, 10_000_000);
+      recorderRef.current.start(canvasRef.current, streamRef.current, 30, 10_000_000);
       setRecState('recording');
       setRecElapsed(0);
-      showToast(
-        selectedLiveMusic
-          ? `Recording started with "${selectedLiveMusic.name}" music`
-          : 'Recording started with AI Virtual Background'
-      );
+      showToast('Recording started with AI Virtual Background');
     } catch (err) {
-      liveMusicMixerRef.current.stop();
       showToast(err instanceof Error ? err.message : 'Failed to start recording');
     }
   };
@@ -290,7 +260,6 @@ export const BackgroundStudioPage: React.FC = () => {
   const handleStopRecording = async () => {
     try {
       const res = await recorderRef.current.stop();
-      liveMusicMixerRef.current.stop();
       setRecState('idle');
       setLastRecording(res);
       try {
@@ -301,7 +270,6 @@ export const BackgroundStudioPage: React.FC = () => {
         showToast('Recording complete! Click Download to save to your device.');
       }
     } catch (err) {
-      liveMusicMixerRef.current.stop();
       setRecState('idle');
       showToast(err instanceof Error ? err.message : 'Recording failed');
     }
@@ -367,18 +335,6 @@ export const BackgroundStudioPage: React.FC = () => {
             }`}
           >
             <FlipHorizontal2 className="w-4 h-4" /> Mirror
-          </button>
-
-          <button
-            onClick={() => setShowMusicDrawer(true)}
-            className={`px-3 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 ${
-              selectedLiveMusic
-                ? 'bg-pink-500/20 border-pink-400/40 text-pink-200'
-                : 'bg-white/5 border-white/10 text-zinc-300'
-            }`}
-          >
-            <Music className="w-4 h-4" />
-            {selectedLiveMusic ? selectedLiveMusic.name : 'Add Music'}
           </button>
         </div>
       </div>
@@ -543,39 +499,6 @@ export const BackgroundStudioPage: React.FC = () => {
 
       {/* Background Library & Advanced Controls */}
       <BackgroundStudioPanel config={bgConfig} onChange={setBgConfig} />
-
-      <LiveMusicDrawer
-        open={showMusicDrawer}
-        onClose={() => setShowMusicDrawer(false)}
-        selectedMusic={selectedLiveMusic}
-        onSelectMusic={setSelectedLiveMusic}
-        volume={liveMusicVolume}
-        onVolumeChange={(v) => {
-          setLiveMusicVolume(v);
-          liveMusicMixerRef.current.setVolume(v);
-        }}
-        micVolume={liveMicVolume}
-        onMicVolumeChange={(v) => {
-          setLiveMicVolume(v);
-          liveMusicMixerRef.current.setMicVolume(v);
-        }}
-        autoDuck={liveAutoDuck}
-        onToggleAutoDuck={() => {
-          setLiveAutoDuck((prev) => {
-            const next = !prev;
-            liveMusicMixerRef.current.setAutoDuck(next);
-            return next;
-          });
-        }}
-        monitorSpeakers={liveMusicMonitor}
-        onToggleMonitor={() => {
-          setLiveMusicMonitor((prev) => {
-            const next = !prev;
-            liveMusicMixerRef.current.setMonitor(next);
-            return next;
-          });
-        }}
-      />
     </div>
   );
 };

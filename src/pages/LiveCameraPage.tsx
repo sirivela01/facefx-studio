@@ -8,7 +8,6 @@ import {
   FlipHorizontal2,
   Image as ImageIcon,
   Mic,
-  Music,
   Pause,
   Play,
   RefreshCw,
@@ -44,8 +43,6 @@ import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
-import { LiveMusicMixer, generateBuiltInAudioTrack } from '@/audio/audioStudioEngine';
-import { LiveMusicDrawer, SelectedLiveMusic } from '@/components/LiveMusicDrawer';
 import {
   buildFilterCssString,
   getFilterPresetById,
@@ -71,7 +68,6 @@ export const LiveCameraPage: React.FC = () => {
   const segInitTriggeredRef = useRef(false);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
-  const liveMusicMixerRef = useRef<LiveMusicMixer>(new LiveMusicMixer());
   const rafRef = useRef<number>(0);
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -92,12 +88,6 @@ export const LiveCameraPage: React.FC = () => {
   const [recElapsed, setRecElapsed] = useState<number>(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
   const [savedToProject, setSavedToProject] = useState(false);
-  const [showMusicDrawer, setShowMusicDrawer] = useState(false);
-  const [selectedLiveMusic, setSelectedLiveMusic] = useState<SelectedLiveMusic | null>(null);
-  const [liveMusicVolume, setLiveMusicVolume] = useState(0.35);
-  const [liveMicVolume, setLiveMicVolume] = useState(1.0);
-  const [liveAutoDuck, setLiveAutoDuck] = useState(true);
-  const [liveMusicMonitor, setLiveMusicMonitor] = useState(false);
 
   const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
   const [showCustomize, setShowCustomize] = useState(false);
@@ -118,7 +108,6 @@ export const LiveCameraPage: React.FC = () => {
 
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
-    liveMusicMixerRef.current.stop();
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -131,7 +120,6 @@ export const LiveCameraPage: React.FC = () => {
     threeStageRef.current = new ThreeMaskStage();
     return () => {
       cancelAnimationFrame(rafRef.current);
-      liveMusicMixerRef.current.stop();
       stopMediaStream(streamRef.current);
       threeStageRef.current?.dispose();
     };
@@ -348,35 +336,17 @@ export const LiveCameraPage: React.FC = () => {
     showToast('Photo captured and downloaded!');
   };
 
-  const handleStartRecording = async () => {
+  const handleStartRecording = () => {
     const canvas = canvasRef.current;
     if (!canvas || !cameraActive) return;
     setLastRecording(null);
     setSavedToProject(false);
     try {
-      let audioStreamForRecorder: MediaStream | null = streamRef.current;
-      if (selectedLiveMusic) {
-        const musicUrl =
-          selectedLiveMusic.customUrl ?? (await generateBuiltInAudioTrack(selectedLiveMusic.id)).url;
-        audioStreamForRecorder = await liveMusicMixerRef.current.createMixedStream(
-          streamRef.current,
-          musicUrl,
-          liveMusicVolume,
-          liveMusicMonitor,
-          liveMicVolume,
-          liveAutoDuck
-        );
-      }
-      recorderRef.current.start(canvas, audioStreamForRecorder, recFps, 10_000_000);
+      recorderRef.current.start(canvas, streamRef.current, recFps, 10_000_000);
       setRecState('recording');
       setRecElapsed(0);
-      showToast(
-        selectedLiveMusic
-          ? `Recording started with "${selectedLiveMusic.name}" music`
-          : 'Recording started with applied mask & effects'
-      );
+      showToast('Recording started with applied mask & effects');
     } catch (err) {
-      liveMusicMixerRef.current.stop();
       showToast(err instanceof Error ? err.message : 'Failed to start recording');
     }
   };
@@ -394,7 +364,6 @@ export const LiveCameraPage: React.FC = () => {
   const handleStopRecording = async () => {
     try {
       const result = await recorderRef.current.stop();
-      liveMusicMixerRef.current.stop();
       setRecState('idle');
       setLastRecording(result);
       // Immediately persist recorded clip into project & IndexedDB so switching tabs or clicking Save never loses it
@@ -406,7 +375,6 @@ export const LiveCameraPage: React.FC = () => {
         showToast('Recording complete! Click Download to save to your device.');
       }
     } catch (err) {
-      liveMusicMixerRef.current.stop();
       setRecState('idle');
       showToast(err instanceof Error ? err.message : 'Recording stopped with error');
     }
@@ -512,20 +480,6 @@ export const LiveCameraPage: React.FC = () => {
           >
             <ImageIcon className="w-4 h-4" />
             <span className="hidden sm:inline">Virtual BG</span>
-          </button>
-
-          <button
-            onClick={() => setShowMusicDrawer(true)}
-            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-              selectedLiveMusic
-                ? 'bg-pink-500/20 border-pink-400/40 text-pink-200'
-                : 'bg-white/5 border-white/10 text-zinc-300'
-            }`}
-          >
-            <Music className="w-4 h-4" />
-            <span className="hidden sm:inline">
-              {selectedLiveMusic ? selectedLiveMusic.name : 'Add Music'}
-            </span>
           </button>
 
           <button
@@ -899,39 +853,6 @@ export const LiveCameraPage: React.FC = () => {
           />
         </div>
       )}
-
-      <LiveMusicDrawer
-        open={showMusicDrawer}
-        onClose={() => setShowMusicDrawer(false)}
-        selectedMusic={selectedLiveMusic}
-        onSelectMusic={setSelectedLiveMusic}
-        volume={liveMusicVolume}
-        onVolumeChange={(v) => {
-          setLiveMusicVolume(v);
-          liveMusicMixerRef.current.setVolume(v);
-        }}
-        micVolume={liveMicVolume}
-        onMicVolumeChange={(v) => {
-          setLiveMicVolume(v);
-          liveMusicMixerRef.current.setMicVolume(v);
-        }}
-        autoDuck={liveAutoDuck}
-        onToggleAutoDuck={() => {
-          setLiveAutoDuck((prev) => {
-            const next = !prev;
-            liveMusicMixerRef.current.setAutoDuck(next);
-            return next;
-          });
-        }}
-        monitorSpeakers={liveMusicMonitor}
-        onToggleMonitor={() => {
-          setLiveMusicMonitor((prev) => {
-            const next = !prev;
-            liveMusicMixerRef.current.setMonitor(next);
-            return next;
-          });
-        }}
-      />
     </div>
   );
 };

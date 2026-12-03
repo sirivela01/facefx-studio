@@ -27,11 +27,8 @@ import {
 } from '@/noise-removal/aiNoiseRemover';
 import {
   BUILTIN_SFX_PRESETS,
-  BuiltInMusicPreset,
-  HISTORICAL_COPYRIGHT_NOTICE,
   generateBuiltInAudioTrack,
 } from '@/audio/audioStudioEngine';
-import { BackgroundMusicLibrary } from '@/components/BackgroundMusicLibrary';
 import { saveMediaBlob } from '@/storage/indexedDb';
 
 const WaveformBars: React.FC<{
@@ -256,50 +253,10 @@ export const AudioStudioPage: React.FC = () => {
           muted: false,
           fadeIn: kind === 'music' ? 0.8 : 0,
           fadeOut: kind === 'music' ? 1.2 : 0,
-          loop: kind === 'music',
-          licenseNote: HISTORICAL_COPYRIGHT_NOTICE,
         },
       ],
     }), true);
     showToast(`Added "${name}" to project audio tracks`);
-  };
-
-  const handleAddMusicPreset = async (preset: BuiltInMusicPreset) => {
-    await addBuiltInTrack(preset.id, preset.name, 'music');
-  };
-
-  const handleUploadBackgroundMusicFile = async (file: File) => {
-    try {
-      const url = URL.createObjectURL(file);
-      const buf = await decodeAudioFromUrl(url);
-      const mediaKey = `music_${Date.now()}`;
-      await saveMediaBlob(mediaKey, file);
-      updateProject((p) => ({
-        ...p,
-        audioTracks: [
-          ...p.audioTracks,
-          {
-            id: `mus_${Date.now()}`,
-            name: file.name.replace(/\.[^.]+$/, ''),
-            kind: 'music',
-            mediaKey,
-            objectUrl: url,
-            duration: buf.duration,
-            startTime: 0,
-            trimStart: 0,
-            trimEnd: buf.duration,
-            volume: 0.55,
-            muted: false,
-            fadeIn: 0.8,
-            fadeOut: 1.2,
-            loop: true,
-          },
-        ],
-      }), true);
-      showToast(`Added "${file.name}" to project background music`);
-    } catch {
-      showToast('Could not load audio file. Try MP3, WAV, M4A, or WebM.');
-    }
   };
 
   const toggleVoiceoverRecord = async () => {
@@ -624,13 +581,13 @@ export const AudioStudioPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Music, Voiceover & Sound Effects Studio */}
+      {/* Voiceover & Sound Effects Studio */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="glass-panel rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
               <Music className="w-4 h-4 text-violet-400" />
-              Background Music &amp; Sound Effects
+              Voiceover &amp; Sound Effects
             </h2>
             <button
               onClick={toggleVoiceoverRecord}
@@ -643,18 +600,6 @@ export const AudioStudioPage: React.FC = () => {
               {voRecording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-rose-400" />}
               {voRecording ? 'Stop Voiceover' : 'Record Voiceover'}
             </button>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              Background Music Library (Inspiring, Love, Emotional &amp; More)
-            </div>
-            <BackgroundMusicLibrary
-              onSelectPreset={handleAddMusicPreset}
-              onUploadCustomMusic={handleUploadBackgroundMusicFile}
-              addedPresetNames={project.audioTracks.filter((a) => a.kind === 'music').map((a) => a.name)}
-              actionLabel="Add Music"
-            />
           </div>
 
           <div className="space-y-2">

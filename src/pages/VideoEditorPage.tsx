@@ -9,12 +9,10 @@ import {
   Frame,
   Layers,
   Merge,
-  Music,
   Palette,
   Pause,
   Play,
   Plus,
-  Repeat,
   RotateCw,
   Scissors,
   Sliders,
@@ -24,7 +22,6 @@ import {
   Type,
   Upload,
   Volume2,
-  VolumeX,
   Wand2,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
@@ -63,16 +60,8 @@ import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother } from '@/animations/expressionSmoother';
-import {
-  BuiltInMusicPreset,
-  HISTORICAL_COPYRIGHT_NOTICE,
-  generateBuiltInAudioTrack,
-} from '@/audio/audioStudioEngine';
-import { BackgroundMusicLibrary } from '@/components/BackgroundMusicLibrary';
-import { decodeAudioFromUrl } from '@/noise-removal/aiNoiseRemover';
-import { saveMediaBlob } from '@/storage/indexedDb';
 
-type InspectorTab = 'clips' | 'filters' | 'frames' | 'text' | 'fx' | 'music';
+type InspectorTab = 'clips' | 'filters' | 'frames' | 'text' | 'fx';
 
 const ASPECT_RATIOS: { id: AspectRatio; label: string }[] = [
   { id: '16:9', label: '16:9' },
@@ -653,9 +642,9 @@ export const VideoEditorPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Inspector Panel (Filters, Frames, Text/Stickers, Transitions/FX, Clip Props, Music) */}
+        {/* Right Inspector Panel (Filters, Frames, Text/Stickers, Transitions/FX, Clip Props) */}
         <div className="lg:col-span-5 xl:col-span-4 glass-panel rounded-2xl p-4 flex flex-col max-h-[580px]">
-          <div className="grid grid-cols-6 gap-1 bg-white/5 p-1 rounded-xl border border-white/10 mb-3 shrink-0">
+          <div className="grid grid-cols-5 gap-1 bg-white/5 p-1 rounded-xl border border-white/10 mb-3 shrink-0">
             {(
               [
                 ['clips', 'Clip', Sliders],
@@ -663,7 +652,6 @@ export const VideoEditorPage: React.FC = () => {
                 ['frames', 'Frames', Frame],
                 ['text', 'Text/FX', Type],
                 ['fx', 'Trans', Wand2],
-                ['music', 'Music', Music],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -1421,238 +1409,6 @@ export const VideoEditorPage: React.FC = () => {
                 </div>
               </div>
             )}
-
-            {/* BACKGROUND MUSIC TAB */}
-            {tab === 'music' && (
-              <div className="space-y-4">
-                <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                      <Music className="w-3.5 h-3.5 text-violet-400" /> Music Mix Level
-                    </span>
-                    <span className="font-mono text-cyan-300">{project.noiseRemoval.musicVolume}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={150}
-                    value={project.noiseRemoval.musicVolume}
-                    onChange={(e) =>
-                      updateProject((p) => ({
-                        ...p,
-                        noiseRemoval: { ...p.noiseRemoval, musicVolume: Number(e.target.value) },
-                      }))
-                    }
-                    className="w-full h-1.5"
-                  />
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-zinc-400">Auto-Duck Music on Speech</span>
-                    <button
-                      onClick={() =>
-                        updateProject((p) => ({
-                          ...p,
-                          noiseRemoval: {
-                            ...p.noiseRemoval,
-                            autoDuckMusic: p.noiseRemoval.autoDuckMusic === false,
-                          },
-                        }))
-                      }
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                        project.noiseRemoval.autoDuckMusic !== false
-                          ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
-                          : 'bg-white/5 border-white/10 text-zinc-400'
-                      }`}
-                    >
-                      {project.noiseRemoval.autoDuckMusic !== false ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                {project.audioTracks.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                      Active Audio Tracks ({project.audioTracks.length})
-                    </div>
-                    {project.audioTracks.map((trk) => (
-                      <div
-                        key={trk.id}
-                        className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-400/25 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate">{trk.name}</div>
-                            <div className="text-[10px] text-zinc-400 uppercase">
-                              {trk.kind} • {trk.startTime.toFixed(1)}s sync
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            {trk.kind === 'music' && (
-                              <button
-                                onClick={() =>
-                                  updateProject((p) => ({
-                                    ...p,
-                                    audioTracks: p.audioTracks.map((a) =>
-                                      a.id === trk.id ? { ...a, loop: a.loop === false } : a
-                                    ),
-                                  }))
-                                }
-                                title="Loop music"
-                                className={`p-1.5 rounded-lg border ${
-                                  trk.loop !== false
-                                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
-                                    : 'bg-white/5 border-white/10 text-zinc-400'
-                                }`}
-                              >
-                                <Repeat className="w-3 h-3" />
-                              </button>
-                            )}
-                            <button
-                              onClick={() =>
-                                updateProject((p) => ({
-                                  ...p,
-                                  audioTracks: p.audioTracks.map((a) =>
-                                    a.id === trk.id ? { ...a, muted: !a.muted } : a
-                                  ),
-                                }))
-                              }
-                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10"
-                            >
-                              {trk.muted ? (
-                                <VolumeX className="w-3.5 h-3.5 text-red-400" />
-                              ) : (
-                                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
-                              )}
-                            </button>
-                            <button
-                              onClick={() =>
-                                updateProject(
-                                  (p) => ({
-                                    ...p,
-                                    audioTracks: p.audioTracks.filter((a) => a.id !== trk.id),
-                                  }),
-                                  true
-                                )
-                              }
-                              className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 text-[10px]">
-                          <label className="space-y-0.5">
-                            <span className="text-zinc-400">Sync Start ({trk.startTime.toFixed(1)}s)</span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={30}
-                              step={0.2}
-                              value={trk.startTime}
-                              onChange={(e) =>
-                                updateProject((p) => ({
-                                  ...p,
-                                  audioTracks: p.audioTracks.map((a) =>
-                                    a.id === trk.id ? { ...a, startTime: parseFloat(e.target.value) } : a
-                                  ),
-                                }))
-                              }
-                              className="w-full h-1"
-                            />
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className="text-zinc-400">Trim End ({trk.trimEnd.toFixed(1)}s)</span>
-                            <input
-                              type="range"
-                              min={Math.min(trk.duration, trk.trimStart + 1)}
-                              max={trk.duration}
-                              step={0.5}
-                              value={trk.trimEnd}
-                              onChange={(e) =>
-                                updateProject((p) => ({
-                                  ...p,
-                                  audioTracks: p.audioTracks.map((a) =>
-                                    a.id === trk.id ? { ...a, trimEnd: parseFloat(e.target.value) } : a
-                                  ),
-                                }))
-                              }
-                              className="w-full h-1"
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <BackgroundMusicLibrary
-                  compact
-                  addedPresetNames={project.audioTracks.filter((a) => a.kind === 'music').map((a) => a.name)}
-                  actionLabel="Add"
-                  onSelectPreset={async (preset: BuiltInMusicPreset) => {
-                    const gen = await generateBuiltInAudioTrack(preset.id);
-                    const mediaKey = `audio_${Date.now()}_${preset.id}`;
-                    await saveMediaBlob(mediaKey, gen.blob);
-                    updateProject((p) => ({
-                      ...p,
-                      audioTracks: [
-                        ...p.audioTracks,
-                        {
-                          id: `trk_${Date.now()}`,
-                          name: preset.name,
-                          kind: 'music',
-                          mediaKey,
-                          objectUrl: gen.url,
-                          duration: gen.duration,
-                          startTime: 0,
-                          trimStart: 0,
-                          trimEnd: gen.duration,
-                          volume: 0.55,
-                          muted: false,
-                          fadeIn: 0.8,
-                          fadeOut: 1.2,
-                          loop: true,
-                          licenseNote: HISTORICAL_COPYRIGHT_NOTICE,
-                        },
-                      ],
-                    }), true);
-                    showToast(`Added "${preset.name}" background music to timeline`);
-                  }}
-                  onUploadCustomMusic={async (file: File) => {
-                    try {
-                      const url = URL.createObjectURL(file);
-                      const buf = await decodeAudioFromUrl(url);
-                      const mediaKey = `music_${Date.now()}`;
-                      await saveMediaBlob(mediaKey, file);
-                      updateProject((p) => ({
-                        ...p,
-                        audioTracks: [
-                          ...p.audioTracks,
-                          {
-                            id: `mus_${Date.now()}`,
-                            name: file.name.replace(/\.[^.]+$/, ''),
-                            kind: 'music',
-                            mediaKey,
-                            objectUrl: url,
-                            duration: buf.duration,
-                            startTime: 0,
-                            trimStart: 0,
-                            trimEnd: buf.duration,
-                            volume: 0.55,
-                            muted: false,
-                            fadeIn: 0.8,
-                            fadeOut: 1.2,
-                          },
-                        ],
-                      }), true);
-                      showToast(`Added "${file.name}" to timeline`);
-                    } catch {
-                      showToast('Could not decode audio file. Try MP3, WAV, or M4A.');
-                    }
-                  }}
-                />
-              </div>
-            )}
           </div>
         </div>
       </div>
@@ -1747,19 +1503,14 @@ export const VideoEditorPage: React.FC = () => {
               {project.audioTracks.map((a) => (
                 <span
                   key={a.id}
-                  onClick={() => setTab('music')}
+                  onClick={() => setNav('audio')}
                   className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/30 text-cyan-100 text-[11px] cursor-pointer"
                 >
                   {a.name}
                 </span>
               ))}
               {!project.noiseRemoval.enabled && project.audioTracks.length === 0 && (
-                <button
-                  onClick={() => setTab('music')}
-                  className="text-zinc-400 hover:text-cyan-300 px-2 text-left transition"
-                >
-                  Original clip audio • Click here to add Inspiring, Love &amp; Background Music
-                </button>
+                <span className="text-zinc-500 px-2">Original clip audio • Open Audio Studio for AI Clean &amp; Voiceover</span>
               )}
             </div>
           </div>
