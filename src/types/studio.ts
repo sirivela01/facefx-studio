@@ -2,6 +2,7 @@ export type NavSection =
   | 'home'
   | 'camera'
   | 'masks'
+  | 'backgrounds'
   | 'editor'
   | 'audio'
   | 'projects'
@@ -469,6 +470,58 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   hardwareAcceleration: true,
 };
 
+export type BackgroundCategory =
+  | 'solid'
+  | 'studio'
+  | 'cinematic'
+  | 'nature'
+  | 'creative'
+  | 'special';
+
+export interface VirtualBackgroundPreset {
+  id: string;
+  name: string;
+  category: BackgroundCategory;
+  description: string;
+  sceneKind: 'solid' | 'gradient' | 'scene';
+  primaryColor: string;
+  secondaryColor?: string;
+  accentColor?: string;
+}
+
+export interface VirtualBackgroundConfig {
+  enabled: boolean;
+  mode: 'none' | 'blur' | 'preset' | 'custom-color' | 'custom-image';
+  presetId: string | null;
+  customColor: string;
+  customImageUrl: string | null;
+  customImageName?: string;
+  intensity: number; // 0 to 100 (%)
+  blur: number; // 0 to 24 (px)
+  brightness: number; // 40 to 180 (%)
+  contrast: number; // 40 to 180 (%)
+  zoom: number; // 1.0 to 2.0
+  offsetX: number; // -50 to 50 (%)
+  offsetY: number; // -50 to 50 (%)
+  edgeFeather: number; // 0 to 100
+}
+
+export const DEFAULT_VIRTUAL_BACKGROUND: VirtualBackgroundConfig = {
+  enabled: false,
+  mode: 'none',
+  presetId: null,
+  customColor: '#1e1b4b',
+  customImageUrl: null,
+  intensity: 100,
+  blur: 0,
+  brightness: 100,
+  contrast: 100,
+  zoom: 1.0,
+  offsetX: 0,
+  offsetY: 0,
+  edgeFeather: 65,
+};
+
 export interface StudioProject {
   id: string;
   name: string;
@@ -481,6 +534,7 @@ export interface StudioProject {
   audioTracks: AudioTrack[];
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
+  backgroundConfig?: VirtualBackgroundConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;

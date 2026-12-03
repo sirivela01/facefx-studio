@@ -174,12 +174,12 @@ export const HomeDashboard: React.FC = () => {
             </button>
 
             <button
-              onClick={() => setNav('projects')}
+              onClick={() => setNav('backgrounds')}
               className="glass-card rounded-2xl p-4 text-left hover:border-emerald-500/40 transition group"
             >
-              <FolderOpen className="w-6 h-6 text-emerald-400 mb-2 group-hover:scale-110 transition-transform" />
-              <div className="font-semibold text-sm text-white">My Projects</div>
-              <div className="text-xs text-zinc-400 mt-0.5">{projectsList.length} saved locally</div>
+              <Layers className="w-6 h-6 text-emerald-400 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-semibold text-sm text-white">AI Backgrounds</div>
+              <div className="text-xs text-zinc-400 mt-0.5">50+ Studios, Nature &amp; Neon</div>
             </button>
           </div>
         </div>

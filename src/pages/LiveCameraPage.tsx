@@ -6,6 +6,7 @@ import {
   Eye,
   Film,
   FlipHorizontal2,
+  Image as ImageIcon,
   Mic,
   Pause,
   Play,
@@ -22,8 +23,14 @@ import {
 import { useStudio } from '@/hooks/useStudioState';
 import { MASK_CATALOG, MASK_CATEGORIES, getMaskById } from '@/masks/maskCatalog';
 import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
-import { MaskCategory } from '@/types/studio';
+import { DEFAULT_VIRTUAL_BACKGROUND, MaskCategory } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
+import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
+import {
+  selfieSegmentationService,
+  SegmentationMaskFrame,
+} from '@/backgrounds/selfieSegmentationService';
+import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
 import {
   applyHardwareZoomIfSupported,
   captureCanvasPhoto,
@@ -57,6 +64,8 @@ export const LiveCameraPage: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
+  const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
+  const segInitTriggeredRef = useRef(false);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
   const rafRef = useRef<number>(0);
@@ -81,6 +90,7 @@ export const LiveCameraPage: React.FC = () => {
 
   const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
   const [showCustomize, setShowCustomize] = useState(false);
+  const [showBgStudio, setShowBgStudio] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [telemetry, setTelemetry] = useState<{
     faces: number;
@@ -128,6 +138,7 @@ export const LiveCameraPage: React.FC = () => {
     let lastTelemetryPush = 0;
     let lastDetectMs = 0;
     let cachedFaces: SmoothedExpressionState[] = [];
+    let cachedSegMask: SegmentationMaskFrame | null = null;
     let lastRawCount = 0;
 
     const tick = (now: number) => {
@@ -146,13 +157,25 @@ export const LiveCameraPage: React.FC = () => {
           const ctx = canvas.getContext('2d');
           if (ctx) {
             const curProj = projectRef.current;
+            const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
             const isMirrored = mirroredRef.current;
             const curZoom = zoomRef.current;
             const timeSec = now / 1000;
 
-            // 1. Face detection at ~30Hz + smooth interpolation at full 60fps
+            // Lazy-load MediaPipe Selfie Segmentation the moment virtual background is enabled
+            if (curBg.enabled && curBg.mode !== 'none' && !segInitTriggeredRef.current) {
+              segInitTriggeredRef.current = true;
+              void selfieSegmentationService.init();
+            }
+
+            // 1. Face & Segmentation inference at ~30Hz + smooth interpolation at full 60fps
             if (now - lastDetectMs >= 28) {
               lastDetectMs = now;
+              if (curBg.enabled && curBg.mode !== 'none') {
+                cachedSegMask = selfieSegmentationService.segmentFrame(video, now, curBg.edgeFeather);
+              } else {
+                cachedSegMask = null;
+              }
               const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
               lastRawCount = rawFaces.length;
               if (rawFaces.length > 0) {
@@ -163,17 +186,31 @@ export const LiveCameraPage: React.FC = () => {
               }
             }
 
-            // 2. Apply active filter CSS + draw video frame with mirror & zoom
+            // 2. Apply active filter CSS + Virtual Background Segmentation or direct Camera draw
             const preset = getFilterPresetById(curProj.activeFilterId);
             const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
             const cssFilter = buildFilterCssString(effAdj);
 
-            ctx.save();
-            ctx.filter = cssFilter;
-            ctx.translate(w / 2, h / 2);
-            ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
-            ctx.drawImage(video, -w / 2, -h / 2, w, h);
-            ctx.restore();
+            const renderedBg = bgCompositorRef.current.render(
+              ctx,
+              video,
+              w,
+              h,
+              curBg,
+              cachedSegMask,
+              cssFilter,
+              isMirrored,
+              curZoom
+            );
+
+            if (!renderedBg) {
+              ctx.save();
+              ctx.filter = cssFilter;
+              ctx.translate(w / 2, h / 2);
+              ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
+              ctx.drawImage(video, -w / 2, -h / 2, w, h);
+              ctx.restore();
+            }
 
             // 3. Render 3D AI Face Mask with independent eye sync & customization
             const activeMask = getMaskById(curProj.activeMaskId);
@@ -412,6 +449,18 @@ export const LiveCameraPage: React.FC = () => {
           >
             <Sliders className="w-4 h-4" />
             <span className="hidden sm:inline">Customize Mask</span>
+          </button>
+
+          <button
+            onClick={() => setShowBgStudio((b) => !b)}
+            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+              showBgStudio || project.backgroundConfig?.enabled
+                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                : 'bg-white/5 border-white/10 text-zinc-300'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Virtual BG</span>
           </button>
 
           <button
@@ -762,6 +811,29 @@ export const LiveCameraPage: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* Inline AI Virtual Background Studio Drawer */}
+      {showBgStudio && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-sm font-display font-bold text-white flex items-center gap-2">
+              <ImageIcon className="w-4 h-4 text-cyan-400" />
+              AI Virtual Background Studio (Live &amp; Recording Integrated)
+            </span>
+            <button
+              onClick={() => setShowBgStudio(false)}
+              className="text-xs text-zinc-400 hover:text-white"
+            >
+              Hide Panel
+            </button>
+          </div>
+          <BackgroundStudioPanel
+            compact
+            config={project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND}
+            onChange={(next) => updateProject((p) => ({ ...p, backgroundConfig: next }))}
+          />
+        </div>
+      )}
     </div>
   );
 };

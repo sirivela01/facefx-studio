@@ -10,6 +10,9 @@ const LiveCameraPage = lazy(() =>
 const MaskGalleryPage = lazy(() =>
   import('@/pages/MaskGalleryPage').then((m) => ({ default: m.MaskGalleryPage }))
 );
+const BackgroundStudioPage = lazy(() =>
+  import('@/pages/BackgroundStudioPage').then((m) => ({ default: m.BackgroundStudioPage }))
+);
 const VideoEditorPage = lazy(() =>
   import('@/pages/VideoEditorPage').then((m) => ({ default: m.VideoEditorPage }))
 );
@@ -37,6 +40,7 @@ const ActiveWorkspace: React.FC = () => {
       {nav === 'home' && <HomeDashboard />}
       {nav === 'camera' && <LiveCameraPage />}
       {nav === 'masks' && <MaskGalleryPage />}
+      {nav === 'backgrounds' && <BackgroundStudioPage />}
       {nav === 'editor' && <VideoEditorPage />}
       {nav === 'audio' && <AudioStudioPage />}
       {nav === 'projects' && <ProjectsPage />}

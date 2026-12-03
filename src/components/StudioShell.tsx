@@ -3,6 +3,7 @@ import {
   Camera,
   FolderKanban,
   Home,
+  Image as ImageIcon,
   Palette,
   Redo2,
   Save,
@@ -21,6 +22,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'home', label: 'Home', icon: Home },
   { id: 'camera', label: 'Live Camera', icon: Camera },
   { id: 'masks', label: 'AI Masks', icon: Sparkles },
+  { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
   { id: 'editor', label: 'Video Editor', icon: Video },
   { id: 'audio', label: 'Audio Studio', icon: Volume2 },
   { id: 'projects', label: 'My Projects', icon: FolderKanban },
@@ -191,32 +193,39 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
       </div>
 
       {/* Mobile / Tablet Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-[#0d0d16]/95 backdrop-blur-xl px-1 py-1.5 flex items-center justify-around">
-        {NAV_ITEMS.slice(0, 6).map((item) => {
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/10 bg-[#0d0d16]/95 backdrop-blur-xl px-1.5 py-1.5 flex items-center justify-around overflow-x-auto gap-1">
+        {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = nav === item.id;
+          const shortLabel =
+            item.id === 'backgrounds'
+              ? 'BG'
+              : item.id === 'masks'
+                ? 'Masks'
+                : item.id === 'camera'
+                  ? 'Camera'
+                  : item.id === 'editor'
+                    ? 'Editor'
+                    : item.id === 'audio'
+                      ? 'Audio'
+                      : item.id === 'projects'
+                        ? 'Projects'
+                        : item.id === 'settings'
+                          ? 'Settings'
+                          : 'Home';
           return (
             <button
               key={item.id}
               onClick={() => setNav(item.id)}
-              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-medium transition ${
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-medium shrink-0 transition ${
                 active ? 'text-violet-300' : 'text-zinc-400'
               }`}
             >
               <Icon className={`w-4 h-4 ${active ? 'text-violet-400' : ''}`} />
-              <span>{item.label.split(' ')[0]}</span>
+              <span>{shortLabel}</span>
             </button>
           );
         })}
-        <button
-          onClick={() => setNav('settings')}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-medium transition ${
-            nav === 'settings' ? 'text-violet-300' : 'text-zinc-400'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-          <span>Settings</span>
-        </button>
       </nav>
 
       {/* Global Toast */}
