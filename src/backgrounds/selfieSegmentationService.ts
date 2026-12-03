@@ -3,6 +3,7 @@ import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
 const BASE = import.meta.env.BASE_URL || '/';
 const LOCAL_WASM_PATH = `${BASE}mediapipe/wasm`;
 const CDN_WASM_PATH = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+const LOCAL_MULTICLASS_MODEL_PATH = `${BASE}mediapipe/selfie_multiclass_256x256.tflite`;
 const LOCAL_SEG_MODEL_PATH = `${BASE}mediapipe/selfie_segmenter.tflite`;
 const CDN_SEG_MODEL_PATH =
   'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
@@ -52,8 +53,13 @@ export class SelfieSegmentationService {
       this.wasmPath = hasLocalWasm ? LOCAL_WASM_PATH : CDN_WASM_PATH;
       const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
 
-      const hasLocalModel = await assetExists(LOCAL_SEG_MODEL_PATH);
-      this.modelPath = hasLocalModel ? LOCAL_SEG_MODEL_PATH : CDN_SEG_MODEL_PATH;
+      const hasMulticlass = await assetExists(LOCAL_MULTICLASS_MODEL_PATH);
+      const hasLocalSeg = hasMulticlass ? false : await assetExists(LOCAL_SEG_MODEL_PATH);
+      this.modelPath = hasMulticlass
+        ? LOCAL_MULTICLASS_MODEL_PATH
+        : hasLocalSeg
+          ? LOCAL_SEG_MODEL_PATH
+          : CDN_SEG_MODEL_PATH;
 
       const opts = {
         baseOptions: {
@@ -152,11 +158,12 @@ export class SelfieSegmentationService {
       const masks = result.confidenceMasks;
       if (!masks || masks.length === 0) return null;
 
-      // selfie_segmenter outputs 1 mask (index 0 = person); multiclass models output index 1 = person
-      const personMask = masks.length >= 2 ? masks[1] : masks[0];
-      const mw = personMask.width;
-      const mh = personMask.height;
-      const raw = personMask.getAsFloat32Array();
+      // multiclass model outputs 6 masks where mask[0] is background; single-class outputs person at mask[0]
+      const isMulticlass = masks.length >= 6;
+      const targetMask = isMulticlass ? masks[0] : masks.length >= 2 ? masks[1] : masks[0];
+      const mw = targetMask.width;
+      const mh = targetMask.height;
+      const raw = targetMask.getAsFloat32Array();
 
       if (!this.outCanvas) {
         this.outCanvas = document.createElement('canvas');
@@ -173,19 +180,23 @@ export class SelfieSegmentationService {
         this.outImageData = this.outCtx.createImageData(mw, mh);
       }
       if (!this.prevMask || this.prevMask.length !== raw.length) {
-        this.prevMask = new Float32Array(raw);
+        this.prevMask = new Float32Array(raw.length);
+        for (let i = 0; i < raw.length; i++) {
+          this.prevMask[i] = isMulticlass ? 1 - raw[i] : raw[i];
+        }
       }
 
-      const featherSpan = 0.12 + (edgeFeather / 100) * 0.34;
-      const lowEdge = Math.max(0.08, 0.5 - featherSpan * 0.55);
-      const highEdge = Math.min(0.94, 0.5 + featherSpan * 0.55);
+      const featherSpan = 0.08 + (edgeFeather / 100) * 0.24;
+      const lowEdge = Math.max(0.28, 0.56 - featherSpan * 0.5);
+      const highEdge = Math.min(0.96, 0.56 + featherSpan * 0.5);
 
       const data = this.outImageData.data;
       const prev = this.prevMask;
 
       for (let i = 0; i < raw.length; i++) {
+        const personRaw = isMulticlass ? 1 - raw[i] : raw[i];
         // Temporal EMA smoothing eliminates edge flicker
-        const smoothed = 0.68 * raw[i] + 0.32 * prev[i];
+        const smoothed = 0.7 * personRaw + 0.3 * prev[i];
         prev[i] = smoothed;
         const alpha = Math.round(smoothstep(lowEdge, highEdge, smoothed) * 255);
         const p = i * 4;

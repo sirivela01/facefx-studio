@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { VirtualBackgroundPreset } from '@/types/studio';
 
+const BASE = import.meta.env.BASE_URL || '/';
 const sceneCanvasCache = new Map<string, HTMLCanvasElement>();
 const thumbCache = new Map<string, string>();
 const listeners = new Map<string, Set<(url: string) => void>>();
+const persistentListeners = new Map<string, Set<(url: string) => void>>();
+const photoStarted = new Set<string>();
 const queue: VirtualBackgroundPreset[] = [];
 let queueActive = false;
 
@@ -588,11 +591,51 @@ function paintSceneToCanvas(preset: VirtualBackgroundPreset, w = 1280, h = 720):
   return canvas;
 }
 
+function drawCoverPhoto(canvas: HTMLCanvasElement, img: HTMLImageElement) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || img.naturalWidth === 0 || img.naturalHeight === 0) return;
+  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  const dw = img.naturalWidth * scale;
+  const dh = img.naturalHeight * scale;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+function buildThumbFromCanvas(full: HTMLCanvasElement): string {
+  const thumb = document.createElement('canvas');
+  thumb.width = 320;
+  thumb.height = 180;
+  const ctx = thumb.getContext('2d')!;
+  ctx.drawImage(full, 0, 0, thumb.width, thumb.height);
+  return thumb.toDataURL('image/jpeg', 0.86);
+}
+
+function ensureRealPhotoLoaded(preset: VirtualBackgroundPreset, targetCanvas: HTMLCanvasElement) {
+  if (preset.sceneKind !== 'scene' || photoStarted.has(preset.id)) return;
+  photoStarted.add(preset.id);
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    drawCoverPhoto(targetCanvas, img);
+    const updatedThumb = buildThumbFromCanvas(targetCanvas);
+    thumbCache.set(preset.id, updatedThumb);
+    persistentListeners.get(preset.id)?.forEach((cb) => cb(updatedThumb));
+  };
+  img.src = `${BASE}backgrounds/${preset.id}.jpg`;
+}
+
 export function getBackgroundCanvas(preset: VirtualBackgroundPreset): HTMLCanvasElement {
   const cached = sceneCanvasCache.get(preset.id);
-  if (cached) return cached;
+  if (cached) {
+    ensureRealPhotoLoaded(preset, cached);
+    return cached;
+  }
   const canvas = paintSceneToCanvas(preset, 1280, 720);
   sceneCanvasCache.set(preset.id, canvas);
+  ensureRealPhotoLoaded(preset, canvas);
   return canvas;
 }
 
@@ -601,12 +644,7 @@ export function getBackgroundThumbnail(preset: VirtualBackgroundPreset): string 
   if (cached) return cached;
 
   const full = getBackgroundCanvas(preset);
-  const thumb = document.createElement('canvas');
-  thumb.width = 320;
-  thumb.height = 180;
-  const ctx = thumb.getContext('2d')!;
-  ctx.drawImage(full, 0, 0, thumb.width, thumb.height);
-  const url = thumb.toDataURL('image/jpeg', 0.82);
+  const url = buildThumbFromCanvas(full);
   thumbCache.set(preset.id, url);
   return url;
 }
@@ -638,19 +676,30 @@ export function useBackgroundThumbnail(preset: VirtualBackgroundPreset): string 
     const cached = thumbCache.get(preset.id);
     if (cached) {
       setUrl(cached);
-      return;
     }
-    let set = listeners.get(preset.id);
-    if (!set) {
-      set = new Set();
-      listeners.set(preset.id, set);
-      queue.push(preset);
-      drainQueue();
+
+    let pSet = persistentListeners.get(preset.id);
+    if (!pSet) {
+      pSet = new Set();
+      persistentListeners.set(preset.id, pSet);
     }
     const cb = (u: string) => setUrl(u);
-    set.add(cb);
+    pSet.add(cb);
+
+    if (!cached) {
+      let set = listeners.get(preset.id);
+      if (!set) {
+        set = new Set();
+        listeners.set(preset.id, set);
+        queue.push(preset);
+        drainQueue();
+      }
+      set.add(cb);
+    }
+
     return () => {
       listeners.get(preset.id)?.delete(cb);
+      persistentListeners.get(preset.id)?.delete(cb);
     };
   }, [preset]);
 
