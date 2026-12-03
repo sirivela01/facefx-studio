@@ -25,10 +25,11 @@ import {
   processAudioWithAI,
 } from '@/noise-removal/aiNoiseRemover';
 import {
-  BUILTIN_MUSIC_PRESETS,
   BUILTIN_SFX_PRESETS,
+  BuiltInMusicPreset,
   generateBuiltInAudioTrack,
 } from '@/audio/audioStudioEngine';
+import { BackgroundMusicLibrary } from '@/components/BackgroundMusicLibrary';
 import { saveMediaBlob } from '@/storage/indexedDb';
 
 const WaveformBars: React.FC<{
@@ -257,6 +258,43 @@ export const AudioStudioPage: React.FC = () => {
       ],
     }), true);
     showToast(`Added "${name}" to project audio tracks`);
+  };
+
+  const handleAddMusicPreset = async (preset: BuiltInMusicPreset) => {
+    await addBuiltInTrack(preset.id, preset.name, 'music');
+  };
+
+  const handleUploadBackgroundMusicFile = async (file: File) => {
+    try {
+      const url = URL.createObjectURL(file);
+      const buf = await decodeAudioFromUrl(url);
+      const mediaKey = `music_${Date.now()}`;
+      await saveMediaBlob(mediaKey, file);
+      updateProject((p) => ({
+        ...p,
+        audioTracks: [
+          ...p.audioTracks,
+          {
+            id: `mus_${Date.now()}`,
+            name: file.name.replace(/\.[^.]+$/, ''),
+            kind: 'music',
+            mediaKey,
+            objectUrl: url,
+            duration: buf.duration,
+            startTime: 0,
+            trimStart: 0,
+            trimEnd: buf.duration,
+            volume: 0.55,
+            muted: false,
+            fadeIn: 0.8,
+            fadeOut: 1.2,
+          },
+        ],
+      }), true);
+      showToast(`Added "${file.name}" to project background music`);
+    } catch {
+      showToast('Could not load audio file. Try MP3, WAV, M4A, or WebM.');
+    }
   };
 
   const toggleVoiceoverRecord = async () => {
@@ -603,22 +641,15 @@ export const AudioStudioPage: React.FC = () => {
           </div>
 
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Studio Music</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {BUILTIN_MUSIC_PRESETS.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => addBuiltInTrack(m.id, m.name, 'music')}
-                  className="p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition flex items-center justify-between"
-                >
-                  <div>
-                    <div className="text-xs font-semibold text-white">{m.name}</div>
-                    <div className="text-[11px] text-zinc-400">{m.genre} • {m.bpm} BPM</div>
-                  </div>
-                  <span className="text-xs text-cyan-300 font-semibold">+ Add</span>
-                </button>
-              ))}
+            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+              Background Music Library (Inspiring, Love, Emotional &amp; More)
             </div>
+            <BackgroundMusicLibrary
+              onSelectPreset={handleAddMusicPreset}
+              onUploadCustomMusic={handleUploadBackgroundMusicFile}
+              addedPresetNames={project.audioTracks.filter((a) => a.kind === 'music').map((a) => a.name)}
+              actionLabel="Add Music"
+            />
           </div>
 
           <div className="space-y-2">

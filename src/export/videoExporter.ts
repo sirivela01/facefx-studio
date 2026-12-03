@@ -244,7 +244,17 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
               ? track.volume * (input.noiseRemoval.musicVolume / 100)
               : track.volume;
           const startAt = audioCtx.currentTime + track.startTime;
-          const playDur = Math.max(0.1, track.trimEnd - track.trimStart);
+          const clipTrimDur = Math.max(0.1, track.trimEnd - track.trimStart);
+          const playDur =
+            track.kind === 'music'
+              ? Math.max(0.2, totalDuration - track.startTime)
+              : clipTrimDur;
+
+          if (track.kind === 'music') {
+            src.loop = true;
+            src.loopStart = Math.max(0, track.trimStart);
+            src.loopEnd = Math.min(buf.duration, Math.max(track.trimStart + 0.1, track.trimEnd));
+          }
 
           g.gain.setValueAtTime(0.0001, startAt);
           if (track.fadeIn > 0) {
