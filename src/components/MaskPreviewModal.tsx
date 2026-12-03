@@ -28,7 +28,7 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
   const [zoomDist, setZoomDist] = useState(4.2);
-  const [testAction, setTestAction] = useState<'idle' | 'yaw-left' | 'yaw-right' | 'pitch-up' | 'roll'>('idle');
+  const [testAction, setTestAction] = useState<'idle' | 'yaw-left' | 'yaw-right' | 'blink' | 'mouth'>('idle');
   const testActionRef = useRef(testAction);
   testActionRef.current = testAction;
 
@@ -87,8 +87,9 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
 
       const yaw =
         act === 'yaw-left' ? -0.45 : act === 'yaw-right' ? 0.45 : Math.sin(t * 0.8) * 0.14;
-      const pitch = act === 'pitch-up' ? -0.28 : 0;
-      const roll = act === 'roll' ? Math.sin(t * 1.4) * 0.25 : 0;
+      const autoBlink = Math.sin(t * 2.2) > 0.96 ? 0.1 : 1.0;
+      const eyeOpen = act === 'blink' ? 0.05 : autoBlink;
+      const jawOpen = act === 'mouth' ? 0.55 + Math.sin(t * 5) * 0.38 : 0;
 
       applyTrackingToThreeMask(
         rig,
@@ -101,21 +102,21 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
           eyeSpanX: 0.24,
           eyeSpanY: 0,
           faceScale: 0.24,
-          pitch,
+          pitch: 0,
           yaw,
-          roll,
-          leftEyeOpen: 1,
-          rightEyeOpen: 1,
+          roll: 0,
+          leftEyeOpen: eyeOpen,
+          rightEyeOpen: eyeOpen,
           leftWink: false,
           rightWink: false,
-          bothBlinking: false,
+          bothBlinking: act === 'blink',
           pupilX: 0,
           pupilY: 0,
-          jawOpen: 0,
-          smile: 0,
-          browRaiseLeft: 0,
-          browRaiseRight: 0,
-          browFurrow: 0,
+          jawOpen,
+          smile: act === 'mouth' ? 0.4 : 0,
+          browRaiseLeft: act === 'mouth' ? 0.45 : 0,
+          browRaiseRight: act === 'mouth' ? 0.45 : 0,
+          browFurrow: act === 'blink' ? 0.45 : 0,
         },
         { ...DEFAULT_MASK_CUSTOMIZATION, size: 1.05 },
         width,
@@ -241,16 +242,17 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
                     ['idle', 'Gentle Sway'],
                     ['yaw-left', 'Turn Left'],
                     ['yaw-right', 'Turn Right'],
-                    ['pitch-up', 'Tilt Up'],
-                    ['roll', 'Head Tilt'],
+                    ['blink', 'Blink Eyes'],
+                    ['mouth', 'Open Mouth'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setTestAction(id)}
-                    className={`py-2 px-2.5 rounded-xl border font-medium transition ${
+                    disabled={(id === 'blink' && !mask.supportsEyeSync) || (id === 'mouth' && !mask.supportsMouthSync)}
+                    className={`py-2 px-2.5 rounded-xl border font-medium transition disabled:opacity-35 ${
                       testAction === id
-                        ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                        ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
                         : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
                     }`}
                   >

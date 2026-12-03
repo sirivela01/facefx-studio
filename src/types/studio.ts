@@ -113,7 +113,8 @@ export interface MaskGeometryFeatures {
     | 'fox-kitsune'
     | 'mystery-hood'
     | 'royal-venetian'
-    | 'golden-warrior-image';
+    | 'golden-warrior-image'
+    | 'cyber-ai-image';
   textureKind: MaskTextureKind;
   ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
   hasFaceplateSeams?: boolean;

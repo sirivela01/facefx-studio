@@ -773,8 +773,8 @@ export const LiveCameraPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            <span className="font-semibold text-sm text-white">Active Warrior Mask</span>
-            <span className="text-xs text-zinc-400">(auto-aligns to eyes &amp; nose during live tracking)</span>
+            <span className="font-semibold text-sm text-white">Live Mask Switcher</span>
+            <span className="text-xs text-zinc-400">(switch masks without restarting camera)</span>
           </div>
         </div>
 
@@ -795,7 +795,7 @@ export const LiveCameraPage: React.FC = () => {
           </button>
 
           {filteredMasks.map((mask) => {
-            const active = Boolean(project.activeMaskId);
+            const active = project.activeMaskId === mask.id;
             return (
               <button
                 key={mask.id}

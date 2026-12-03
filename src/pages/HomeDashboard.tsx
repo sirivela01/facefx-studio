@@ -19,10 +19,10 @@ import { FILTER_PRESETS } from '@/filters/filterPresets';
 
 const FEATURED_TEMPLATES = [
   {
-    id: 'neon-warrior-reel',
-    name: 'Golden Warrior Reel',
+    id: 'neon-cyber-reel',
+    name: 'Cyber AI Neon Reel',
     aspect: '9:16' as const,
-    maskId: 'golden-warrior',
+    maskId: 'cyber-ai-mask',
     filterId: 'neon',
     frameId: 'neon' as const,
     tag: '9:16 Vertical',
@@ -185,23 +185,23 @@ export const HomeDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* Active Golden Warrior Mask */}
+      {/* Featured Custom 3D AR Masks */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-amber-400" />
-              Golden Warrior AR Mask
+              <Sparkles className="w-5 h-5 text-cyan-400" />
+              Featured 3D AI Face Masks
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Click to launch Live Camera with real-time 3D face alignment
+              Click any mask to launch Live Camera with real-time 3D face alignment
             </p>
           </div>
           <button
             onClick={() => setNav('masks')}
-            className="text-xs font-semibold text-amber-300 hover:text-amber-200 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20"
+            className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 px-3 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/20"
           >
-            Customize Mask
+            Open Mask Gallery ({MASK_CATALOG.length})
           </button>
         </div>
 
@@ -214,7 +214,7 @@ export const HomeDashboard: React.FC = () => {
                 setNav('camera');
                 showToast(`Selected ${mask.name}`);
               }}
-              className="glass-card rounded-2xl p-3 text-left hover:border-amber-500/50 hover:-translate-y-0.5 transition-all group flex items-center gap-3.5"
+              className="glass-card rounded-2xl p-3 text-left hover:border-cyan-500/50 hover:-translate-y-0.5 transition-all group flex items-center gap-3.5"
             >
               <div className="w-20 h-20 rounded-xl overflow-hidden bg-[#0b0b12] border border-white/5 shrink-0">
                 <MaskThumbnailImage
@@ -224,7 +224,9 @@ export const HomeDashboard: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <div className="font-semibold text-sm text-white truncate">{mask.name}</div>
-                <div className="text-[11px] text-amber-300 mt-0.5">3D Eye &amp; Nose Aligned</div>
+                <div className="text-[11px] text-cyan-300 mt-0.5">
+                  {mask.supportsEyeSync ? 'Eye, Brow & Mouth Sync' : '3D Eye & Nose Aligned'}
+                </div>
                 <div className="text-[11px] text-zinc-400 truncate mt-0.5">Open in Live Camera →</div>
               </div>
             </button>
