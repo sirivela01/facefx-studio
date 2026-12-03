@@ -3,6 +3,10 @@ import { TrackedFaceState } from '@/types/studio';
 export interface SmoothedExpressionState {
   centerX: number;
   centerY: number;
+  eyeMidX: number;
+  eyeMidY: number;
+  eyeSpanX: number;
+  eyeSpanY: number;
   faceScale: number;
   pitch: number;
   yaw: number;
@@ -24,6 +28,10 @@ export interface SmoothedExpressionState {
 const DEFAULT_SMOOTHED: SmoothedExpressionState = {
   centerX: 0.5,
   centerY: 0.48,
+  eyeMidX: 0.5,
+  eyeMidY: 0.45,
+  eyeSpanX: 0.2,
+  eyeSpanY: 0,
   faceScale: 0.2,
   pitch: 0,
   yaw: 0,
@@ -59,10 +67,19 @@ export class ExpressionSmoother {
   private lastSeen = new Map<number, number>();
 
   update(raw: TrackedFaceState, nowMs = performance.now()): SmoothedExpressionState {
+    const rawEyeMidX = (raw.leftEyeCenter.x + raw.rightEyeCenter.x) * 0.5;
+    const rawEyeMidY = (raw.leftEyeCenter.y + raw.rightEyeCenter.y) * 0.5;
+    const rawEyeSpanX = raw.rightEyeCenter.x - raw.leftEyeCenter.x;
+    const rawEyeSpanY = raw.rightEyeCenter.y - raw.leftEyeCenter.y;
+
     const prev = this.states.get(raw.id) ?? {
       ...DEFAULT_SMOOTHED,
       centerX: raw.centerX,
       centerY: raw.centerY,
+      eyeMidX: rawEyeMidX,
+      eyeMidY: rawEyeMidY,
+      eyeSpanX: rawEyeSpanX,
+      eyeSpanY: rawEyeSpanY,
       faceScale: raw.faceScale,
       pitch: raw.pitch,
       yaw: raw.yaw,
@@ -102,6 +119,10 @@ export class ExpressionSmoother {
     const next: SmoothedExpressionState = {
       centerX: lerp(prev.centerX, raw.centerX, poseAlpha),
       centerY: lerp(prev.centerY, raw.centerY, poseAlpha),
+      eyeMidX: lerp(prev.eyeMidX, rawEyeMidX, poseAlpha),
+      eyeMidY: lerp(prev.eyeMidY, rawEyeMidY, poseAlpha),
+      eyeSpanX: lerp(prev.eyeSpanX, rawEyeSpanX, 0.38),
+      eyeSpanY: lerp(prev.eyeSpanY, rawEyeSpanY, 0.38),
       faceScale: lerp(prev.faceScale, raw.faceScale, 0.35),
       pitch: lerp(prev.pitch, raw.pitch, poseAlpha),
       yaw: lerp(prev.yaw, raw.yaw, poseAlpha),

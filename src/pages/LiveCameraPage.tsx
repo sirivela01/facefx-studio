@@ -21,9 +21,9 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
-import { MASK_CATALOG, MASK_CATEGORIES, getMaskById } from '@/masks/maskCatalog';
+import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
-import { DEFAULT_VIRTUAL_BACKGROUND, MaskCategory } from '@/types/studio';
+import { DEFAULT_VIRTUAL_BACKGROUND } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import {
@@ -89,7 +89,6 @@ export const LiveCameraPage: React.FC = () => {
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
   const [savedToProject, setSavedToProject] = useState(false);
 
-  const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
   const [showCustomize, setShowCustomize] = useState(false);
   const [showBgStudio, setShowBgStudio] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
@@ -230,6 +229,10 @@ export const LiveCameraPage: React.FC = () => {
                 ...f,
                 centerX: 0.5 + (f.centerX - 0.5) * curZoom,
                 centerY: 0.5 + (f.centerY - 0.5) * curZoom,
+                eyeMidX: 0.5 + (f.eyeMidX - 0.5) * curZoom,
+                eyeMidY: 0.5 + (f.eyeMidY - 0.5) * curZoom,
+                eyeSpanX: f.eyeSpanX * curZoom,
+                eyeSpanY: f.eyeSpanY * curZoom,
                 faceScale: f.faceScale * curZoom,
               }));
               const maskCanvas = stage.renderMasks(
@@ -402,9 +405,7 @@ export const LiveCameraPage: React.FC = () => {
     showToast('Saving recorded video to your Downloads folder...');
   };
 
-  const filteredMasks = MASK_CATALOG.filter(
-    (m) => maskCategory === 'all' || m.category === maskCategory
-  );
+  const filteredMasks = MASK_CATALOG;
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -767,29 +768,13 @@ export const LiveCameraPage: React.FC = () => {
         )}
       </div>
 
-      {/* Live Mask Switcher Carousel */}
+      {/* Active AR Mask Selector */}
       <div className="glass-panel rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-violet-400" />
-            <span className="font-semibold text-sm text-white">Live Mask Switcher</span>
-            <span className="text-xs text-zinc-400">(switch masks without restarting camera)</span>
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {MASK_CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => setMaskCategory(c.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
-                  maskCategory === c.id
-                    ? 'bg-violet-600/30 text-violet-200 border border-violet-400/40'
-                    : 'bg-white/5 text-zinc-400 hover:text-white'
-                }`}
-              >
-                {c.label}
-              </button>
-            ))}
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            <span className="font-semibold text-sm text-white">Active Warrior Mask</span>
+            <span className="text-xs text-zinc-400">(auto-aligns to eyes &amp; nose during live tracking)</span>
           </div>
         </div>
 
@@ -810,14 +795,14 @@ export const LiveCameraPage: React.FC = () => {
           </button>
 
           {filteredMasks.map((mask) => {
-            const active = project.activeMaskId === mask.id;
+            const active = Boolean(project.activeMaskId);
             return (
               <button
                 key={mask.id}
                 onClick={() => updateProject((p) => ({ ...p, activeMaskId: mask.id }))}
-                className={`shrink-0 w-24 p-2 rounded-xl border text-center transition ${
+                className={`shrink-0 w-28 p-2 rounded-xl border text-center transition ${
                   active
-                    ? 'border-violet-400 bg-violet-500/20 text-white shadow-neon'
+                    ? 'border-amber-400 bg-amber-500/20 text-white shadow-neon'
                     : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
                 }`}
               >

@@ -19,28 +19,28 @@ import { FILTER_PRESETS } from '@/filters/filterPresets';
 
 const FEATURED_TEMPLATES = [
   {
-    id: 'neon-lion-reel',
-    name: 'Neon Cyber Lion Reel',
+    id: 'neon-warrior-reel',
+    name: 'Golden Warrior Reel',
     aspect: '9:16' as const,
-    maskId: 'lion-mask',
+    maskId: 'golden-warrior',
     filterId: 'neon',
     frameId: 'neon' as const,
     tag: '9:16 Vertical',
   },
   {
-    id: 'vintage-king-film',
-    name: 'Royal King Cinema',
+    id: 'vintage-warrior-film',
+    name: 'Ancient Warrior Cinema',
     aspect: '16:9' as const,
-    maskId: 'king-mask',
+    maskId: 'golden-warrior',
     filterId: '1970s-vintage',
     frameId: 'vintage-35mm' as const,
     tag: '16:9 Cinema',
   },
   {
-    id: 'cyber-ninja-vlog',
-    name: 'Cyber Neon Cut',
+    id: 'teal-warrior-vlog',
+    name: 'Golden Warrior Social Cut',
     aspect: '1:1' as const,
-    maskId: 'cyber-mask',
+    maskId: 'golden-warrior',
     filterId: 'teal-orange',
     frameId: 'instagram' as const,
     tag: '1:1 Social',
@@ -185,48 +185,48 @@ export const HomeDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* Popular AI Face Masks */}
+      {/* Active Golden Warrior Mask */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-violet-400" />
-              Popular AI Face Masks
+              <Sparkles className="w-5 h-5 text-amber-400" />
+              Golden Warrior AR Mask
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Click any mask to launch Live Camera with real-time eye &amp; mouth synchronization
+              Click to launch Live Camera with real-time 3D face alignment
             </p>
           </div>
           <button
             onClick={() => setNav('masks')}
-            className="text-xs font-semibold text-violet-300 hover:text-violet-200 px-3 py-1.5 rounded-lg bg-violet-500/10 border border-violet-500/20"
+            className="text-xs font-semibold text-amber-300 hover:text-amber-200 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20"
           >
-            Explore All ({MASK_CATALOG.length})
+            Customize Mask
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {popularMasks.map((mask) => (
             <button
               key={mask.id}
               onClick={() => {
                 updateProject((p) => ({ ...p, activeMaskId: mask.id }));
                 setNav('camera');
-                showToast(`Selected ${mask.name} mask`);
+                showToast(`Selected ${mask.name}`);
               }}
-              className="glass-card rounded-2xl p-3 text-left hover:border-violet-500/50 hover:-translate-y-0.5 transition-all group"
+              className="glass-card rounded-2xl p-3 text-left hover:border-amber-500/50 hover:-translate-y-0.5 transition-all group flex items-center gap-3.5"
             >
-              <div className="aspect-square rounded-xl overflow-hidden bg-[#0b0b12] mb-2.5 border border-white/5 relative">
+              <div className="w-20 h-20 rounded-xl overflow-hidden bg-[#0b0b12] border border-white/5 shrink-0">
                 <MaskThumbnailImage
                   mask={mask}
                   className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform"
                 />
-                <span className="absolute top-1.5 right-1.5 text-[10px] px-1.5 py-0.5 rounded-md bg-black/70 text-cyan-300 font-medium">
-                  Eye Sync
-                </span>
               </div>
-              <div className="font-semibold text-sm text-white truncate">{mask.name}</div>
-              <div className="text-[11px] text-zinc-400 capitalize">{mask.category}</div>
+              <div className="min-w-0">
+                <div className="font-semibold text-sm text-white truncate">{mask.name}</div>
+                <div className="text-[11px] text-amber-300 mt-0.5">3D Eye &amp; Nose Aligned</div>
+                <div className="text-[11px] text-zinc-400 truncate mt-0.5">Open in Live Camera →</div>
+              </div>
             </button>
           ))}
         </div>

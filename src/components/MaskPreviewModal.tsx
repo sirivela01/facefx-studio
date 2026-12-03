@@ -5,14 +5,13 @@ import {
   Camera,
   Eye,
   RotateCcw,
-  Smile,
   Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { MaskDefinition } from '@/types/studio';
-import { applyTrackingToThreeMask, buildPreviewMannequinBust, buildThreeMask } from '@/masks/threeMaskBuilder';
+import { applyTrackingToThreeMask, buildThreeMask } from '@/masks/threeMaskBuilder';
 import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
 import { disposeObject3D } from '@/masks/glbAssetLoader';
 import { DEFAULT_MASK_CUSTOMIZATION } from '@/types/studio';
@@ -29,7 +28,7 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
   const [zoomDist, setZoomDist] = useState(4.2);
-  const [testAction, setTestAction] = useState<'idle' | 'blink' | 'wink-left' | 'wink-right' | 'mouth'>('idle');
+  const [testAction, setTestAction] = useState<'idle' | 'yaw-left' | 'yaw-right' | 'pitch-up' | 'roll'>('idle');
   const testActionRef = useRef(testAction);
   testActionRef.current = testAction;
 
@@ -77,9 +76,6 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
     scene.add(ambient, key, fill, rim);
 
     const rig = buildThreeMask(mask);
-    if (mask.features.openEyes || mask.features.openLowerFace) {
-      rig.headGroup.add(buildPreviewMannequinBust());
-    }
     scene.add(rig.root);
 
     let raf = 0;
@@ -89,10 +85,10 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
       const t = (now - start) / 1000;
       const act = testActionRef.current;
 
-      const autoBlink = Math.sin(t * 2.2) > 0.96 ? 0.1 : 1.0;
-      const leftEyeOpen = act === 'blink' || act === 'wink-left' ? 0.05 : autoBlink;
-      const rightEyeOpen = act === 'blink' || act === 'wink-right' ? 0.05 : autoBlink;
-      const jawOpen = act === 'mouth' ? 0.55 + Math.sin(t * 5) * 0.35 : 0;
+      const yaw =
+        act === 'yaw-left' ? -0.45 : act === 'yaw-right' ? 0.45 : Math.sin(t * 0.8) * 0.14;
+      const pitch = act === 'pitch-up' ? -0.28 : 0;
+      const roll = act === 'roll' ? Math.sin(t * 1.4) * 0.25 : 0;
 
       applyTrackingToThreeMask(
         rig,
@@ -100,24 +96,28 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
         {
           centerX: 0.5,
           centerY: 0.5,
+          eyeMidX: 0.5,
+          eyeMidY: 0.5,
+          eyeSpanX: 0.24,
+          eyeSpanY: 0,
           faceScale: 0.24,
-          pitch: 0,
-          yaw: 0,
-          roll: 0,
-          leftEyeOpen,
-          rightEyeOpen,
-          leftWink: act === 'wink-left',
-          rightWink: act === 'wink-right',
-          bothBlinking: act === 'blink',
-          pupilX: Math.sin(t * 1.4) * 0.6,
-          pupilY: Math.cos(t * 1.1) * 0.35,
-          jawOpen,
-          smile: act === 'mouth' ? 0.65 : 0.1,
-          browRaiseLeft: act === 'wink-right' ? 0.4 : 0,
-          browRaiseRight: act === 'wink-left' ? 0.4 : 0,
-          browFurrow: act === 'blink' ? 0.45 : 0,
+          pitch,
+          yaw,
+          roll,
+          leftEyeOpen: 1,
+          rightEyeOpen: 1,
+          leftWink: false,
+          rightWink: false,
+          bothBlinking: false,
+          pupilX: 0,
+          pupilY: 0,
+          jawOpen: 0,
+          smile: 0,
+          browRaiseLeft: 0,
+          browRaiseRight: 0,
+          browFurrow: 0,
         },
-        { ...DEFAULT_MASK_CUSTOMIZATION, size: 1.15 },
+        { ...DEFAULT_MASK_CUSTOMIZATION, size: 1.05 },
         width,
         height,
         false,
@@ -125,7 +125,7 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
       );
       // Override position to origin for centered OrbitControls inspection
       rig.root.position.set(0, 0, 0);
-      rig.root.scale.setScalar(1.05);
+      rig.root.scale.setScalar(1.0);
 
       controls.update();
       renderer.render(scene, camera);
@@ -228,30 +228,29 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
             </div>
           </div>
 
-          {/* Inspector Details & Live Expression Tester */}
+          {/* Inspector Details & Head-Pose Test */}
           <div className="lg:col-span-4 p-5 space-y-5 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0b0b12]">
             <div className="space-y-2.5">
               <div className="text-xs font-semibold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                Test Eye &amp; Mouth Rig
+                <Eye className="w-3.5 h-3.5 text-amber-400" />
+                Test 3D Head-Pose Wrap
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {(
                   [
-                    ['idle', 'Auto Idle'],
-                    ['blink', 'Blink Both'],
-                    ['wink-left', 'Wink Left'],
-                    ['wink-right', 'Wink Right'],
-                    ['mouth', 'Open Mouth'],
+                    ['idle', 'Gentle Sway'],
+                    ['yaw-left', 'Turn Left'],
+                    ['yaw-right', 'Turn Right'],
+                    ['pitch-up', 'Tilt Up'],
+                    ['roll', 'Head Tilt'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setTestAction(id)}
-                    disabled={id === 'mouth' && !mask.supportsMouthSync}
-                    className={`py-2 px-2.5 rounded-xl border font-medium transition disabled:opacity-35 ${
+                    className={`py-2 px-2.5 rounded-xl border font-medium transition ${
                       testAction === id
-                        ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-100'
                         : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
                     }`}
                   >
@@ -262,24 +261,18 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
             </div>
 
             <div className="space-y-2 text-xs p-3.5 rounded-2xl bg-white/5 border border-white/10">
-              <div className="font-semibold text-white">3D Asset Configuration</div>
+              <div className="font-semibold text-white">Mask Configuration</div>
               <div className="flex justify-between text-zinc-400">
-                <span>Material Texture</span>
-                <span className="text-violet-300 font-mono">{mask.features.textureKind}</span>
+                <span>Mask Asset</span>
+                <span className="text-amber-300 font-mono">Original Bronze/Gold RGBA</span>
               </div>
               <div className="flex justify-between text-zinc-400">
-                <span>Eye Sync Mode</span>
-                <span className="text-cyan-300 font-mono">{mask.eyeAnimation.mode}</span>
+                <span>Surface Mesh</span>
+                <span className="text-cyan-300 font-mono">3D Curved Relief</span>
               </div>
               <div className="flex justify-between text-zinc-400">
-                <span>Mouth Animation</span>
-                <span className="text-emerald-300 font-mono">{mask.mouthAnimation.mode}</span>
-              </div>
-              <div className="flex justify-between text-zinc-400">
-                <span>Metal / Rough</span>
-                <span className="text-zinc-200 font-mono">
-                  {mask.features.metalness.toFixed(2)} / {mask.features.roughness.toFixed(2)}
-                </span>
+                <span>Alignment</span>
+                <span className="text-emerald-300 font-mono">Eyes &amp; Nose Auto-Lock</span>
               </div>
             </div>
 

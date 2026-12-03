@@ -56,7 +56,7 @@ function createBlankProject(name = 'Untitled Studio Project'): StudioProject {
     aspectRatio: '16:9',
     clips: [],
     audioTracks: [],
-    activeMaskId: 'spider-man',
+    activeMaskId: 'golden-warrior',
     maskCustomization: { ...DEFAULT_MASK_CUSTOMIZATION },
     backgroundConfig: { ...DEFAULT_VIRTUAL_BACKGROUND },
     activeFilterId: null,
@@ -202,7 +202,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Project could not be found.');
         return;
       }
-      setProject(loaded);
+      setProject({
+        ...loaded,
+        activeMaskId: loaded.activeMaskId ? 'golden-warrior' : null,
+      });
       setUndoStack([]);
       setRedoStack([]);
       setCleanedAudio(null);

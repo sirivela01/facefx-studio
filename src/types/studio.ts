@@ -112,7 +112,8 @@ export interface MaskGeometryFeatures {
     | 'joker-clown'
     | 'fox-kitsune'
     | 'mystery-hood'
-    | 'royal-venetian';
+    | 'royal-venetian'
+    | 'golden-warrior-image';
   textureKind: MaskTextureKind;
   ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
   hasFaceplateSeams?: boolean;
@@ -175,12 +176,12 @@ export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   offsetX: 0,
   offsetY: 0,
   rotation: 0,
-  opacity: 0.96,
+  opacity: 1.0,
   brightness: 1.0,
   tintColor: '#ffffff',
-  eyeIntensity: 1.15,
+  eyeIntensity: 1.0,
   eyeGlow: 0.7,
-  mouthIntensity: 1.1,
+  mouthIntensity: 1.0,
   visible: true,
 };
 
