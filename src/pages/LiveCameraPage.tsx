@@ -168,21 +168,31 @@ export const LiveCameraPage: React.FC = () => {
               void selfieSegmentationService.init();
             }
 
-            // 1. Face & Segmentation inference at ~30Hz + smooth interpolation at full 60fps
-            if (now - lastDetectMs >= 28) {
+            // 1. Interleaved AI Scheduler: alternate FaceLandmarker & ImageSegmenter across frames
+            // so a single frame never blocks on multiple neural networks at once!
+            const needSeg = curBg.enabled && curBg.mode !== 'none';
+            const needFace = Boolean(curProj.activeMaskId);
+            if (now - lastDetectMs >= 20) {
               lastDetectMs = now;
-              if (curBg.enabled && curBg.mode !== 'none') {
+              const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
+              if (runSegThisTick) {
                 cachedSegMask = selfieSegmentationService.segmentFrame(video, now, curBg.edgeFeather);
-              } else {
+              } else if (!needSeg) {
                 cachedSegMask = null;
               }
-              const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
-              lastRawCount = rawFaces.length;
-              if (rawFaces.length > 0) {
-                cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
-              } else {
-                const held = smootherRef.current.getWithOcclusionHold(0, now);
-                cachedFaces = held ? [held] : [];
+
+              if (!runSegThisTick && needFace) {
+                const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
+                lastRawCount = rawFaces.length;
+                if (rawFaces.length > 0) {
+                  cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+                } else {
+                  const held = smootherRef.current.getWithOcclusionHold(0, now);
+                  cachedFaces = held ? [held] : [];
+                }
+              } else if (!needFace) {
+                cachedFaces = [];
+                lastRawCount = 0;
               }
             }
 

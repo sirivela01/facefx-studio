@@ -126,14 +126,19 @@ export const BackgroundStudioPage: React.FC = () => {
             const isMirrored = mirroredRef.current;
             const timeSec = now / 1000;
 
-            if (now - lastAiMs >= 28) {
+            // Interleaved AI scheduler: never block one frame with both segmentation & face landmarker
+            const needSeg = curBg.enabled && curBg.mode !== 'none';
+            const needFace = Boolean(curProj.activeMaskId);
+            if (now - lastAiMs >= 20) {
               lastAiMs = now;
-              if (curBg.enabled && curBg.mode !== 'none') {
+              const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
+              if (runSegThisTick) {
                 cachedSeg = selfieSegmentationService.segmentFrame(video, now, curBg.edgeFeather);
-              } else {
+              } else if (!needSeg) {
                 cachedSeg = null;
               }
-              if (curProj.activeMaskId) {
+
+              if (!runSegThisTick && needFace) {
                 const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
                 if (rawFaces.length > 0) {
                   cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
@@ -141,7 +146,7 @@ export const BackgroundStudioPage: React.FC = () => {
                   const held = smootherRef.current.getWithOcclusionHold(0, now);
                   cachedFaces = held ? [held] : [];
                 }
-              } else {
+              } else if (!needFace) {
                 cachedFaces = [];
               }
             }

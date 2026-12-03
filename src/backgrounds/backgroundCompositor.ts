@@ -130,11 +130,11 @@ export class VirtualBackgroundCompositor {
     pCtx.drawImage(video, -width / 2, -height / 2, width, height);
     pCtx.restore();
 
-    // Apply crisp, lightly-feathered segmentation mask (keeps raised hands & fingers solid)
+    // Apply fast hardware bilinear mask compositing (avoids slow full-res CPU canvas blur!)
     pCtx.save();
     pCtx.globalCompositeOperation = 'destination-in';
-    const featherPx = (0.5 + (config.edgeFeather / 100) * 1.6).toFixed(1);
-    pCtx.filter = `blur(${featherPx}px)`;
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'low';
     pCtx.translate(width / 2, height / 2);
     pCtx.scale(mirrored ? -cameraZoom : cameraZoom, cameraZoom);
     pCtx.drawImage(segMask.maskCanvas, -width / 2, -height / 2, width, height);

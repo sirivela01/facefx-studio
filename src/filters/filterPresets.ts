@@ -304,16 +304,16 @@ export function buildFilterCssString(adj: ColorAdjustments): string {
   const hueRotate = adj.hueRotate + adj.tint * 0.45;
   const blur = Math.max(0, adj.blur);
 
-  return [
-    `brightness(${brightness.toFixed(3)})`,
-    `contrast(${contrast.toFixed(3)})`,
-    `saturate(${saturate.toFixed(3)})`,
-    sepia > 0 ? `sepia(${sepia.toFixed(3)})` : '',
+  const parts = [
+    Math.abs(brightness - 1) > 0.005 ? `brightness(${brightness.toFixed(3)})` : '',
+    Math.abs(contrast - 1) > 0.005 ? `contrast(${contrast.toFixed(3)})` : '',
+    Math.abs(saturate - 1) > 0.005 ? `saturate(${saturate.toFixed(3)})` : '',
+    sepia > 0.005 ? `sepia(${sepia.toFixed(3)})` : '',
     Math.abs(hueRotate) > 0.5 ? `hue-rotate(${hueRotate.toFixed(1)}deg)` : '',
-    blur > 0 ? `blur(${blur.toFixed(1)}px)` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+    blur > 0.05 ? `blur(${blur.toFixed(1)}px)` : '',
+  ].filter(Boolean);
+
+  return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
 /**
