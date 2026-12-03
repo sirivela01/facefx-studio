@@ -87,20 +87,12 @@ export class ExpressionSmoother {
     };
 
     // Pose & position smoothing (responsive yet jitter-free)
-    const poseAlpha = 0.42;
-    const exprAlpha = 0.52;
-    const eyeAlpha = 0.65; // snappy blink response without jitter
+    const poseAlpha = 0.45;
+    const exprAlpha = 0.68;
+    const eyeAlpha = 0.84; // snappy blink response on fast natural blinks
 
-    // Anti-flicker deadband on subtle eye noise when wide open
-    const rawLeft = raw.leftEyeOpen > 0.88 && prev.leftEyeOpen > 0.88
-      ? lerp(prev.leftEyeOpen, 1.0, 0.25)
-      : raw.leftEyeOpen;
-    const rawRight = raw.rightEyeOpen > 0.88 && prev.rightEyeOpen > 0.88
-      ? lerp(prev.rightEyeOpen, 1.0, 0.25)
-      : raw.rightEyeOpen;
-
-    const leftEyeOpen = clamp(lerp(prev.leftEyeOpen, rawLeft, eyeAlpha), 0, 1);
-    const rightEyeOpen = clamp(lerp(prev.rightEyeOpen, rawRight, eyeAlpha), 0, 1);
+    const leftEyeOpen = clamp(lerp(prev.leftEyeOpen, raw.leftEyeOpen, eyeAlpha), 0, 1);
+    const rightEyeOpen = clamp(lerp(prev.rightEyeOpen, raw.rightEyeOpen, eyeAlpha), 0, 1);
 
     // Hysteresis for blink / wink booleans
     const closeThresh = 0.34;

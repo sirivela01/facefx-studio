@@ -211,19 +211,23 @@ export class FaceLandmarkerService {
       // Eye Aspect Ratio (EAR) combined with MediaPipe blendshapes for ultra-reliable blink/wink
       const leftW = Math.max(0.001, Math.hypot(leftEyeInner.x - leftEyeOuter.x, leftEyeInner.y - leftEyeOuter.y));
       const leftH = Math.hypot(leftEyeTop.x - leftEyeBottom.x, leftEyeTop.y - leftEyeBottom.y);
-      const leftEarOpen = Math.min(1, Math.max(0, (leftH / leftW - 0.12) / 0.22));
+      const leftEarOpen = Math.min(1, Math.max(0, (leftH / leftW - 0.14) / 0.19));
 
       const rightW = Math.max(0.001, Math.hypot(rightEyeOuter.x - rightEyeInner.x, rightEyeOuter.y - rightEyeInner.y));
       const rightH = Math.hypot(rightEyeTop.x - rightEyeBottom.x, rightEyeTop.y - rightEyeBottom.y);
-      const rightEarOpen = Math.min(1, Math.max(0, (rightH / rightW - 0.12) / 0.22));
+      const rightEarOpen = Math.min(1, Math.max(0, (rightH / rightW - 0.14) / 0.19));
 
-      // MediaPipe blendshapes: eyeBlinkLeft corresponds to subject's left eye (right side of raw unmirrored image)
-      const bsLeftOpen = 1 - Math.min(1, bs('eyeBlinkLeft') * 1.25);
-      const bsRightOpen = 1 - Math.min(1, bs('eyeBlinkRight') * 1.25);
+      // MediaPipe blendshapes: amplify blink sensitivity so quick natural blinks hit full closure
+      const bsLeftOpen = 1 - Math.min(1, bs('eyeBlinkLeft') * 1.55);
+      const bsRightOpen = 1 - Math.min(1, bs('eyeBlinkRight') * 1.55);
 
       const hasBlendshapes = categories.length > 0;
-      const leftEyeOpen = hasBlendshapes ? bsLeftOpen * 0.72 + rightEarOpen * 0.28 : rightEarOpen;
-      const rightEyeOpen = hasBlendshapes ? bsRightOpen * 0.72 + leftEarOpen * 0.28 : leftEarOpen;
+      const leftEyeOpen = hasBlendshapes
+        ? bsLeftOpen * 0.8 + Math.min(bsLeftOpen, rightEarOpen) * 0.2
+        : rightEarOpen;
+      const rightEyeOpen = hasBlendshapes
+        ? bsRightOpen * 0.8 + Math.min(bsRightOpen, leftEarOpen) * 0.2
+        : leftEarOpen;
 
       // Pupil gaze from blendshapes + iris landmarks (468..477)
       let pupilX = 0;
@@ -243,10 +247,11 @@ export class FaceLandmarkerService {
         pupilY = Math.max(-1, Math.min(1, relY));
       }
 
-      // Jaw & Smile
+      // Jaw & Smile (responsive to both MediaPipe jawOpen blendshape & lip distance)
       const mouthGap = Math.hypot(mouthTop.x - mouthBottom.x, mouthTop.y - mouthBottom.y);
-      const geomJaw = Math.min(1, Math.max(0, (mouthGap / Math.max(0.01, interOcular) - 0.04) / 0.42));
-      const jawOpen = hasBlendshapes ? Math.max(bs('jawOpen'), geomJaw * 0.85) : geomJaw;
+      const bsJaw = Math.min(1, bs('jawOpen') * 1.5);
+      const geomJaw = Math.min(1, Math.max(0, (mouthGap / Math.max(0.01, interOcular) - 0.03) / 0.28));
+      const jawOpen = hasBlendshapes ? Math.max(bsJaw, geomJaw) : geomJaw;
       const smile = hasBlendshapes
         ? (bs('mouthSmileLeft') + bs('mouthSmileRight')) * 0.5
         : 0;

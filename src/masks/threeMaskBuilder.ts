@@ -27,8 +27,13 @@ export interface RiggedMaskInstance {
   deformableGeo?: THREE.BufferGeometry;
   basePositions?: Float32Array;
   uvArray?: Float32Array;
-  cyberLeftShutter?: THREE.Group;
-  cyberRightShutter?: THREE.Group;
+  cyberLeftUpperShutter?: THREE.Group;
+  cyberLeftLowerShutter?: THREE.Group;
+  cyberRightUpperShutter?: THREE.Group;
+  cyberRightLowerShutter?: THREE.Group;
+  cyberLeftEyeCard?: THREE.Mesh;
+  cyberRightEyeCard?: THREE.Mesh;
+  jawRestY?: number;
 }
 
 const WARRIOR_ASPECT = 806 / 875;
@@ -37,8 +42,8 @@ const WARRIOR_EYE_Y_FROM_TOP = 0.4165714;
 
 const CYBER_ASPECT = 976 / 1024;
 const CYBER_EYE_SPAN_NORM = 0.689959 - 0.301742; // 0.388217
-const CYBER_EYE_Y_FROM_TOP = 0.396533;
-const CYBER_MOUTH_V = 1.0 - 0.7734375; // 0.2265625 from bottom
+const CYBER_EYE_Y_FROM_TOP = 410 / 1024; // 0.40039
+const CYBER_MOUTH_V = 1.0 - 796 / 1024; // 0.22266
 
 const textureCache = new Map<string, THREE.Texture>();
 
@@ -60,6 +65,10 @@ function getOrLoadMaskTexture(url: string): THREE.Texture {
 if (typeof window !== 'undefined') {
   getOrLoadMaskTexture('./masks/golden-warrior-mask.png');
   getOrLoadMaskTexture('./masks/cyber-ai-mask.png');
+  getOrLoadMaskTexture('./masks/cyber-ai-upper.png');
+  getOrLoadMaskTexture('./masks/cyber-ai-jaw.png');
+  getOrLoadMaskTexture('./masks/cyber-ai-eye-l.png');
+  getOrLoadMaskTexture('./masks/cyber-ai-eye-r.png');
 }
 
 function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
@@ -98,17 +107,44 @@ function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function buildCyberAiCurvedGeometry(): {
+function displaceCyberFaceVertex(u: number, v: number): number {
+  const ux = (u - 0.5) * 2.0;
+  let z = 0.36 - 0.56 * (ux * ux);
+
+  if (v > 0.66) {
+    const topT = (v - 0.66) / 0.34;
+    z -= 0.16 * topT * topT;
+  }
+  if (v < 0.24) {
+    const botT = (0.24 - v) / 0.24;
+    z -= 0.18 * botT * botT;
+  }
+
+  const noseRelief = Math.exp(-Math.pow((u - 0.5) / 0.08, 2) - Math.pow((v - 0.44) / 0.13, 2));
+  z += noseRelief * 0.18;
+
+  const lipRelief = Math.exp(-Math.pow((u - 0.5) / 0.12, 2) - Math.pow((v - CYBER_MOUTH_V) / 0.06, 2));
+  z += lipRelief * 0.08;
+
+  const eyeRecess = Math.max(
+    Math.exp(-Math.pow((u - 0.302) / 0.1, 2) - Math.pow((v - 0.6) / 0.06, 2)),
+    Math.exp(-Math.pow((u - 0.69) / 0.1, 2) - Math.pow((v - 0.6) / 0.06, 2))
+  );
+  z -= eyeRecess * 0.04;
+  return z;
+}
+
+function buildCyberPartGeometry(
+  W: number,
+  H: number,
+  shiftY: number,
+  pivotYOffset = 0
+): {
   geo: THREE.BufferGeometry;
   basePositions: Float32Array;
   uvArray: Float32Array;
-  mouthLocalY: number;
 } {
-  const W = 1.0 / CYBER_EYE_SPAN_NORM; // ~2.5759 => eye centers at x = ±0.500
-  const H = W / CYBER_ASPECT; // ~2.7026
-  const shiftY = (CYBER_EYE_Y_FROM_TOP - 0.5) * H; // puts AI eye centers on y = 0
-
-  const geo = new THREE.PlaneGeometry(W, H, 72, 64);
+  const geo = new THREE.PlaneGeometry(W, H, 64, 56);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
 
@@ -117,78 +153,56 @@ function buildCyberAiCurvedGeometry(): {
     const y = pos.getY(i);
     const u = uv.getX(i);
     const v = uv.getY(i);
-    const ux = (u - 0.5) * 2.0;
-
-    // 1. Cranial + jawline wrap around head sides
-    let z = 0.36 - 0.56 * (ux * ux);
-
-    // 2. Forehead crest / twin cyber horn arch curve
-    if (v > 0.66) {
-      const topT = (v - 0.66) / 0.34;
-      z -= 0.16 * topT * topT;
-    }
-
-    // 3. Lower chin & jaw contour curve
-    if (v < 0.24) {
-      const botT = (0.24 - v) / 0.24;
-      z -= 0.18 * botT * botT;
-    }
-
-    // 4. Mechanical nose bridge & nose tip relief
-    const noseRelief = Math.exp(-Math.pow((u - 0.5) / 0.08, 2) - Math.pow((v - 0.44) / 0.13, 2));
-    z += noseRelief * 0.18;
-
-    // 5. Defined upper & lower mechanical lip protrusion
-    const lipRelief = Math.exp(-Math.pow((u - 0.5) / 0.12, 2) - Math.pow((v - CYBER_MOUTH_V) / 0.06, 2));
-    z += lipRelief * 0.08;
-
-    // 6. Subtle orbital eye-socket recess under brow
-    const eyeRecess = Math.max(
-      Math.exp(-Math.pow((u - 0.302) / 0.1, 2) - Math.pow((v - 0.603) / 0.06, 2)),
-      Math.exp(-Math.pow((u - 0.69) / 0.1, 2) - Math.pow((v - 0.603) / 0.06, 2))
-    );
-    z -= eyeRecess * 0.05;
-
-    pos.setXYZ(i, x, y + shiftY, z);
+    const z = displaceCyberFaceVertex(u, v);
+    pos.setXYZ(i, x, y + shiftY - pivotYOffset, z);
   }
 
   geo.computeVertexNormals();
-  const basePositions = new Float32Array(pos.array as Float32Array);
-  const uvArray = new Float32Array(uv.array as Float32Array);
-  const mouthLocalY = (CYBER_MOUTH_V - 0.5) * H + shiftY;
-  return { geo, basePositions, uvArray, mouthLocalY };
+  return {
+    geo,
+    basePositions: new Float32Array(pos.array as Float32Array),
+    uvArray: new Float32Array(uv.array as Float32Array),
+  };
 }
 
-function createCyberEyeShutter(allMats: THREE.Material[]): THREE.Group {
+function createCyberShutterBlade(direction: 'upper' | 'lower', allMats: THREE.Material[]): THREE.Group {
   const pivot = new THREE.Group();
 
   const plateMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#060b16'),
+    color: new THREE.Color('#070d1a'),
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.98,
     side: THREE.DoubleSide,
   });
   const rimMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#38bdf8'),
+    color: new THREE.Color('#22d3ee'),
     transparent: true,
-    opacity: 0.95,
+    opacity: 1.0,
     side: THREE.DoubleSide,
   });
   allMats.push(plateMat, rimMat);
 
-  // Pivot sits at top of eye socket so scaling Y drops the robotic eyelid smoothly down over the eye
-  const lid = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.32), plateMat);
-  lid.position.set(0, -0.16, 0);
-  const cyanEdge = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.025), rimMat);
-  cyanEdge.position.set(0, -0.31, 0.004);
-  pivot.add(lid, cyanEdge);
-  pivot.scale.y = 0.001;
+  const bladeH = 0.24;
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.68, bladeH), plateMat);
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.022), rimMat);
+
+  if (direction === 'upper') {
+    plate.position.set(0, -bladeH * 0.5, 0);
+    rim.position.set(0, -bladeH + 0.011, 0.004);
+  } else {
+    plate.position.set(0, bladeH * 0.5, 0);
+    rim.position.set(0, bladeH - 0.011, 0.004);
+  }
+
+  pivot.add(plate, rim);
+  pivot.scale.y = 0.01;
   pivot.visible = false;
   return pivot;
 }
 
 /**
- * Builds either the 3D Golden Warrior Mask or 3D Articulated CYBER AI MASK.
+ * Builds either the 3D Golden Warrior Mask or 3D Articulated CYBER AI MASK
+ * (with real interior eyeballs, metallic cyber eyelids, brow articulation & detachable robotic jaw).
  */
 export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const root = new THREE.Group();
@@ -199,59 +213,142 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const imageMaterials: THREE.MeshBasicMaterial[] = [];
   const isCyberAi = mask.features.silhouette === 'cyber-ai-image';
 
-  const textureUrl =
-    mask.textureUrl ||
-    (isCyberAi ? './masks/cyber-ai-mask.png' : './masks/golden-warrior-mask.png');
-  const tex = getOrLoadMaskTexture(textureUrl);
-
-  const imgMat = new THREE.MeshBasicMaterial({
-    map: tex,
-    transparent: true,
-    alphaTest: 0.03,
-    side: THREE.DoubleSide,
-    depthWrite: true,
-  });
-  allMaterials.push(imgMat);
-  imageMaterials.push(imgMat);
-
   let deformableGeo: THREE.BufferGeometry | undefined;
   let basePositions: Float32Array | undefined;
   let uvArray: Float32Array | undefined;
-  let cyberLeftShutter: THREE.Group | undefined;
-  let cyberRightShutter: THREE.Group | undefined;
+  let cyberLeftUpperShutter: THREE.Group | undefined;
+  let cyberLeftLowerShutter: THREE.Group | undefined;
+  let cyberRightUpperShutter: THREE.Group | undefined;
+  let cyberRightLowerShutter: THREE.Group | undefined;
+  let cyberLeftEyeCard: THREE.Mesh | undefined;
+  let cyberRightEyeCard: THREE.Mesh | undefined;
+  let jawRestY = 0;
+
+  const jawGroup = new THREE.Group();
 
   if (isCyberAi) {
-    const built = buildCyberAiCurvedGeometry();
-    deformableGeo = built.geo;
-    basePositions = built.basePositions;
-    uvArray = built.uvArray;
-    const mesh = new THREE.Mesh(built.geo, imgMat);
-    headGroup.add(mesh);
+    const W = 1.0 / CYBER_EYE_SPAN_NORM; // ~2.5759
+    const H = W / CYBER_ASPECT; // ~2.7026
+    const shiftY = (CYBER_EYE_Y_FROM_TOP - 0.5) * H;
+    const mouthLocalY = (CYBER_MOUTH_V - 0.5) * H + shiftY;
+    jawRestY = mouthLocalY + 0.05;
 
-    // Subtle dark cyan-lit mechanical cavity behind lips when mouth opens
+    // 1. Back glowing AI eyeballs (z = 0.16, inside the eye cutout behind z_mask ~0.27)
+    const eyeW = (280 / 976) * W;
+    const eyeH = (130 / 1024) * H;
+    const eyeGeo = new THREE.PlaneGeometry(eyeW, eyeH);
+
+    const texEyeL = getOrLoadMaskTexture('./masks/cyber-ai-eye-l.png');
+    const texEyeR = getOrLoadMaskTexture('./masks/cyber-ai-eye-r.png');
+    const matEyeL = new THREE.MeshBasicMaterial({ map: texEyeL, transparent: true, side: THREE.DoubleSide });
+    const matEyeR = new THREE.MeshBasicMaterial({ map: texEyeR, transparent: true, side: THREE.DoubleSide });
+    allMaterials.push(matEyeL, matEyeR);
+    imageMaterials.push(matEyeL, matEyeR);
+
+    cyberLeftEyeCard = new THREE.Mesh(eyeGeo, matEyeL);
+    cyberLeftEyeCard.position.set(-0.5, 0, 0.15);
+    cyberLeftEyeCard.rotation.y = -0.22;
+
+    cyberRightEyeCard = new THREE.Mesh(eyeGeo, matEyeR);
+    cyberRightEyeCard.position.set(0.5, 0, 0.15);
+    cyberRightEyeCard.rotation.y = 0.22;
+    headGroup.add(cyberLeftEyeCard, cyberRightEyeCard);
+
+    // 2. Curved metallic cyber eyelids at z = 0.215 (between z=0.15 eyeball and z=0.27..0.30 front cyan eye rim!)
+    cyberLeftUpperShutter = createCyberShutterBlade('upper', allMaterials);
+    cyberLeftUpperShutter.position.set(-0.5, 0.14, 0.215);
+    cyberLeftUpperShutter.rotation.y = -0.22;
+
+    cyberLeftLowerShutter = createCyberShutterBlade('lower', allMaterials);
+    cyberLeftLowerShutter.position.set(-0.5, -0.14, 0.215);
+    cyberLeftLowerShutter.rotation.y = -0.22;
+
+    cyberRightUpperShutter = createCyberShutterBlade('upper', allMaterials);
+    cyberRightUpperShutter.position.set(0.5, 0.14, 0.215);
+    cyberRightUpperShutter.rotation.y = 0.22;
+
+    cyberRightLowerShutter = createCyberShutterBlade('lower', allMaterials);
+    cyberRightLowerShutter.position.set(0.5, -0.14, 0.215);
+    cyberRightLowerShutter.rotation.y = 0.22;
+
+    headGroup.add(
+      cyberLeftUpperShutter,
+      cyberLeftLowerShutter,
+      cyberRightUpperShutter,
+      cyberRightLowerShutter
+    );
+
+    // 3. Dark cyan mechanical inner mouth cavity & grille behind lip seam (z = 0.18)
     const innerMouthMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#061a30'),
+      color: new THREE.Color('#040b18'),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.96,
     });
-    allMaterials.push(innerMouthMat);
-    const innerMouth = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.34), innerMouthMat);
-    innerMouth.position.set(0, built.mouthLocalY - 0.04, 0.32);
+    const grilleMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#0ea5e9'),
+      transparent: true,
+      opacity: 0.55,
+    });
+    allMaterials.push(innerMouthMat, grilleMat);
+    const innerMouth = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.48), innerMouthMat);
+    innerMouth.position.set(0, mouthLocalY - 0.08, 0.16);
     headGroup.add(innerMouth);
 
-    // Cyber eyelid shutters placed right over left/right glowing AI eye sockets (x = ±0.500, y = 0)
-    cyberLeftShutter = createCyberEyeShutter(allMaterials);
-    cyberLeftShutter.position.set(-0.5, 0.16, 0.24);
-    cyberLeftShutter.rotation.y = -0.22;
+    for (let g = -3; g <= 3; g++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.26, 0.01), grilleMat);
+      vent.position.set(g * 0.095, mouthLocalY - 0.08, 0.17);
+      headGroup.add(vent);
+    }
 
-    cyberRightShutter = createCyberEyeShutter(allMaterials);
-    cyberRightShutter.position.set(0.5, 0.16, 0.24);
-    cyberRightShutter.rotation.y = 0.22;
-    headGroup.add(cyberLeftShutter, cyberRightShutter);
+    // 4. Front Upper Cyber AI Armor (cut eye holes + curved upper lip seam)
+    const upperTex = getOrLoadMaskTexture('./masks/cyber-ai-upper.png');
+    const upperMat = new THREE.MeshBasicMaterial({
+      map: upperTex,
+      transparent: true,
+      alphaTest: 0.03,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+    });
+    allMaterials.push(upperMat);
+    imageMaterials.push(upperMat);
+
+    const upperBuilt = buildCyberPartGeometry(W, H, shiftY, 0);
+    deformableGeo = upperBuilt.geo;
+    basePositions = upperBuilt.basePositions;
+    uvArray = upperBuilt.uvArray;
+    headGroup.add(new THREE.Mesh(upperBuilt.geo, upperMat));
+
+    // 5. Articulated Lower Mechanical Jaw & Chin (drops cleanly when user opens mouth!)
+    const jawTex = getOrLoadMaskTexture('./masks/cyber-ai-jaw.png');
+    const jawMat = new THREE.MeshBasicMaterial({
+      map: jawTex,
+      transparent: true,
+      alphaTest: 0.03,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+    });
+    allMaterials.push(jawMat);
+    imageMaterials.push(jawMat);
+
+    const jawBuilt = buildCyberPartGeometry(W, H, shiftY, jawRestY);
+    jawGroup.position.set(0, jawRestY, 0);
+    jawGroup.add(new THREE.Mesh(jawBuilt.geo, jawMat));
+    headGroup.add(jawGroup);
   } else {
+    const textureUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
+    const tex = getOrLoadMaskTexture(textureUrl);
+    const imgMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.03,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+    });
+    allMaterials.push(imgMat);
+    imageMaterials.push(imgMat);
+
     const geo = buildGoldenWarriorCurvedGeometry();
-    const maskMesh = new THREE.Mesh(geo, imgMat);
-    headGroup.add(maskMesh);
+    headGroup.add(new THREE.Mesh(geo, imgMat));
   }
 
   const emptyPivotL = new THREE.Group();
@@ -262,7 +359,6 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const dummyMat = new THREE.MeshBasicMaterial({ visible: false });
   allMaterials.push(dummyMat);
   const dummyMesh = new THREE.Mesh(dummyGeo, dummyMat);
-  const jawGroup = new THREE.Group();
 
   return {
     root,
@@ -287,15 +383,20 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     deformableGeo,
     basePositions,
     uvArray,
-    cyberLeftShutter,
-    cyberRightShutter,
+    cyberLeftUpperShutter,
+    cyberLeftLowerShutter,
+    cyberRightUpperShutter,
+    cyberRightLowerShutter,
+    cyberLeftEyeCard,
+    cyberRightEyeCard,
+    jawRestY,
   };
 }
 
 /**
  * Updates the 3D mask rig in real time using MediaPipe face landmarks,
  * accurate eye-line & nose alignment, yaw-compensated scaling, and
- * real-time blink / brow / mouth vertex articulation for CYBER AI MASK.
+ * full articulated eyelids + pupil gaze + brow flex + robotic jaw open/close on CYBER AI MASK.
  */
 export function applyTrackingToThreeMask(
   rig: RiggedMaskInstance,
@@ -331,7 +432,6 @@ export function applyTrackingToThreeMask(
   const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
   const trueEyeDist = projEyeDist / Math.max(0.65, Math.cos(face.yaw));
 
-  // Scale slightly wider (1.08) for full-face Cyber AI helmet so temples & jaw enclose face completely
   const fitFactor = isCyberAi ? 1.08 : 1.04;
   const baseScale = Math.max(0.28, trueEyeDist * fitFactor * align.scaleMultiplier) * custom.size;
   rig.root.scale.setScalar(baseScale);
@@ -345,8 +445,8 @@ export function applyTrackingToThreeMask(
     face.roll * rollSign + customRollRad
   );
 
-  // ================= CYBER AI BLINK, BROW & MOUTH ARTICULATION =================
-  if (isCyberAi && rig.deformableGeo && rig.basePositions && rig.uvArray) {
+  // ================= CYBER AI BLINK, GAZE, BROW & ARTICULATED JAW =================
+  if (isCyberAi) {
     const visualLeftOpen = mirrored ? face.rightEyeOpen : face.leftEyeOpen;
     const visualRightOpen = mirrored ? face.leftEyeOpen : face.rightEyeOpen;
     const eyeAmt = custom.eyeIntensity;
@@ -354,65 +454,73 @@ export function applyTrackingToThreeMask(
     const lClosed = Math.max(0, Math.min(1, (1 - visualLeftOpen) * eyeAmt));
     const rClosed = Math.max(0, Math.min(1, (1 - visualRightOpen) * eyeAmt));
 
-    if (rig.cyberLeftShutter) {
-      rig.cyberLeftShutter.visible = lClosed > 0.06;
-      rig.cyberLeftShutter.scale.y = Math.max(0.01, lClosed);
+    // 1. Cybernetic Upper + Lower Eyelid Shutters
+    if (rig.cyberLeftUpperShutter && rig.cyberLeftLowerShutter) {
+      const showL = lClosed > 0.04;
+      rig.cyberLeftUpperShutter.visible = showL;
+      rig.cyberLeftLowerShutter.visible = showL;
+      rig.cyberLeftUpperShutter.scale.y = Math.max(0.01, lClosed * 0.72);
+      rig.cyberLeftLowerShutter.scale.y = Math.max(0.01, lClosed * 0.5);
     }
-    if (rig.cyberRightShutter) {
-      rig.cyberRightShutter.visible = rClosed > 0.06;
-      rig.cyberRightShutter.scale.y = Math.max(0.01, rClosed);
+    if (rig.cyberRightUpperShutter && rig.cyberRightLowerShutter) {
+      const showR = rClosed > 0.04;
+      rig.cyberRightUpperShutter.visible = showR;
+      rig.cyberRightLowerShutter.visible = showR;
+      rig.cyberRightUpperShutter.scale.y = Math.max(0.01, rClosed * 0.72);
+      rig.cyberRightLowerShutter.scale.y = Math.max(0.01, rClosed * 0.5);
     }
 
-    const posAttr = rig.deformableGeo.attributes.position;
-    const posArr = posAttr.array as Float32Array;
-    const base = rig.basePositions;
-    const uvs = rig.uvArray;
-
-    const browL = (mirrored ? face.browRaiseRight : face.browRaiseLeft) * 0.065 - face.browFurrow * 0.045;
-    const browR = (mirrored ? face.browRaiseLeft : face.browRaiseRight) * 0.065 - face.browFurrow * 0.045;
-    const jawDrop = Math.min(1.1, face.jawOpen * custom.mouthIntensity) * 0.24;
-    const smileW = face.smile * custom.mouthIntensity * 0.045;
-
-    const count = posAttr.count;
-    for (let i = 0; i < count; i++) {
-      const idx = i * 3;
-      const u = uvs[i * 2];
-      const v = uvs[i * 2 + 1];
-
-      let bx = base[idx];
-      let by = base[idx + 1];
-      let bz = base[idx + 2];
-
-      // Eyebrow raise / furrow wave above eye sockets (v around 0.65..0.80)
-      if (v > 0.62 && v < 0.84) {
-        const bWeight = Math.sin(((v - 0.62) / 0.22) * Math.PI);
-        const browShift = u < 0.5 ? browL : browR;
-        by += browShift * bWeight;
-      }
-
-      // Lower lip & chin articulation when user opens/closes mouth
-      if (v < CYBER_MOUTH_V && Math.abs(u - 0.5) < 0.34) {
-        const uxW = 1 - Math.abs(u - 0.5) / 0.34;
-        const vyW = Math.min(1, (CYBER_MOUTH_V - v) / 0.09) * Math.min(1, v / 0.06 + 0.35);
-        const mWeight = uxW * vyW;
-        by -= jawDrop * mWeight;
-        bz -= jawDrop * 0.25 * mWeight;
-      }
-
-      // Subtle cheek & lip corner spread on smile
-      if (v > 0.14 && v < 0.34 && Math.abs(u - 0.5) > 0.06 && Math.abs(u - 0.5) < 0.3) {
-        const dir = u < 0.5 ? -1 : 1;
-        bx += dir * smileW * (1 - Math.abs(v - CYBER_MOUTH_V) / 0.12);
-      }
-
-      posArr[idx] = bx;
-      posArr[idx + 1] = by;
-      posArr[idx + 2] = bz;
+    // 2. Glowing Blue AI Pupil Gaze Shift
+    const gx = (mirrored ? -face.pupilX : face.pupilX) * 0.048 * eyeAmt;
+    const gy = face.pupilY * 0.028 * eyeAmt;
+    if (rig.cyberLeftEyeCard) {
+      rig.cyberLeftEyeCard.position.x = -0.5 + gx;
+      rig.cyberLeftEyeCard.position.y = gy;
     }
-    posAttr.needsUpdate = true;
+    if (rig.cyberRightEyeCard) {
+      rig.cyberRightEyeCard.position.x = 0.5 + gx;
+      rig.cyberRightEyeCard.position.y = gy;
+    }
+
+    // 3. Articulated Mechanical Jaw Opening + Upper Lip/Cheek Smile Lift
+    const jawAmt = Math.min(1.15, face.jawOpen * custom.mouthIntensity);
+    const restY = rig.jawRestY ?? -0.78;
+    rig.jawGroup.position.y = restY - jawAmt * 0.28;
+    rig.jawGroup.position.z = -jawAmt * 0.04;
+    rig.jawGroup.rotation.x = jawAmt * 0.22;
+
+    // 4. Forehead Eyebrow Wave Flex on Upper Armor Mesh
+    if (rig.deformableGeo && rig.basePositions && rig.uvArray) {
+      const posAttr = rig.deformableGeo.attributes.position;
+      const posArr = posAttr.array as Float32Array;
+      const base = rig.basePositions;
+      const uvs = rig.uvArray;
+
+      const browL =
+        (mirrored ? face.browRaiseRight : face.browRaiseLeft) * 0.075 - face.browFurrow * 0.05;
+      const browR =
+        (mirrored ? face.browRaiseLeft : face.browRaiseRight) * 0.075 - face.browFurrow * 0.05;
+      const count = posAttr.count;
+
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const u = uvs[i * 2];
+        const v = uvs[i * 2 + 1];
+
+        let by = base[idx + 1];
+        if (v > 0.62 && v < 0.85) {
+          const bWeight = Math.sin(((v - 0.62) / 0.23) * Math.PI);
+          by += (u < 0.5 ? browL : browR) * bWeight;
+        }
+        posArr[idx] = base[idx];
+        posArr[idx + 1] = by;
+        posArr[idx + 2] = base[idx + 2];
+      }
+      posAttr.needsUpdate = true;
+    }
   }
 
-  // Color / Brightness / Opacity customization preserving original neon & metallic look
+  // Color / Brightness / Opacity customization
   const tint = new THREE.Color(custom.tintColor || '#ffffff');
   const isNeutralTint = custom.tintColor.toLowerCase() === '#ffffff';
   const colorOut = new THREE.Color('#ffffff');

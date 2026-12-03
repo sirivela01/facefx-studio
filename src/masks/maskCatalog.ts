@@ -89,7 +89,7 @@ export const CYBER_AI_MASK: MaskDefinition = {
     blinkScaleY: 0.12,
     winkIndependent: true,
     glowResponsive: true,
-    trackPupil: false,
+    trackPupil: true,
   },
   mouthAnimation: {
     mode: 'armored-vent',
