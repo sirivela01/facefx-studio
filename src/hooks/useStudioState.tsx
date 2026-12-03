@@ -254,7 +254,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       openEditor = true
     ): Promise<VideoClip> => {
       const mediaKey = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await saveMediaBlob(mediaKey, blob);
+      try {
+        await saveMediaBlob(mediaKey, blob);
+      } catch (err) {
+        console.warn('IndexedDB media save fallback:', err);
+      }
       const objectUrl = URL.createObjectURL(blob);
       let duration = hintDuration ?? 5;
       try {
@@ -290,6 +294,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         appliedMaskId: appliedMaskId ?? null,
       };
 
+      let savedProject: StudioProject | null = null;
       setProject((prev) => {
         const nextProj: StudioProject = {
           ...prev,
@@ -298,11 +303,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           clips: [...prev.clips, newClip],
           updatedAt: Date.now(),
         };
-        if (settings.autoSaveProjects) {
-          saveProject(nextProj).then(() => refreshProjects()).catch(() => {});
-        }
+        savedProject = nextProj;
         return nextProj;
       });
+
+      if (savedProject && settings.autoSaveProjects) {
+        try {
+          await saveProject(savedProject);
+          await refreshProjects();
+        } catch (err) {
+          console.warn('Auto-save project warning:', err);
+        }
+      }
 
       if (openEditor) setNav('editor');
       return newClip;

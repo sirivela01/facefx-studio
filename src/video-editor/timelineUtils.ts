@@ -124,11 +124,25 @@ export function readVideoMetadata(url: string): Promise<{ duration: number; widt
     const v = document.createElement('video');
     v.preload = 'metadata';
     v.src = url;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ duration: 5, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
+    }, 2000);
     v.onloadedmetadata = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       const duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 5;
       resolve({ duration, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
     };
-    v.onerror = () => reject(new Error('Failed to load video metadata. Format may be unsupported.'));
+    v.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('Failed to load video metadata. Format may be unsupported.'));
+    };
   });
 }
 
@@ -137,22 +151,46 @@ export function captureVideoThumbnail(url: string): Promise<string> {
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
+    v.preload = 'auto';
     v.src = url;
-    v.onloadeddata = () => {
-      v.currentTime = Math.min(0.4, (v.duration || 1) * 0.2);
+    let settled = false;
+
+    const snap = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        const c = document.createElement('canvas');
+        c.width = 320;
+        c.height = 180;
+        const ctx = c.getContext('2d');
+        if (ctx && v.videoWidth > 0) {
+          ctx.drawImage(v, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.75));
+          return;
+        }
+      } catch {
+        // ignore canvas error
+      }
+      resolve('');
     };
-    v.onseeked = () => {
-      const c = document.createElement('canvas');
-      c.width = 320;
-      c.height = 180;
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(v, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', 0.75));
+
+    // Never hang indefinitely on WebM blobs whose duration is Infinity
+    const timer = setTimeout(snap, 1400);
+
+    v.onloadeddata = () => {
+      if (Number.isFinite(v.duration) && v.duration > 0.35) {
+        v.currentTime = Math.min(0.4, v.duration * 0.2);
       } else {
-        resolve('');
+        snap();
       }
     };
-    v.onerror = () => resolve('');
+    v.onseeked = snap;
+    v.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve('');
+    };
   });
 }

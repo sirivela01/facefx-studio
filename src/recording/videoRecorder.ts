@@ -5,22 +5,26 @@ export interface RecordingResult {
   durationSec: number;
 }
 
-export function getBestSupportedRecorderMimeType(preferMp4 = false): string {
+export function getBestSupportedRecorderMimeType(preferMp4 = false, hasAudio = true): string {
   const candidates = preferMp4
-    ? [
-        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-        'video/mp4',
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm',
-      ]
-    : [
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm;codecs=h264,opus',
-        'video/webm',
-        'video/mp4',
-      ];
+    ? hasAudio
+      ? [
+          'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+          'video/mp4',
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+        ]
+      : ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+    : hasAudio
+      ? [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm;codecs=h264,opus',
+          'video/webm',
+          'video/mp4',
+        ]
+      : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
 
   for (const mime of candidates) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
@@ -28,6 +32,20 @@ export function getBestSupportedRecorderMimeType(preferMp4 = false): string {
     }
   }
   return '';
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 2500);
 }
 
 export class CompositedVideoRecorder {
@@ -49,21 +67,31 @@ export class CompositedVideoRecorder {
     const canvasStream = canvas.captureStream(fps);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
+    let hasAudio = false;
     if (audioStream) {
       audioStream.getAudioTracks().forEach((t) => {
-        if (t.readyState === 'live') tracks.push(t);
+        if (t.readyState === 'live') {
+          tracks.push(t);
+          hasAudio = true;
+        }
       });
     }
 
     this.combinedStream = new MediaStream(tracks);
-    this.mimeType = getBestSupportedRecorderMimeType(false);
+    this.mimeType = getBestSupportedRecorderMimeType(false, hasAudio);
     const options: MediaRecorderOptions = {
       videoBitsPerSecond,
-      audioBitsPerSecond: 128_000,
     };
+    if (hasAudio) options.audioBitsPerSecond = 128_000;
     if (this.mimeType) options.mimeType = this.mimeType;
 
-    this.recorder = new MediaRecorder(this.combinedStream, options);
+    try {
+      this.recorder = new MediaRecorder(this.combinedStream, options);
+    } catch {
+      // Fallback without explicit mimeType/options if codec string rejected
+      this.recorder = new MediaRecorder(this.combinedStream);
+    }
+
     this.recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
         this.chunks.push(ev.data);
@@ -106,14 +134,18 @@ export class CompositedVideoRecorder {
         return;
       }
 
-      const durationSec = this.getElapsedSeconds();
+      const durationSec = Math.max(0.2, this.getElapsedSeconds());
       const rec = this.recorder;
 
       rec.onstop = () => {
         const type = rec.mimeType || this.mimeType || 'video/webm';
         const blob = new Blob(this.chunks, { type });
-        const objectUrl = URL.createObjectURL(blob);
         this.cleanupStream();
+        if (blob.size === 0) {
+          reject(new Error('Recorded video buffer was empty. Please record for at least 1 second.'));
+          return;
+        }
+        const objectUrl = URL.createObjectURL(blob);
         resolve({
           blob,
           objectUrl,
@@ -127,6 +159,11 @@ export class CompositedVideoRecorder {
         reject(new Error(`Recording error: ${String((ev as unknown as { error?: Error }).error?.message || 'unknown')}`));
       };
 
+      try {
+        if (rec.state === 'recording') rec.requestData();
+      } catch {
+        // ignore if unsupported
+      }
       rec.stop();
     });
   }

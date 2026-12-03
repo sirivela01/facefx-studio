@@ -12,6 +12,7 @@ import {
 import { useStudio } from '@/hooks/useStudioState';
 import { ExportSettings } from '@/types/studio';
 import { exportEditedVideo, ExportJobResult } from '@/export/videoExporter';
+import { triggerBlobDownload } from '@/recording/videoRecorder';
 
 export const ExportModal: React.FC = () => {
   const {
@@ -112,12 +113,7 @@ export const ExportModal: React.FC = () => {
     if (!result) return;
     const ext = result.actualFormat;
     const cleanName = exportCfg.filename.replace(/\.(mp4|webm)$/i, '');
-    const a = document.createElement('a');
-    a.href = result.objectUrl;
-    a.download = `${cleanName}.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    triggerBlobDownload(result.blob, `${cleanName}.${ext}`);
     showToast(`Downloading ${cleanName}.${ext}`);
   };
 

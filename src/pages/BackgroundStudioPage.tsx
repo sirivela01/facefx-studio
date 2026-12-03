@@ -31,7 +31,7 @@ import {
   SegmentationMaskFrame,
 } from '@/backgrounds/selfieSegmentationService';
 import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
-import { CompositedVideoRecorder, RecordingResult } from '@/recording/videoRecorder';
+import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
 import {
   buildFilterCssString,
   getFilterPresetById,
@@ -41,7 +41,7 @@ import {
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
 
 export const BackgroundStudioPage: React.FC = () => {
-  const { project, updateProject, addRecordedClip, settings, showToast } = useStudio();
+  const { project, updateProject, addRecordedClip, setNav, settings, showToast } = useStudio();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -62,6 +62,7 @@ export const BackgroundStudioPage: React.FC = () => {
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [savedToProject, setSavedToProject] = useState(false);
 
   const bgConfig: VirtualBackgroundConfig = project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
 
@@ -245,10 +246,15 @@ export const BackgroundStudioPage: React.FC = () => {
   const handleStartRecording = () => {
     if (!canvasRef.current || !cameraActive) return;
     setLastRecording(null);
-    recorderRef.current.start(canvasRef.current, streamRef.current, 30, 10_000_000);
-    setRecState('recording');
-    setRecElapsed(0);
-    showToast('Recording started with AI Virtual Background');
+    setSavedToProject(false);
+    try {
+      recorderRef.current.start(canvasRef.current, streamRef.current, 30, 10_000_000);
+      setRecState('recording');
+      setRecElapsed(0);
+      showToast('Recording started with AI Virtual Background');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to start recording');
+    }
   };
 
   const handleStopRecording = async () => {
@@ -256,9 +262,16 @@ export const BackgroundStudioPage: React.FC = () => {
       const res = await recorderRef.current.stop();
       setRecState('idle');
       setLastRecording(res);
-      showToast('Recording complete! Includes your selected background.');
-    } catch {
+      try {
+        await addRecordedClip(res.blob, res.durationSec, project.activeMaskId, false);
+        setSavedToProject(true);
+        showToast('Recording saved to project! Ready to edit or download.');
+      } catch {
+        showToast('Recording complete! Click Download to save to your device.');
+      }
+    } catch (err) {
       setRecState('idle');
+      showToast(err instanceof Error ? err.message : 'Recording failed');
     }
   };
 
@@ -457,9 +470,14 @@ export const BackgroundStudioPage: React.FC = () => {
             <video src={lastRecording.objectUrl} controls playsInline className="w-full rounded-xl bg-black aspect-video" />
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() =>
-                  addRecordedClip(lastRecording.blob, lastRecording.durationSec, project.activeMaskId, true)
-                }
+                onClick={async () => {
+                  if (!savedToProject) {
+                    await addRecordedClip(lastRecording.blob, lastRecording.durationSec, project.activeMaskId, true);
+                    setSavedToProject(true);
+                  } else {
+                    setNav('editor');
+                  }
+                }}
                 className="py-2.5 rounded-xl neon-gradient-btn text-white text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5" /> Edit in Studio
@@ -467,12 +485,8 @@ export const BackgroundStudioPage: React.FC = () => {
               <button
                 onClick={() => {
                   const ext = lastRecording.mimeType.includes('mp4') ? 'mp4' : 'webm';
-                  const a = document.createElement('a');
-                  a.href = lastRecording.objectUrl;
-                  a.download = `facefx-bg-${Date.now()}.${ext}`;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
+                  triggerBlobDownload(lastRecording.blob, `facefx-bg-${Date.now()}.${ext}`);
+                  showToast('Saving recorded video to Downloads...');
                 }}
                 className="py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
               >

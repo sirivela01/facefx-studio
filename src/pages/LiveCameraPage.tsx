@@ -42,7 +42,7 @@ import {
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
-import { CompositedVideoRecorder, RecordingResult } from '@/recording/videoRecorder';
+import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
 import {
   buildFilterCssString,
   getFilterPresetById,
@@ -58,7 +58,7 @@ const RESOLUTION_MAP = {
 };
 
 export const LiveCameraPage: React.FC = () => {
-  const { project, updateProject, addRecordedClip, settings, showToast } = useStudio();
+  const { project, updateProject, addRecordedClip, setNav, settings, showToast } = useStudio();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -87,6 +87,7 @@ export const LiveCameraPage: React.FC = () => {
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState<number>(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [savedToProject, setSavedToProject] = useState(false);
 
   const [maskCategory, setMaskCategory] = useState<MaskCategory | 'all'>('all');
   const [showCustomize, setShowCustomize] = useState(false);
@@ -339,6 +340,7 @@ export const LiveCameraPage: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas || !cameraActive) return;
     setLastRecording(null);
+    setSavedToProject(false);
     try {
       recorderRef.current.start(canvas, streamRef.current, recFps, 10_000_000);
       setRecState('recording');
@@ -364,7 +366,14 @@ export const LiveCameraPage: React.FC = () => {
       const result = await recorderRef.current.stop();
       setRecState('idle');
       setLastRecording(result);
-      showToast('Recording complete! Preview, save to editor, or download.');
+      // Immediately persist recorded clip into project & IndexedDB so switching tabs or clicking Save never loses it
+      try {
+        await addRecordedClip(result.blob, result.durationSec, project.activeMaskId, false);
+        setSavedToProject(true);
+        showToast('Recording saved to project! Ready to edit or download.');
+      } catch {
+        showToast('Recording complete! Click Download to save to your device.');
+      }
     } catch (err) {
       setRecState('idle');
       showToast(err instanceof Error ? err.message : 'Recording stopped with error');
@@ -373,24 +382,24 @@ export const LiveCameraPage: React.FC = () => {
 
   const handleSaveRecordingToEditor = async () => {
     if (!lastRecording) return;
-    await addRecordedClip(
-      lastRecording.blob,
-      lastRecording.durationSec,
-      project.activeMaskId,
-      true
-    );
+    if (!savedToProject) {
+      await addRecordedClip(
+        lastRecording.blob,
+        lastRecording.durationSec,
+        project.activeMaskId,
+        true
+      );
+      setSavedToProject(true);
+    } else {
+      setNav('editor');
+    }
   };
 
   const handleDownloadRecording = () => {
     if (!lastRecording) return;
     const ext = lastRecording.mimeType.includes('mp4') ? 'mp4' : 'webm';
-    const a = document.createElement('a');
-    a.href = lastRecording.objectUrl;
-    a.download = `facefx-recording-${Date.now()}.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    showToast('Downloading recorded video...');
+    triggerBlobDownload(lastRecording.blob, `facefx-recording-${Date.now()}.${ext}`);
+    showToast('Saving recorded video to your Downloads folder...');
   };
 
   const filteredMasks = MASK_CATALOG.filter(
