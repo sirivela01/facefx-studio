@@ -378,34 +378,43 @@ async function renderOfflineAudioMix(
       }
     };
 
-    const firstMain = clips.find((c) => c.layer === 0);
+    const mainClips = getMainTrackClips(clips);
     const needVoice =
       !input.muteOriginalVideoAudio &&
       (settings.includeCleanedAudio || settings.includeOriginalAudio);
     const useCleaned = settings.includeCleanedAudio && Boolean(input.cleanedAudioUrl);
-    const voiceUrl = needVoice
-      ? useCleaned
-        ? input.cleanedAudioUrl
-        : settings.includeOriginalAudio && firstMain && !firstMain.muted
-          ? firstMain.objectUrl
-          : null
-      : null;
+
+    const unmutedMainClips =
+      needVoice && !useCleaned
+        ? mainClips.filter((c) => !c.muted && Boolean(c.objectUrl))
+        : [];
+    const uniqueClipUrls = Array.from(new Set(unmutedMainClips.map((c) => c.objectUrl)));
 
     const activeAudioTracks = settings.includeBackgroundMusic
       ? audioTracks.filter((t) => !t.muted && Boolean(t.objectUrl))
       : [];
 
-    if (!voiceUrl && activeAudioTracks.length === 0) {
+    if ((!needVoice || (!useCleaned && uniqueClipUrls.length === 0)) && activeAudioTracks.length === 0) {
       return null;
     }
 
-    // Parallel decode of voice + music tracks
-    const [voiceBuf, ...trackBufs] = await Promise.all([
-      voiceUrl ? decodeFromUrl(voiceUrl) : Promise.resolve(null),
+    // Parallel decode of voice / clip audio + music tracks
+    const [cleanedBuf, clipAudioList, ...trackBufs] = await Promise.all([
+      needVoice && useCleaned && input.cleanedAudioUrl
+        ? decodeFromUrl(input.cleanedAudioUrl)
+        : Promise.resolve(null),
+      Promise.all(uniqueClipUrls.map((u) => decodeFromUrl(u))),
       ...activeAudioTracks.map((t) => decodeFromUrl(t.objectUrl)),
     ]);
 
-    if (!voiceBuf && trackBufs.every((b) => !b)) {
+    const clipAudioMap = new Map<string, AudioBuffer>();
+    uniqueClipUrls.forEach((u, idx) => {
+      const b = clipAudioList[idx];
+      if (b) clipAudioMap.set(u, b);
+    });
+
+    const hasAnyVoiceBuf = Boolean(cleanedBuf) || clipAudioMap.size > 0;
+    if (!hasAnyVoiceBuf && trackBufs.every((b) => !b)) {
       return null;
     }
 
@@ -413,34 +422,60 @@ async function renderOfflineAudioMix(
     const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
 
     let duckSteps: { timeSec: number; duckFactor: number }[] = [];
-    if (voiceBuf) {
-      const src = offline.createBufferSource();
-      src.buffer = voiceBuf;
-      if (!useCleaned && firstMain) {
-        src.playbackRate.value = firstMain.speed;
+    const computeDuckFromBuffer = (buf: AudioBuffer, offsetSec: number, durSec: number, timelineStart: number) => {
+      const ch = buf.getChannelData(0);
+      const sr = buf.sampleRate;
+      const winSamples = Math.max(1, Math.floor(sr * 0.12));
+      const startSample = Math.max(0, Math.floor(offsetSec * sr));
+      const endSample = Math.min(ch.length, Math.floor((offsetSec + durSec) * sr));
+      for (let off = startSample; off < endSample; off += winSamples) {
+        let sumSq = 0;
+        const end = Math.min(endSample, off + winSamples);
+        for (let i = off; i < end; i++) sumSq += ch[i] * ch[i];
+        const rms = Math.sqrt(sumSq / Math.max(1, end - off));
+        duckSteps.push({
+          timeSec: timelineStart + (off - startSample) / sr,
+          duckFactor: rms > 0.028 ? 0.36 : 1.0,
+        });
       }
+    };
+
+    if (needVoice && useCleaned && cleanedBuf) {
+      const src = offline.createBufferSource();
+      src.buffer = cleanedBuf;
       const g = offline.createGain();
-      g.gain.value = useCleaned
-        ? (input.noiseRemoval.voiceVolume / 100) * (input.noiseRemoval.originalAudioVolume / 100)
-        : (firstMain?.volume ?? 1) * (input.noiseRemoval.originalAudioVolume / 100);
+      g.gain.value =
+        (input.noiseRemoval.voiceVolume / 100) * (input.noiseRemoval.originalAudioVolume / 100);
       src.connect(g).connect(offline.destination);
       src.start(0);
-
       if (input.noiseRemoval.autoDuckMusic !== false) {
-        const ch = voiceBuf.getChannelData(0);
-        const sr = voiceBuf.sampleRate;
-        const winSamples = Math.max(1, Math.floor(sr * 0.12));
-        duckSteps = [];
-        for (let off = 0; off < ch.length; off += winSamples) {
-          let sumSq = 0;
-          const end = Math.min(ch.length, off + winSamples);
-          for (let i = off; i < end; i++) sumSq += ch[i] * ch[i];
-          const rms = Math.sqrt(sumSq / Math.max(1, end - off));
-          duckSteps.push({
-            timeSec: off / sr,
-            duckFactor: rms > 0.028 ? 0.36 : 1.0,
-          });
+        computeDuckFromBuffer(cleanedBuf, 0, totalDuration, 0);
+      }
+    } else if (needVoice && !useCleaned && clipAudioMap.size > 0) {
+      let cursor = 0;
+      for (const clip of mainClips) {
+        const effDur = getClipEffectiveDuration(clip);
+        if (!clip.muted) {
+          const buf = clipAudioMap.get(clip.objectUrl);
+          if (buf && clip.trimStart < buf.duration) {
+            const srcOffset = Math.max(0, clip.trimStart);
+            const srcDur = Math.max(
+              0.05,
+              Math.min(buf.duration - srcOffset, clip.trimEnd - clip.trimStart)
+            );
+            const src = offline.createBufferSource();
+            src.buffer = buf;
+            src.playbackRate.value = Math.max(0.25, Math.min(4, clip.speed || 1));
+            const g = offline.createGain();
+            g.gain.value = clip.volume * (input.noiseRemoval.originalAudioVolume / 100);
+            src.connect(g).connect(offline.destination);
+            src.start(cursor, srcOffset, srcDur);
+            if (input.noiseRemoval.autoDuckMusic !== false) {
+              computeDuckFromBuffer(buf, srcOffset, srcDur, cursor);
+            }
+          }
         }
+        cursor += effDur;
       }
     }
 

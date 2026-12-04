@@ -123,20 +123,53 @@ export function readVideoMetadata(url: string): Promise<{ duration: number; widt
   return new Promise((resolve, reject) => {
     const v = document.createElement('video');
     v.preload = 'metadata';
+    v.muted = true;
     v.src = url;
     let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve({ duration: 5, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
-    }, 2000);
-    v.onloadedmetadata = () => {
+
+    const finish = (dur?: number) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 5;
-      resolve({ duration, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
+      v.onloadedmetadata = null;
+      v.ondurationchange = null;
+      v.onseeked = null;
+      v.onerror = null;
+      const finalDur =
+        dur && Number.isFinite(dur) && dur > 0
+          ? dur
+          : Number.isFinite(v.duration) && v.duration > 0
+            ? v.duration
+            : 5;
+      resolve({ duration: finalDur, width: v.videoWidth || 1280, height: v.videoHeight || 720 });
     };
+
+    const timer = setTimeout(() => {
+      finish(Number.isFinite(v.duration) && v.duration > 0 ? v.duration : undefined);
+    }, 3000);
+
+    v.onloadedmetadata = () => {
+      if (Number.isFinite(v.duration) && v.duration > 0 && v.duration !== Infinity) {
+        finish(v.duration);
+        return;
+      }
+      // MediaRecorder WebM blobs often report duration === Infinity until seeking near end
+      const resolveInfinity = () => {
+        if (Number.isFinite(v.duration) && v.duration > 0 && v.duration !== Infinity) {
+          const resolved = v.duration;
+          v.currentTime = 0;
+          finish(resolved);
+        }
+      };
+      v.ondurationchange = resolveInfinity;
+      v.onseeked = resolveInfinity;
+      try {
+        v.currentTime = 1e10;
+      } catch {
+        finish(5);
+      }
+    };
+
     v.onerror = () => {
       if (settled) return;
       settled = true;

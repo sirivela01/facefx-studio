@@ -54,6 +54,7 @@ import {
   getClipEffectiveDuration,
   getTotalTimelineDuration,
   mergeWithNextClip,
+  readVideoMetadata,
   splitClipAtTimelineTime,
 } from '@/video-editor/timelineUtils';
 import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
@@ -162,15 +163,41 @@ export const VideoEditorPage: React.FC = () => {
         v.src = clip.objectUrl;
         v.playsInline = true;
         v.preload = 'auto';
-        v.muted = true; // Canvas loop controls audio separately
+        v.muted = true; // Unmuted cleanly for active clip during playback when audio enabled
         v.onloadeddata = () => renderPreviewRef.current();
+        const applyResolvedDur = (realDur: number) => {
+          if (!Number.isFinite(realDur) || realDur <= 0.2) return;
+          updateProject((p) => ({
+            ...p,
+            clips: p.clips.map((c) => {
+              if (c.objectUrl !== clip.objectUrl) return c;
+              if (Math.abs(c.sourceDuration - realDur) < 0.25) return c;
+              const wasUntrimmed = Math.abs(c.trimEnd - c.sourceDuration) < 0.15;
+              return {
+                ...c,
+                sourceDuration: realDur,
+                trimEnd: wasUntrimmed ? realDur : Math.min(realDur, c.trimEnd),
+              };
+            }),
+          }));
+        };
+        v.onloadedmetadata = () => {
+          if (Number.isFinite(v.duration) && v.duration > 0.2) {
+            applyResolvedDur(v.duration);
+          } else {
+            void readVideoMetadata(clip.objectUrl)
+              .then((meta) => applyResolvedDur(meta.duration))
+              .catch(() => {});
+          }
+        };
+        v.ondurationchange = () => applyResolvedDur(v.duration);
         v.onseeked = () => {
           if (!isPlayingRef.current) renderPreviewRef.current();
         };
         map.set(clip.objectUrl, v);
       }
     }
-  }, [project.clips]);
+  }, [project.clips, updateProject]);
 
   // Sync audio playback when playing
   useEffect(() => {
@@ -266,6 +293,7 @@ export const VideoEditorPage: React.FC = () => {
     const active = getActiveMainClipAtTime(project.clips, playhead);
     if (!active) {
       for (const el of videoElementsRef.current.values()) {
+        el.muted = true;
         if (!el.paused) el.pause();
       }
       ctx.fillStyle = '#05050a';
@@ -280,22 +308,35 @@ export const VideoEditorPage: React.FC = () => {
 
     const v = videoElementsRef.current.get(active.clip.objectUrl);
     for (const [url, el] of videoElementsRef.current.entries()) {
-      if (url !== active.clip.objectUrl && !el.paused) {
-        el.pause();
+      if (url !== active.clip.objectUrl) {
+        el.muted = true;
+        if (!el.paused) el.pause();
       }
     }
 
     if (v) {
       if (isPlaying && !active.clip.reversed) {
         v.playbackRate = Math.max(0.25, Math.min(4, active.clip.speed || 1));
+        const shouldMuteVoice = Boolean(project.muteOriginalVideoAudio || active.clip.muted);
+        v.muted = shouldMuteVoice;
+        if (!shouldMuteVoice) {
+          v.volume = Math.max(
+            0,
+            Math.min(1, active.clip.volume * (project.noiseRemoval.originalAudioVolume / 100))
+          );
+        }
         if (v.paused && v.readyState >= 2) {
-          void v.play().catch(() => {});
+          void v.play().catch(() => {
+            v.muted = true;
+            void v.play().catch(() => {});
+          });
         }
         // Only seek on real drift (> 0.28s) so hardware decode streams smoothly without black seek flashes
         if (!v.seeking && Math.abs(v.currentTime - active.localTime) > 0.28) {
           v.currentTime = active.localTime;
         }
       } else {
+        v.muted = true;
         if (!v.paused) v.pause();
         if (!v.seeking && Math.abs(v.currentTime - active.localTime) > 0.06) {
           v.currentTime = active.localTime;
@@ -407,6 +448,8 @@ export const VideoEditorPage: React.FC = () => {
     project.colorAdjustments,
     project.frameConfig,
     project.maskCustomization,
+    project.muteOriginalVideoAudio,
+    project.noiseRemoval.originalAudioVolume,
     project.overlays,
     project.visualEffects,
   ]);
@@ -753,8 +796,13 @@ export const VideoEditorPage: React.FC = () => {
                   <div className="space-y-4">
                     <div className="font-semibold text-sm text-white truncate">{selectedClip.name}</div>
 
-                    <div className="space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
-                      <div className="font-semibold text-zinc-200">Trim Clip</div>
+                    <div className="space-y-2.5 p-3 rounded-xl bg-white/5 border border-white/10">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-zinc-200">Trim / Cut Clip</span>
+                        <span className="text-[11px] font-mono text-cyan-300">
+                          {Math.max(0.2, selectedClip.trimEnd - selectedClip.trimStart).toFixed(1)}s / {selectedClip.sourceDuration.toFixed(1)}s
+                        </span>
+                      </div>
                       <label className="block space-y-1">
                         <div className="flex justify-between text-zinc-400">
                           <span>Start</span>
@@ -763,10 +811,14 @@ export const VideoEditorPage: React.FC = () => {
                         <input
                           type="range"
                           min={0}
-                          max={Math.max(0.2, selectedClip.trimEnd - 0.2)}
+                          max={Math.max(0.2, selectedClip.sourceDuration)}
                           step={0.1}
                           value={selectedClip.trimStart}
-                          onChange={(e) => updateSelectedClip({ trimStart: parseFloat(e.target.value) })}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            const clamped = Math.max(0, Math.min(val, selectedClip.trimEnd - 0.2));
+                            updateSelectedClip({ trimStart: Number(clamped.toFixed(1)) });
+                          }}
                           className="w-full"
                         />
                       </label>
@@ -777,14 +829,58 @@ export const VideoEditorPage: React.FC = () => {
                         </div>
                         <input
                           type="range"
-                          min={Math.min(selectedClip.sourceDuration, selectedClip.trimStart + 0.2)}
-                          max={selectedClip.sourceDuration}
+                          min={0}
+                          max={Math.max(0.2, selectedClip.sourceDuration)}
                           step={0.1}
                           value={selectedClip.trimEnd}
-                          onChange={(e) => updateSelectedClip({ trimEnd: parseFloat(e.target.value) })}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            const clamped = Math.min(
+                              selectedClip.sourceDuration,
+                              Math.max(val, selectedClip.trimStart + 0.2)
+                            );
+                            updateSelectedClip({ trimEnd: Number(clamped.toFixed(1)) });
+                          }}
                           className="w-full"
                         />
                       </label>
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-[11px]">
+                        <button
+                          onClick={() => {
+                            const active = getActiveMainClipAtTime(project.clips, playhead);
+                            if (active && active.clip.id === selectedClip.id) {
+                              const nextStart = Math.max(0, Math.min(active.localTime, selectedClip.trimEnd - 0.2));
+                              updateSelectedClip({ trimStart: Number(nextStart.toFixed(1)) });
+                            }
+                          }}
+                          title="Cut everything before the current playhead"
+                          className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-medium"
+                        >
+                          Set Start
+                        </button>
+                        <button
+                          onClick={() => {
+                            const active = getActiveMainClipAtTime(project.clips, playhead);
+                            if (active && active.clip.id === selectedClip.id) {
+                              const nextEnd = Math.min(selectedClip.sourceDuration, Math.max(active.localTime, selectedClip.trimStart + 0.2));
+                              updateSelectedClip({ trimEnd: Number(nextEnd.toFixed(1)) });
+                            }
+                          }}
+                          title="Cut everything after the current playhead"
+                          className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-medium"
+                        >
+                          Set End
+                        </button>
+                        <button
+                          onClick={() =>
+                            updateSelectedClip({ trimStart: 0, trimEnd: selectedClip.sourceDuration })
+                          }
+                          title="Restore full untrimmed clip"
+                          className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 font-medium"
+                        >
+                          Reset Trim
+                        </button>
+                      </div>
                     </div>
 
                     <div className="space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
