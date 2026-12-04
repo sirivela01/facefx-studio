@@ -22,6 +22,7 @@ import {
   stopMediaStream,
   captureCanvasPhoto,
 } from '@/camera/cameraManager';
+import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
@@ -48,12 +49,17 @@ export const BackgroundStudioPage: React.FC = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
+  const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
   const rafRef = useRef<number>(0);
+  const loopTokenRef = useRef<number>(0);
+  const cameraStartingRef = useRef<boolean>(false);
+  const cleanupTrackListenersRef = useRef<(() => void) | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
+  const [cameraStreamState, setCameraStreamState] = useState<'inactive' | 'starting' | 'active' | 'interrupted'>('inactive');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [segStatus, setSegStatus] = useState('Idle');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
@@ -70,6 +76,8 @@ export const BackgroundStudioPage: React.FC = () => {
   projectRef.current = project;
   const mirroredRef = useRef(mirrored);
   mirroredRef.current = mirrored;
+  const recStateRef = useRef(recState);
+  recStateRef.current = recState;
 
   const setBgConfig = (next: VirtualBackgroundConfig) => {
     updateProject((p) => ({ ...p, backgroundConfig: next }));
@@ -78,8 +86,13 @@ export const BackgroundStudioPage: React.FC = () => {
   useEffect(() => {
     threeStageRef.current = new ThreeMaskStage();
     return () => {
+      loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
+      cleanupTrackListenersRef.current?.();
+      cleanupTrackListenersRef.current = null;
       stopMediaStream(streamRef.current);
+      streamRef.current = null;
+      frameStabilizerRef.current.reset();
       threeStageRef.current?.dispose();
     };
   }, []);
@@ -93,121 +106,149 @@ export const BackgroundStudioPage: React.FC = () => {
   }, [recState]);
 
   const stopCamera = useCallback(() => {
+    loopTokenRef.current += 1;
     cancelAnimationFrame(rafRef.current);
+    cleanupTrackListenersRef.current?.();
+    cleanupTrackListenersRef.current = null;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
+    frameStabilizerRef.current.reset();
     selfieSegmentationService.resetSmoothing();
     setCameraActive(false);
+    setCameraStreamState('inactive');
     setSegStatus('Stopped');
   }, []);
 
   const startLoop = useCallback(() => {
+    const myToken = ++loopTokenRef.current;
     cancelAnimationFrame(rafRef.current);
     let lastAiMs = 0;
     let cachedFaces: SmoothedExpressionState[] = [];
     let cachedSeg: SegmentationMaskFrame | null = null;
+    let resumeAttemptAt = 0;
 
     const tick = (now: number) => {
+      if (loopTokenRef.current !== myToken) return;
       try {
         const video = videoRef.current;
         const canvas = canvasRef.current;
         const stage = threeStageRef.current;
-        if (video && canvas && stage && video.readyState >= 2 && video.videoWidth > 0) {
-          const w = video.videoWidth;
-          const h = video.videoHeight;
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
+        const streamLive = isStreamVideoLive(streamRef.current);
+
+        if (video && canvas && stage && streamLive) {
+          if (video.paused && !video.ended && now - resumeAttemptAt > 500) {
+            resumeAttemptAt = now;
+            void video.play().catch(() => {});
           }
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            const curProj = projectRef.current;
-            const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
-            const isMirrored = mirroredRef.current;
-            const timeSec = now / 1000;
 
-            // Interleaved AI scheduler: never block one frame with both segmentation & face landmarker
-            const needSeg = curBg.enabled && curBg.mode !== 'none';
-            const needFace = Boolean(curProj.activeMaskId);
-            if (now - lastAiMs >= 20) {
-              lastAiMs = now;
-              const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
-              if (runSegThisTick) {
-                cachedSeg = selfieSegmentationService.segmentFrame(video, now, curBg.edgeFeather);
-              } else if (!needSeg) {
-                cachedSeg = null;
-              }
+          const rawW = video.videoWidth;
+          const rawH = video.videoHeight;
+          if (rawW > 0 && rawH > 0) {
+            const isRecording = recStateRef.current !== 'idle';
+            const w = isRecording && canvas.width > 0 ? canvas.width : rawW;
+            const h = isRecording && canvas.height > 0 ? canvas.height : rawH;
 
-              if (!runSegThisTick && needFace) {
-                const rawFaces = faceLandmarkerService.detectVideoFrame(video, now);
-                if (rawFaces.length > 0) {
-                  cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
-                } else {
-                  const held = smootherRef.current.getWithOcclusionHold(0, now);
-                  cachedFaces = held ? [held] : [];
+            const stabilizedVideo = frameStabilizerRef.current.captureVideoFrame(video, w, h);
+            const surface = stabilizedVideo
+              ? frameStabilizerRef.current.getCompositeSurface(w, h)
+              : null;
+
+            if (stabilizedVideo && surface) {
+              const { ctx } = surface;
+              const curProj = projectRef.current;
+              const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
+              const isMirrored = mirroredRef.current;
+              const timeSec = now / 1000;
+
+              // Interleaved AI scheduler: never block one frame with both segmentation & face landmarker
+              const needSeg = curBg.enabled && curBg.mode !== 'none';
+              const needFace = Boolean(curProj.activeMaskId);
+              if (now - lastAiMs >= 20) {
+                lastAiMs = now;
+                const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
+                if (runSegThisTick) {
+                  cachedSeg = selfieSegmentationService.segmentFrame(stabilizedVideo, now, curBg.edgeFeather);
+                } else if (!needSeg) {
+                  cachedSeg = null;
                 }
-              } else if (!needFace) {
-                cachedFaces = [];
+
+                if (!runSegThisTick && needFace) {
+                  const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
+                  if (rawFaces.length > 0) {
+                    cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+                  } else {
+                    const held = smootherRef.current.getWithOcclusionHold(0, now);
+                    cachedFaces = held ? [held] : [];
+                  }
+                } else if (!needFace) {
+                  cachedFaces = [];
+                }
               }
-            }
 
-            const preset = getFilterPresetById(curProj.activeFilterId);
-            const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
-            const cssFilter = buildFilterCssString(effAdj);
+              const preset = getFilterPresetById(curProj.activeFilterId);
+              const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
+              const cssFilter = buildFilterCssString(effAdj);
 
-            const renderedBg = bgCompositorRef.current.render(
-              ctx,
-              video,
-              w,
-              h,
-              curBg,
-              cachedSeg,
-              cssFilter,
-              isMirrored,
-              1
-            );
-
-            if (!renderedBg) {
-              ctx.save();
-              ctx.filter = cssFilter;
-              ctx.translate(w / 2, h / 2);
-              ctx.scale(isMirrored ? -1 : 1, 1);
-              ctx.drawImage(video, -w / 2, -h / 2, w, h);
-              ctx.restore();
-            }
-
-            const activeMask = getMaskById(curProj.activeMaskId);
-            if (activeMask && cachedFaces.length > 0) {
-              const maskCanvas = stage.renderMasks(
-                activeMask,
-                cachedFaces,
-                curProj.maskCustomization,
+              const renderedBg = bgCompositorRef.current.render(
+                ctx,
+                stabilizedVideo,
                 w,
                 h,
+                curBg,
+                cachedSeg,
+                cssFilter,
                 isMirrored,
-                timeSec
+                1
               );
-              if (maskCanvas) ctx.drawImage(maskCanvas, 0, 0, w, h);
-            }
 
-            renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);
-            renderFrameOnCanvas(ctx, w, h, curProj.frameConfig, timeSec);
+              if (!renderedBg) {
+                ctx.save();
+                ctx.filter = cssFilter;
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(isMirrored ? -1 : 1, 1);
+                ctx.drawImage(stabilizedVideo, -w / 2, -h / 2, w, h);
+                ctx.restore();
+              }
+
+              const activeMask = getMaskById(curProj.activeMaskId);
+              if (activeMask && cachedFaces.length > 0) {
+                const maskCanvas = stage.renderMasks(
+                  activeMask,
+                  cachedFaces,
+                  curProj.maskCustomization,
+                  w,
+                  h,
+                  isMirrored,
+                  timeSec
+                );
+                if (maskCanvas) ctx.drawImage(maskCanvas, 0, 0, w, h);
+              }
+
+              renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);
+              renderFrameOnCanvas(ctx, w, h, curProj.frameConfig, timeSec);
+
+              frameStabilizerRef.current.commitToDisplayCanvas(canvas, isRecording);
+            }
           }
         }
       } catch (err) {
         console.warn('BG render warning:', err);
       }
-      rafRef.current = requestAnimationFrame(tick);
+      if (loopTokenRef.current === myToken) {
+        rafRef.current = requestAnimationFrame(tick);
+      }
     };
     rafRef.current = requestAnimationFrame(tick);
   }, []);
 
   const handleStartCamera = async (overrideFacing?: 'user' | 'environment') => {
+    if (cameraStartingRef.current) return;
+    cameraStartingRef.current = true;
     setCameraError(null);
     setCameraLoading(true);
+    setCameraStreamState('starting');
     try {
-      stopMediaStream(streamRef.current);
       const stream = await startCameraStream({
         facingMode: overrideFacing ?? facingMode,
         width: 1280,
@@ -215,12 +256,43 @@ export const BackgroundStudioPage: React.FC = () => {
         fps: 30,
         withAudio: true,
       });
+
+      cleanupTrackListenersRef.current?.();
+      cleanupTrackListenersRef.current = null;
+      const oldStream = streamRef.current;
       streamRef.current = stream;
+      if (oldStream && oldStream !== stream) {
+        stopMediaStream(oldStream);
+      }
+
+      const vTrack = stream.getVideoTracks()[0];
+      const onEnded = () => {
+        setCameraStreamState('interrupted');
+        setSegStatus('Camera Signal Lost');
+      };
+      const onMute = () => setCameraStreamState('interrupted');
+      const onUnmute = () => {
+        setCameraStreamState('active');
+        if (videoRef.current?.paused) void videoRef.current.play().catch(() => {});
+      };
+      if (vTrack) {
+        vTrack.addEventListener('ended', onEnded);
+        vTrack.addEventListener('mute', onMute);
+        vTrack.addEventListener('unmute', onUnmute);
+        cleanupTrackListenersRef.current = () => {
+          vTrack.removeEventListener('ended', onEnded);
+          vTrack.removeEventListener('mute', onMute);
+          vTrack.removeEventListener('unmute', onUnmute);
+        };
+      }
+
+      frameStabilizerRef.current.reset();
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
       setCameraActive(true);
+      setCameraStreamState(isStreamVideoLive(stream) ? 'active' : 'interrupted');
       smootherRef.current.reset();
       selfieSegmentationService.resetSmoothing();
       startLoop();
@@ -237,8 +309,14 @@ export const BackgroundStudioPage: React.FC = () => {
           ? err.message
           : 'Camera access denied or unavailable.'
       );
-      setCameraActive(false);
+      if (!isStreamVideoLive(streamRef.current)) {
+        setCameraActive(false);
+        setCameraStreamState('inactive');
+      } else {
+        setCameraStreamState('active');
+      }
     } finally {
+      cameraStartingRef.current = false;
       setCameraLoading(false);
     }
   };
@@ -348,15 +426,26 @@ export const BackgroundStudioPage: React.FC = () => {
               autoPlay
               playsInline
               muted
-              style={{ position: 'absolute', width: 2, height: 2, opacity: 0.001, pointerEvents: 'none' }}
+              className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              style={{ opacity: cameraActive ? 0.02 : 0, zIndex: 0 }}
             />
             <canvas
               ref={canvasRef}
-              className={`w-full h-full object-contain ${cameraActive ? 'block' : 'hidden'}`}
+              className={`relative z-10 w-full h-full object-contain ${cameraActive ? 'block' : 'hidden'}`}
             />
 
             {!cameraActive && (
-              <div className="text-center p-8 max-w-md space-y-4">
+              <div className="relative z-20 text-center p-8 max-w-md space-y-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-zinc-300">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      cameraStreamState === 'starting' ? 'bg-amber-400' : 'bg-zinc-500'
+                    }`}
+                  />
+                  <span>
+                    {cameraStreamState === 'starting' ? 'Camera Starting...' : 'Camera Inactive'}
+                  </span>
+                </div>
                 <div className="w-16 h-16 rounded-2xl neon-gradient-btn mx-auto flex items-center justify-center shadow-neon">
                   <ImageIcon className="w-8 h-8 text-white" />
                 </div>
@@ -381,14 +470,33 @@ export const BackgroundStudioPage: React.FC = () => {
             )}
 
             {cameraActive && (
-              <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between pointer-events-none">
-                <div className="px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-xs flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                  <span className="text-zinc-200 font-medium">{segStatus}</span>
+              <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    data-testid="bg-camera-status-indicator"
+                    className="px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-xs flex items-center gap-2"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        cameraStreamState === 'active'
+                          ? 'bg-emerald-400'
+                          : cameraStreamState === 'interrupted'
+                            ? 'bg-red-400'
+                            : 'bg-amber-400'
+                      }`}
+                    />
+                    <span className="text-white font-semibold">
+                      {cameraStreamState === 'active' ? 'Camera Active' : 'Camera Signal Interrupted'}
+                    </span>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-xs flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                    <span className="text-zinc-200 font-medium">{segStatus}</span>
+                  </div>
                 </div>
                 {recState !== 'idle' && (
                   <div className="px-3.5 py-1.5 rounded-full bg-red-600/85 text-white text-xs font-mono font-bold flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full bg-white ${recState === 'recording' ? 'animate-ping' : ''}`} />
+                    <span className="w-2 h-2 rounded-full bg-white" />
                     {recState === 'paused' ? 'PAUSED' : 'REC'} {formatTimer(recElapsed)}
                   </div>
                 )}

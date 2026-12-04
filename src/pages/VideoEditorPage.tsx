@@ -60,6 +60,7 @@ import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother } from '@/animations/expressionSmoother';
+import { CanvasFrameStabilizer } from '@/camera/frameBuffer';
 
 type InspectorTab = 'clips' | 'filters' | 'frames' | 'text' | 'fx';
 
@@ -101,6 +102,10 @@ export const VideoEditorPage: React.FC = () => {
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
+  const clipStabilizersRef = useRef<Map<string, CanvasFrameStabilizer>>(new Map());
+  const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderPreviewRef = useRef<() => void>(() => {});
+  const isPlayingRef = useRef(false);
 
   const [tab, setTab] = useState<InspectorTab>('filters');
   const [filterCat, setFilterCat] = useState<FilterCategory | 'all'>('all');
@@ -109,6 +114,7 @@ export const VideoEditorPage: React.FC = () => {
   );
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  isPlayingRef.current = isPlaying;
   const [playhead, setPlayhead] = useState(0);
   const [compareOriginal, setCompareOriginal] = useState(false);
 
@@ -136,10 +142,18 @@ export const VideoEditorPage: React.FC = () => {
   useEffect(() => {
     const map = videoElementsRef.current;
     const urls = new Set(project.clips.map((c) => c.objectUrl).filter(Boolean));
+    const clipIds = new Set(project.clips.map((c) => c.id));
     for (const [u, el] of map.entries()) {
       if (!urls.has(u)) {
         el.pause();
+        el.onloadeddata = null;
+        el.onseeked = null;
         map.delete(u);
+      }
+    }
+    for (const cid of clipStabilizersRef.current.keys()) {
+      if (!clipIds.has(cid)) {
+        clipStabilizersRef.current.delete(cid);
       }
     }
     for (const clip of project.clips) {
@@ -149,6 +163,10 @@ export const VideoEditorPage: React.FC = () => {
         v.playsInline = true;
         v.preload = 'auto';
         v.muted = true; // Canvas loop controls audio separately
+        v.onloadeddata = () => renderPreviewRef.current();
+        v.onseeked = () => {
+          if (!isPlayingRef.current) renderPreviewRef.current();
+        };
         map.set(clip.objectUrl, v);
       }
     }
@@ -218,113 +236,169 @@ export const VideoEditorPage: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [isPlaying, totalDuration]);
 
-  // Render current playhead frame onto preview canvas
+  // Render current playhead frame onto preview canvas without black seek-flicker
   const renderPreviewFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dims = getCanvasDimensionsForAspect(project.aspectRatio, '720p');
-    if (canvas.width !== dims.width || canvas.height !== dims.height) {
-      canvas.width = dims.width;
-      canvas.height = dims.height;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
     const { width, height } = dims;
-    ctx.fillStyle = '#05050a';
-    ctx.fillRect(0, 0, width, height);
+
+    if (!compositeCanvasRef.current) {
+      compositeCanvasRef.current = document.createElement('canvas');
+    }
+    const offCanvas = compositeCanvasRef.current;
+    if (offCanvas.width !== width || offCanvas.height !== height) {
+      offCanvas.width = width;
+      offCanvas.height = height;
+    }
+    const ctx = offCanvas.getContext('2d');
+    const displayCtx = canvas.getContext('2d');
+    if (!ctx || !displayCtx) return;
+
+    const blitToDisplay = () => {
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      displayCtx.drawImage(offCanvas, 0, 0, width, height);
+    };
 
     const active = getActiveMainClipAtTime(project.clips, playhead);
     if (!active) {
+      for (const el of videoElementsRef.current.values()) {
+        if (!el.paused) el.pause();
+      }
+      ctx.fillStyle = '#05050a';
+      ctx.fillRect(0, 0, width, height);
       ctx.fillStyle = '#52525b';
       ctx.font = '600 18px Outfit, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('Upload or record a video clip to begin editing', width / 2, height / 2);
+      blitToDisplay();
       return;
     }
 
     const v = videoElementsRef.current.get(active.clip.objectUrl);
-    if (v && v.readyState >= 2) {
-      if (Math.abs(v.currentTime - active.localTime) > 0.06) {
-        v.currentTime = active.localTime;
-      }
-
-      const preset = compareOriginal ? null : getFilterPresetById(project.activeFilterId);
-      const effAdj = compareOriginal
-        ? DEFAULT_COLOR_ADJUSTMENTS
-        : mergeAdjustments(project.colorAdjustments, preset);
-      const cssFilter = compareOriginal ? 'none' : buildFilterCssString(effAdj);
-
-      const transDur = active.clip.transitionDuration;
-      const transProgress =
-        transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
-      const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
-
-      ctx.save();
-      ctx.globalAlpha = active.clip.opacity * tr.alpha;
-      ctx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
-
-      let shakeX = 0;
-      let shakeY = 0;
-      if (!compareOriginal && project.visualEffects.cameraShake.enabled) {
-        const amp = (project.visualEffects.cameraShake.intensity / 100) * 12;
-        shakeX = Math.sin(playhead * 33) * amp;
-        shakeY = Math.cos(playhead * 29) * amp;
-      }
-
-      ctx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
-      ctx.rotate((active.clip.rotate * Math.PI) / 180 + tr.rotateRad);
-      ctx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
-
-      const crop = active.clip.crop;
-      const sx = crop.x * v.videoWidth;
-      const sy = crop.y * v.videoHeight;
-      const sw = Math.max(1, crop.width * v.videoWidth);
-      const sh = Math.max(1, crop.height * v.videoHeight);
-
-      const vidAspect = sw / sh;
-      const outAspect = width / height;
-      let drawW = width;
-      let drawH = height;
-      if (vidAspect > outAspect) drawW = height * vidAspect;
-      else drawH = width / vidAspect;
-
-      ctx.drawImage(v, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx.restore();
-
-      if (tr.flashAlpha > 0.01) {
-        ctx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
-        ctx.fillRect(0, 0, width, height);
-      }
-
-      // Apply 3D Mask preview on video if enabled on clip
-      const mask = getMaskById(project.activeMaskId);
-      if (!compareOriginal && mask && active.clip.appliedMaskId === mask.id && threeStageRef.current) {
-        const detected = faceLandmarkerService.detectVideoFrame(v, playhead * 1000);
-        if (detected.length > 0) {
-          const smoothed = detected.map((f) => smootherRef.current.update(f, playhead * 1000));
-          const mc = threeStageRef.current.renderMasks(
-            mask,
-            smoothed,
-            project.maskCustomization,
-            width,
-            height,
-            false,
-            playhead
-          );
-          if (mc) ctx.drawImage(mc, 0, 0, width, height);
-        }
-      }
-
-      if (!compareOriginal) {
-        renderFilterOverlays(ctx, width, height, effAdj, preset?.specialEffect, playhead);
-        renderVisualEffectsOnCanvas(ctx, width, height, project.visualEffects, playhead);
-        renderFrameOnCanvas(ctx, width, height, project.frameConfig, playhead);
-        renderOverlaysOnCanvas(ctx, width, height, project.overlays, playhead);
+    for (const [url, el] of videoElementsRef.current.entries()) {
+      if (url !== active.clip.objectUrl && !el.paused) {
+        el.pause();
       }
     }
+
+    if (v) {
+      if (isPlaying && !active.clip.reversed) {
+        v.playbackRate = Math.max(0.25, Math.min(4, active.clip.speed || 1));
+        if (v.paused && v.readyState >= 2) {
+          void v.play().catch(() => {});
+        }
+        // Only seek on real drift (> 0.28s) so hardware decode streams smoothly without black seek flashes
+        if (!v.seeking && Math.abs(v.currentTime - active.localTime) > 0.28) {
+          v.currentTime = active.localTime;
+        }
+      } else {
+        if (!v.paused) v.pause();
+        if (!v.seeking && Math.abs(v.currentTime - active.localTime) > 0.06) {
+          v.currentTime = active.localTime;
+        }
+      }
+    }
+
+    let stabilizer = clipStabilizersRef.current.get(active.clip.id);
+    if (!stabilizer) {
+      stabilizer = new CanvasFrameStabilizer();
+      clipStabilizersRef.current.set(active.clip.id, stabilizer);
+    }
+
+    const frameW = v && v.videoWidth > 0 ? v.videoWidth : width;
+    const frameH = v && v.videoHeight > 0 ? v.videoHeight : height;
+    const frameSource = v ? stabilizer.captureVideoFrame(v, frameW, frameH) : null;
+
+    // Wait cleanly without clearing preview to black if very first frame hasn't finished initial decode yet
+    if (!frameSource) {
+      return;
+    }
+
+    ctx.fillStyle = '#05050a';
+    ctx.fillRect(0, 0, width, height);
+
+    const preset = compareOriginal ? null : getFilterPresetById(project.activeFilterId);
+    const effAdj = compareOriginal
+      ? DEFAULT_COLOR_ADJUSTMENTS
+      : mergeAdjustments(project.colorAdjustments, preset);
+    const cssFilter = compareOriginal ? 'none' : buildFilterCssString(effAdj);
+
+    const transDur = active.clip.transitionDuration;
+    const transProgress =
+      transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
+    const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
+
+    ctx.save();
+    ctx.globalAlpha = active.clip.opacity * tr.alpha;
+    ctx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (!compareOriginal && project.visualEffects.cameraShake.enabled) {
+      const amp = (project.visualEffects.cameraShake.intensity / 100) * 12;
+      shakeX = Math.sin(playhead * 33) * amp;
+      shakeY = Math.cos(playhead * 29) * amp;
+    }
+
+    ctx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
+    ctx.rotate((active.clip.rotate * Math.PI) / 180 + tr.rotateRad);
+    ctx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
+
+    const crop = active.clip.crop;
+    const sx = crop.x * frameSource.width;
+    const sy = crop.y * frameSource.height;
+    const sw = Math.max(1, crop.width * frameSource.width);
+    const sh = Math.max(1, crop.height * frameSource.height);
+
+    const vidAspect = sw / sh;
+    const outAspect = width / height;
+    let drawW = width;
+    let drawH = height;
+    if (vidAspect > outAspect) drawW = height * vidAspect;
+    else drawH = width / vidAspect;
+
+    ctx.drawImage(frameSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+
+    if (tr.flashAlpha > 0.01) {
+      ctx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // Apply 3D Mask preview on video if enabled on clip
+    const mask = getMaskById(project.activeMaskId);
+    if (!compareOriginal && mask && active.clip.appliedMaskId === mask.id && threeStageRef.current) {
+      const detected = faceLandmarkerService.detectVideoFrame(frameSource, playhead * 1000);
+      if (detected.length > 0) {
+        const smoothed = detected.map((f) => smootherRef.current.update(f, playhead * 1000));
+        const mc = threeStageRef.current.renderMasks(
+          mask,
+          smoothed,
+          project.maskCustomization,
+          width,
+          height,
+          false,
+          playhead
+        );
+        if (mc) ctx.drawImage(mc, 0, 0, width, height);
+      }
+    }
+
+    if (!compareOriginal) {
+      renderFilterOverlays(ctx, width, height, effAdj, preset?.specialEffect, playhead);
+      renderVisualEffectsOnCanvas(ctx, width, height, project.visualEffects, playhead);
+      renderFrameOnCanvas(ctx, width, height, project.frameConfig, playhead);
+      renderOverlaysOnCanvas(ctx, width, height, project.overlays, playhead);
+    }
+
+    blitToDisplay();
   }, [
     compareOriginal,
+    isPlaying,
     playhead,
     project.activeFilterId,
     project.activeMaskId,
@@ -336,6 +410,8 @@ export const VideoEditorPage: React.FC = () => {
     project.overlays,
     project.visualEffects,
   ]);
+
+  renderPreviewRef.current = renderPreviewFrame;
 
   useEffect(() => {
     renderPreviewFrame();

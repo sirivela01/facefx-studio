@@ -110,6 +110,8 @@ export class SelfieSegmentationService {
   private skinMeanCb = 112;
   private skinMeanCr = 152;
   private hasCalibratedSkin = false;
+  private errorStreak = 0;
+  private lastValidMaskFrame: SegmentationMaskFrame | null = null;
 
   async init(onStatus?: (msg: string) => void): Promise<ImageSegmenter> {
     if (this.segmenter) return this.segmenter;
@@ -192,16 +194,30 @@ export class SelfieSegmentationService {
   }
 
   segmentFrame(
-    video: HTMLVideoElement,
+    source: HTMLVideoElement | HTMLCanvasElement,
     timestampMs: number,
     edgeFeather = 65
   ): SegmentationMaskFrame | null {
-    if (!this.segmenter || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-      return null;
+    if (!this.segmenter) {
+      return this.lastValidMaskFrame;
+    }
+
+    let srcW = 0;
+    let srcH = 0;
+    if (source instanceof HTMLVideoElement) {
+      if (source.readyState < 2 || source.ended || source.videoWidth === 0 || source.videoHeight === 0) {
+        return this.lastValidMaskFrame;
+      }
+      srcW = source.videoWidth;
+      srcH = source.videoHeight;
+    } else {
+      if (source.width === 0 || source.height === 0) return this.lastValidMaskFrame;
+      srcW = source.width;
+      srcH = source.height;
     }
 
     const detW = 256;
-    const detH = Math.max(2, Math.round((video.videoHeight / video.videoWidth) * detW));
+    const detH = Math.max(2, Math.round((srcH / srcW) * detW));
 
     if (!this.detCanvas) {
       this.detCanvas = document.createElement('canvas');
@@ -218,7 +234,7 @@ export class SelfieSegmentationService {
     let result;
     try {
       if (this.detCtx) {
-        this.detCtx.drawImage(video, 0, 0, detW, detH);
+        this.detCtx.drawImage(source, 0, 0, detW, detH);
         result = this.segmenter.segmentForVideo(this.detCanvas, ts);
 
         // Adaptive hand-detection cadence: every 45ms when hand active, every 140ms when idle
@@ -233,13 +249,16 @@ export class SelfieSegmentationService {
           }
         }
       } else {
-        result = this.segmenter.segmentForVideo(video, ts);
+        result = this.segmenter.segmentForVideo(source, ts);
       }
+      this.errorStreak = 0;
     } catch {
-      if (this.currentDelegate === 'GPU') {
+      this.errorStreak += 1;
+      if (this.currentDelegate === 'GPU' && this.errorStreak >= 3) {
+        this.errorStreak = 0;
         void this.fallbackToCpu();
       }
-      return null;
+      return this.lastValidMaskFrame;
     }
 
     try {
@@ -467,7 +486,8 @@ export class SelfieSegmentationService {
       }
 
       this.outCtx.putImageData(this.outImageData, 0, 0);
-      return { maskCanvas: this.outCanvas, width: mw, height: mh };
+      this.lastValidMaskFrame = { maskCanvas: this.outCanvas, width: mw, height: mh };
+      return this.lastValidMaskFrame;
     } finally {
       result.close();
     }
@@ -477,6 +497,7 @@ export class SelfieSegmentationService {
     this.prevMask = null;
     this.cachedHands = [];
     this.hasCalibratedSkin = false;
+    this.lastValidMaskFrame = null;
   }
 
   dispose() {

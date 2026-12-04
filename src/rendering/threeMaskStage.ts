@@ -16,6 +16,20 @@ export class ThreeMaskStage {
   private glbLoaded = new Set<string>();
   private width = 960;
   private height = 540;
+  private contextLost = false;
+
+  private handleContextLost = (ev: Event) => {
+    ev.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = () => {
+    this.contextLost = false;
+    this.renderer.setClearColor(0x000000, 0);
+    this.envTex?.dispose();
+    this.envTex = createStudioEnvironmentTexture(this.renderer);
+    this.scene.environment = this.envTex;
+  };
 
   constructor() {
     this.renderer = new THREE.WebGLRenderer({
@@ -24,6 +38,8 @@ export class ThreeMaskStage {
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -119,7 +135,7 @@ export class ThreeMaskStage {
     mirrored: boolean,
     timeSec: number
   ): HTMLCanvasElement | null {
-    if (!mask || !customization.visible || faces.length === 0) {
+    if (this.contextLost || !mask || !customization.visible || faces.length === 0) {
       return null;
     }
 
@@ -134,16 +150,27 @@ export class ThreeMaskStage {
       applyTrackingToThreeMask(rig, mask, face, customization, this.width, this.height, mirrored, timeSec);
     });
 
-    this.renderer.render(this.scene, this.camera);
-    return this.renderer.domElement;
+    try {
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement;
+    } catch {
+      return null;
+    }
   }
 
   dispose() {
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     for (const pool of this.rigs.values()) {
       for (const r of pool) disposeObject3D(r.root);
     }
     this.rigs.clear();
     this.envTex.dispose();
     this.renderer.dispose();
+    try {
+      this.renderer.forceContextLoss();
+    } catch {
+      // ignore if already lost
+    }
   }
 }

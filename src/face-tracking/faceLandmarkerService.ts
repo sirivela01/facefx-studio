@@ -26,6 +26,7 @@ export class FaceLandmarkerService {
   private currentDelegate: 'GPU' | 'CPU' = 'GPU';
   private modelPath = CDN_MODEL_PATH;
   private wasmPath = CDN_WASM_PATH;
+  private errorStreak = 0;
 
   async init(onProgress?: (msg: string) => void): Promise<FaceLandmarker> {
     if (this.landmarker) return this.landmarker;
@@ -99,14 +100,29 @@ export class FaceLandmarkerService {
     }
   }
 
-  detectVideoFrame(video: HTMLVideoElement, timestampMs: number): TrackedFaceState[] {
-    if (!this.landmarker || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-      return [];
+  detectVideoFrame(
+    source: HTMLVideoElement | HTMLCanvasElement,
+    timestampMs: number
+  ): TrackedFaceState[] {
+    if (!this.landmarker) return [];
+
+    let srcW = 0;
+    let srcH = 0;
+    if (source instanceof HTMLVideoElement) {
+      if (source.readyState < 2 || source.ended || source.videoWidth === 0 || source.videoHeight === 0) {
+        return [];
+      }
+      srcW = source.videoWidth;
+      srcH = source.videoHeight;
+    } else {
+      if (source.width === 0 || source.height === 0) return [];
+      srcW = source.width;
+      srcH = source.height;
     }
 
     // Downscale frame to 384px wide for fast, stall-free tracking even on 1080p/4K feeds
-    const targetW = Math.min(384, video.videoWidth);
-    const targetH = Math.max(2, Math.round((video.videoHeight / video.videoWidth) * targetW));
+    const targetW = Math.min(384, srcW);
+    const targetH = Math.max(2, Math.round((srcH / srcW) * targetW));
     if (!this.detCanvas) {
       this.detCanvas = document.createElement('canvas');
       this.detCtx = this.detCanvas.getContext('2d', { willReadFrequently: false });
@@ -121,14 +137,18 @@ export class FaceLandmarkerService {
 
     try {
       if (this.detCtx) {
-        this.detCtx.drawImage(video, 0, 0, targetW, targetH);
+        this.detCtx.drawImage(source, 0, 0, targetW, targetH);
         const result = this.landmarker.detectForVideo(this.detCanvas, ts);
+        this.errorStreak = 0;
         return this.parseResult(result);
       }
-      const result = this.landmarker.detectForVideo(video, ts);
+      const result = this.landmarker.detectForVideo(source, ts);
+      this.errorStreak = 0;
       return this.parseResult(result);
     } catch {
-      if (this.currentDelegate === 'GPU') {
+      this.errorStreak += 1;
+      if (this.currentDelegate === 'GPU' && this.errorStreak >= 3) {
+        this.errorStreak = 0;
         void this.switchToCpuFallback();
       }
       return [];

@@ -30,6 +30,7 @@ import { getMaskById } from '@/masks/maskCatalog';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother } from '@/animations/expressionSmoother';
+import { CanvasFrameStabilizer } from '@/camera/frameBuffer';
 
 export interface ExportJobInput {
   settings: ExportSettings;
@@ -70,7 +71,7 @@ const QUALITY_BITRATE: Record<ExportSettings['quality'], number> = {
 
 function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
   return new Promise((resolve) => {
-    if (Math.abs(video.currentTime - timeSec) < 0.015 && video.readyState >= 2) {
+    if (Math.abs(video.currentTime - timeSec) < 0.015 && video.readyState >= 2 && !video.seeking) {
       resolve();
       return;
     }
@@ -79,11 +80,13 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
       if (done) return;
       done = true;
       video.removeEventListener('seeked', finish);
+      video.removeEventListener('canplay', finish);
       resolve();
     };
     video.addEventListener('seeked', finish);
+    video.addEventListener('canplay', finish);
     video.currentTime = Math.max(0, timeSec);
-    setTimeout(finish, 250);
+    setTimeout(finish, 450);
   });
 }
 
@@ -361,6 +364,11 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
 
   const frameIntervalMs = 1000 / fps;
   const startWall = performance.now();
+  const offscreen = document.createElement('canvas');
+  offscreen.width = width;
+  offscreen.height = height;
+  const offCtx = offscreen.getContext('2d') ?? ctx;
+  const clipStabilizers = new Map<string, CanvasFrameStabilizer>();
 
   // Real-time paced frame rendering ensures accurate MediaRecorder timestamps & audio sync
   let timelineSec = 0;
@@ -372,89 +380,100 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
       }
 
       const active = getActiveMainClipAtTime(clips, timelineSec);
-      ctx.save();
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, width, height);
+      offCtx.save();
+      offCtx.fillStyle = '#000000';
+      offCtx.fillRect(0, 0, width, height);
 
       if (active) {
         const video = videoMap.get(active.clip.objectUrl);
         if (video) {
           await seekVideo(video, active.localTime);
 
-          // Transition transform
-          const transDur = settings.includeTransitions ? active.clip.transitionDuration : 0;
-          const transProgress =
-            transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
-          const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
-
-          ctx.save();
-          ctx.globalAlpha = active.clip.opacity * tr.alpha;
-          ctx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
-
-          // Camera shake effect
-          let shakeX = 0;
-          let shakeY = 0;
-          if (settings.includeFilters && input.visualEffects.cameraShake.enabled) {
-            const amp = (input.visualEffects.cameraShake.intensity / 100) * 14;
-            shakeX = Math.sin(timelineSec * 33) * amp;
-            shakeY = Math.cos(timelineSec * 29) * amp;
+          let stabilizer = clipStabilizers.get(active.clip.objectUrl);
+          if (!stabilizer) {
+            stabilizer = new CanvasFrameStabilizer();
+            clipStabilizers.set(active.clip.objectUrl, stabilizer);
           }
+          const vw = video.videoWidth || width;
+          const vh = video.videoHeight || height;
+          const validFrame = stabilizer.captureVideoFrame(video, vw, vh);
 
-          ctx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
-          ctx.rotate(((active.clip.rotate * Math.PI) / 180) + tr.rotateRad);
-          ctx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
+          if (validFrame) {
+            // Transition transform
+            const transDur = settings.includeTransitions ? active.clip.transitionDuration : 0;
+            const transProgress =
+              transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
+            const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
 
-          const crop = active.clip.crop;
-          const sx = crop.x * video.videoWidth;
-          const sy = crop.y * video.videoHeight;
-          const sw = Math.max(1, crop.width * video.videoWidth);
-          const sh = Math.max(1, crop.height * video.videoHeight);
+            offCtx.save();
+            offCtx.globalAlpha = active.clip.opacity * tr.alpha;
+            offCtx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
 
-          const vidAspect = sw / sh;
-          const outAspect = width / height;
-          let drawW = width;
-          let drawH = height;
-          if (vidAspect > outAspect) {
-            drawW = height * vidAspect;
-          } else {
-            drawH = width / vidAspect;
-          }
+            // Camera shake effect
+            let shakeX = 0;
+            let shakeY = 0;
+            if (settings.includeFilters && input.visualEffects.cameraShake.enabled) {
+              const amp = (input.visualEffects.cameraShake.intensity / 100) * 14;
+              shakeX = Math.sin(timelineSec * 33) * amp;
+              shakeY = Math.cos(timelineSec * 29) * amp;
+            }
 
-          ctx.drawImage(video, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-          ctx.restore();
+            offCtx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
+            offCtx.rotate(((active.clip.rotate * Math.PI) / 180) + tr.rotateRad);
+            offCtx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
 
-          if (tr.flashAlpha > 0.01) {
-            ctx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
-            ctx.fillRect(0, 0, width, height);
-          }
+            const crop = active.clip.crop;
+            const sx = crop.x * validFrame.width;
+            const sy = crop.y * validFrame.height;
+            const sw = Math.max(1, crop.width * validFrame.width);
+            const sh = Math.max(1, crop.height * validFrame.height);
 
-          // Optional live 3D Face Mask compositing onto exported video frames
-          if (activeMask && maskStage && smoother) {
-            const detected = faceLandmarkerService.detectVideoFrame(video, timelineSec * 1000);
-            const smoothed = detected.map((f) => smoother!.update(f, timelineSec * 1000));
-            const maskCanvas = maskStage.renderMasks(
-              activeMask,
-              smoothed,
-              input.maskCustomization,
-              width,
-              height,
-              false,
-              timelineSec
-            );
-            if (maskCanvas) {
-              ctx.drawImage(maskCanvas, 0, 0, width, height);
+            const vidAspect = sw / sh;
+            const outAspect = width / height;
+            let drawW = width;
+            let drawH = height;
+            if (vidAspect > outAspect) {
+              drawW = height * vidAspect;
+            } else {
+              drawH = width / vidAspect;
+            }
+
+            offCtx.drawImage(validFrame, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+            offCtx.restore();
+
+            if (tr.flashAlpha > 0.01) {
+              offCtx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
+              offCtx.fillRect(0, 0, width, height);
+            }
+
+            // Optional live 3D Face Mask compositing onto exported video frames
+            if (activeMask && maskStage && smoother) {
+              const detected = faceLandmarkerService.detectVideoFrame(validFrame, timelineSec * 1000);
+              const smoothed = detected.map((f) => smoother!.update(f, timelineSec * 1000));
+              const maskCanvas = maskStage.renderMasks(
+                activeMask,
+                smoothed,
+                input.maskCustomization,
+                width,
+                height,
+                false,
+                timelineSec
+              );
+              if (maskCanvas) {
+                offCtx.drawImage(maskCanvas, 0, 0, width, height);
+              }
             }
           }
         }
       }
 
       if (settings.includeFilters) {
-        renderFilterOverlays(ctx, width, height, effectiveAdj, preset?.specialEffect, timelineSec);
-        renderVisualEffectsOnCanvas(ctx, width, height, input.visualEffects, timelineSec);
+        renderFilterOverlays(offCtx, width, height, effectiveAdj, preset?.specialEffect, timelineSec);
+        renderVisualEffectsOnCanvas(offCtx, width, height, input.visualEffects, timelineSec);
       }
 
       if (settings.includeFrames) {
-        renderFrameOnCanvas(ctx, width, height, input.frameConfig, timelineSec);
+        renderFrameOnCanvas(offCtx, width, height, input.frameConfig, timelineSec);
       }
 
       // Text & Stickers
@@ -462,9 +481,13 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         const isTextKind = ov.kind === 'text' || ov.kind === 'subtitle' || ov.kind === 'timestamp' || ov.kind === 'watermark';
         return isTextKind ? settings.includeText : settings.includeStickers;
       });
-      renderOverlaysOnCanvas(ctx, width, height, filteredOverlays, timelineSec);
+      renderOverlaysOnCanvas(offCtx, width, height, filteredOverlays, timelineSec);
 
-      ctx.restore();
+      offCtx.restore();
+
+      if (offscreen !== canvas) {
+        ctx.drawImage(offscreen, 0, 0, width, height);
+      }
 
       const pct = 14 + Math.round((timelineSec / totalDuration) * 70);
       onProgress(Math.min(84, pct), `Rendering frame at ${timelineSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s`);

@@ -37,7 +37,7 @@ export class VirtualBackgroundCompositor {
    */
   render(
     targetCtx: CanvasRenderingContext2D,
-    video: HTMLVideoElement,
+    source: CanvasImageSource,
     width: number,
     height: number,
     config: VirtualBackgroundConfig,
@@ -53,6 +53,17 @@ export class VirtualBackgroundCompositor {
     // If segmentation isn't ready yet, gracefully fall back to normal video
     if (!segMask) {
       return false;
+    }
+
+    // If custom image is still loading or preset unresolved, do NOT paint black; fall back to normal video
+    if (config.mode === 'custom-image') {
+      if (!config.customImageUrl || !getLoadedCustomImage(config.customImageUrl)) {
+        return false;
+      }
+    } else if (config.mode === 'preset') {
+      if (!config.presetId || !getBackgroundPresetById(config.presetId)) {
+        return false;
+      }
     }
 
     const intensity = Math.max(0, Math.min(1, config.intensity / 100));
@@ -72,7 +83,7 @@ export class VirtualBackgroundCompositor {
       // Slight 1.06x bleed when blurred prevents dark blur vignette edges
       const bleed = blurPx > 0 ? 1.06 : 1.0;
       targetCtx.scale((mirrored ? -cameraZoom : cameraZoom) * bleed, cameraZoom * bleed);
-      targetCtx.drawImage(video, -width / 2, -height / 2, width, height);
+      targetCtx.drawImage(source, -width / 2, -height / 2, width, height);
       targetCtx.restore();
     }
 
@@ -100,9 +111,6 @@ export class VirtualBackgroundCompositor {
         const img = getLoadedCustomImage(config.customImageUrl);
         if (img) {
           this.drawCoverImage(targetCtx, img, img.naturalWidth, img.naturalHeight, width, height, bgZoom, shiftX, shiftY);
-        } else {
-          targetCtx.fillStyle = '#09090f';
-          targetCtx.fillRect(0, 0, width, height);
         }
       } else if (config.mode === 'preset' && config.presetId) {
         const preset = getBackgroundPresetById(config.presetId);
@@ -127,7 +135,7 @@ export class VirtualBackgroundCompositor {
     pCtx.filter = cameraCssFilter;
     pCtx.translate(width / 2, height / 2);
     pCtx.scale(mirrored ? -cameraZoom : cameraZoom, cameraZoom);
-    pCtx.drawImage(video, -width / 2, -height / 2, width, height);
+    pCtx.drawImage(source, -width / 2, -height / 2, width, height);
     pCtx.restore();
 
     // Apply fast hardware bilinear mask compositing (avoids slow full-res CPU canvas blur!)

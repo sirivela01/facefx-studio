@@ -63,6 +63,14 @@ export class CompositedVideoRecorder {
     fps = 30,
     videoBitsPerSecond = 8_000_000
   ) {
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      try {
+        this.recorder.stop();
+      } catch {
+        // ignore stale recorder stop
+      }
+    }
+    this.cleanupStream();
     this.chunks = [];
     const canvasStream = canvas.captureStream(fps);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
