@@ -176,6 +176,26 @@ export class CompositedVideoRecorder {
     });
   }
 
+  cancel() {
+    if (this.recorder) {
+      this.recorder.ondataavailable = null;
+      this.recorder.onstop = null;
+      this.recorder.onerror = null;
+      if (this.recorder.state !== 'inactive') {
+        try {
+          this.recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.chunks = [];
+    this.startTimeMs = 0;
+    this.accumulatedPauseMs = 0;
+    this.pauseStartMs = 0;
+    this.cleanupStream();
+  }
+
   private cleanupStream() {
     this.combinedStream?.getVideoTracks().forEach((t) => t.stop());
     this.combinedStream = null;

@@ -53,6 +53,23 @@ export async function deleteMediaBlob(key: string): Promise<void> {
   });
 }
 
+export async function cleanupClipResources(
+  mediaKey?: string,
+  ...objectUrls: (string | undefined)[]
+): Promise<void> {
+  for (const url of objectUrls) {
+    if (!url) continue;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore invalid or already-revoked object URLs
+    }
+  }
+  if (mediaKey) {
+    await deleteMediaBlob(mediaKey).catch(() => {});
+  }
+}
+
 export async function saveProject(project: StudioProject): Promise<void> {
   const db = await openDb();
   // Strip transient blob objectUrls before persisting; they are rehydrated on load

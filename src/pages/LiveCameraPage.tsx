@@ -19,6 +19,7 @@ import {
   Sparkles,
   Square,
   SwitchCamera,
+  Trash2,
   Video,
   X,
   ZoomIn,
@@ -54,6 +55,7 @@ import {
   renderFilterOverlays,
 } from '@/filters/filterPresets';
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
+import { cleanupClipResources } from '@/storage/indexedDb';
 import { NavSection } from '@/types/studio';
 
 const RESOLUTION_MAP = {
@@ -115,6 +117,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState<number>(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [lastRecordedClipId, setLastRecordedClipId] = useState<string | null>(null);
   const [savedToProject, setSavedToProject] = useState(false);
 
   const [showCustomize, setShowCustomize] = useState(false);
@@ -458,6 +461,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     const canvas = canvasRef.current;
     if (!canvas || !cameraActive) return;
     setLastRecording(null);
+    setLastRecordedClipId(null);
     setSavedToProject(false);
     try {
       recorderRef.current.start(canvas, streamRef.current, recFps, 10_000_000);
@@ -479,6 +483,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }
   };
 
+  const handleDiscardActiveRecording = () => {
+    recorderRef.current.cancel();
+    setRecState('idle');
+    setRecElapsed(0);
+    setLastRecording(null);
+    setLastRecordedClipId(null);
+    setSavedToProject(false);
+    showToast('Recording deleted');
+  };
+
   const handleStopRecording = async () => {
     try {
       const result = await recorderRef.current.stop();
@@ -486,7 +500,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       setLastRecording(result);
       // Immediately persist recorded clip into project & IndexedDB so switching tabs or clicking Save never loses it
       try {
-        await addRecordedClip(result.blob, result.durationSec, project.activeMaskId, false);
+        const clip = await addRecordedClip(result.blob, result.durationSec, project.activeMaskId, false);
+        setLastRecordedClipId(clip.id);
         setSavedToProject(true);
         showToast('Recording saved to project! Ready to edit or download.');
       } catch {
@@ -498,15 +513,38 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }
   };
 
+  const handleDeleteRecordedVideo = async () => {
+    const targetId = lastRecordedClipId ?? project.clips[project.clips.length - 1]?.id ?? null;
+    const targetClip = targetId ? project.clips.find((c) => c.id === targetId) : null;
+
+    await cleanupClipResources(
+      targetClip?.mediaKey,
+      lastRecording?.objectUrl,
+      targetClip?.objectUrl
+    );
+    if (targetClip) {
+      updateProject((p) => ({
+        ...p,
+        clips: p.clips.filter((c) => c.id !== targetClip.id),
+      }));
+    }
+
+    setLastRecording(null);
+    setLastRecordedClipId(null);
+    setSavedToProject(false);
+    showToast('Video deleted');
+  };
+
   const handleSaveRecordingToEditor = async () => {
     if (!lastRecording) return;
     if (!savedToProject) {
-      await addRecordedClip(
+      const clip = await addRecordedClip(
         lastRecording.blob,
         lastRecording.durationSec,
         project.activeMaskId,
         true
       );
+      setLastRecordedClipId(clip.id);
       setSavedToProject(true);
     } else {
       setNav('editor');
@@ -930,14 +968,26 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               </button>
 
               {recState === 'idle' ? (
-                <button
-                  onClick={handleStartRecording}
-                  disabled={!cameraActive}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-lg transition"
-                >
-                  <Video className="w-4 h-4" />
-                  Start Recording
-                </button>
+                <>
+                  <button
+                    onClick={handleStartRecording}
+                    disabled={!cameraActive}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-lg transition"
+                  >
+                    <Video className="w-4 h-4" />
+                    Start Recording
+                  </button>
+                  {(lastRecording || project.clips.length > 0) && (
+                    <button
+                      onClick={() => void handleDeleteRecordedVideo()}
+                      title="Delete last recorded video"
+                      className="px-4 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Delete Video
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   <button
@@ -953,6 +1003,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   >
                     <Square className="w-4 h-4 fill-current" />
                     Stop ({formatTimer(recElapsed)})
+                  </button>
+                  <button
+                    onClick={handleDiscardActiveRecording}
+                    title="Discard current recording"
+                    className="px-4 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Delete Video
                   </button>
                 </>
               )}
@@ -1001,6 +1059,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   >
                     <Download className="w-3.5 h-3.5 text-cyan-400" />
                     Download
+                  </button>
+                  <button
+                    onClick={() => void handleDeleteRecordedVideo()}
+                    className="col-span-2 py-2 px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Video
                   </button>
                 </div>
               </div>

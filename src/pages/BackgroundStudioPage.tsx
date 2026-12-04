@@ -12,6 +12,7 @@ import {
   Sparkles,
   Square,
   SwitchCamera,
+  Trash2,
   Video,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
@@ -40,6 +41,7 @@ import {
   renderFilterOverlays,
 } from '@/filters/filterPresets';
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
+import { cleanupClipResources } from '@/storage/indexedDb';
 
 export const BackgroundStudioPage: React.FC = () => {
   const { project, updateProject, addRecordedClip, setNav, settings, showToast } = useStudio();
@@ -68,6 +70,7 @@ export const BackgroundStudioPage: React.FC = () => {
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [lastRecordedClipId, setLastRecordedClipId] = useState<string | null>(null);
   const [savedToProject, setSavedToProject] = useState(false);
 
   const bgConfig: VirtualBackgroundConfig = project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
@@ -324,6 +327,7 @@ export const BackgroundStudioPage: React.FC = () => {
   const handleStartRecording = () => {
     if (!canvasRef.current || !cameraActive) return;
     setLastRecording(null);
+    setLastRecordedClipId(null);
     setSavedToProject(false);
     try {
       recorderRef.current.start(canvasRef.current, streamRef.current, 30, 10_000_000);
@@ -335,13 +339,24 @@ export const BackgroundStudioPage: React.FC = () => {
     }
   };
 
+  const handleDiscardActiveRecording = () => {
+    recorderRef.current.cancel();
+    setRecState('idle');
+    setRecElapsed(0);
+    setLastRecording(null);
+    setLastRecordedClipId(null);
+    setSavedToProject(false);
+    showToast('Recording deleted');
+  };
+
   const handleStopRecording = async () => {
     try {
       const res = await recorderRef.current.stop();
       setRecState('idle');
       setLastRecording(res);
       try {
-        await addRecordedClip(res.blob, res.durationSec, project.activeMaskId, false);
+        const clip = await addRecordedClip(res.blob, res.durationSec, project.activeMaskId, false);
+        setLastRecordedClipId(clip.id);
         setSavedToProject(true);
         showToast('Recording saved to project! Ready to edit or download.');
       } catch {
@@ -351,6 +366,28 @@ export const BackgroundStudioPage: React.FC = () => {
       setRecState('idle');
       showToast(err instanceof Error ? err.message : 'Recording failed');
     }
+  };
+
+  const handleDeleteRecordedVideo = async () => {
+    const targetId = lastRecordedClipId ?? project.clips[project.clips.length - 1]?.id ?? null;
+    const targetClip = targetId ? project.clips.find((c) => c.id === targetId) : null;
+
+    await cleanupClipResources(
+      targetClip?.mediaKey,
+      lastRecording?.objectUrl,
+      targetClip?.objectUrl
+    );
+    if (targetClip) {
+      updateProject((p) => ({
+        ...p,
+        clips: p.clips.filter((c) => c.id !== targetClip.id),
+      }));
+    }
+
+    setLastRecording(null);
+    setLastRecordedClipId(null);
+    setSavedToProject(false);
+    showToast('Video deleted');
   };
 
   const formatTimer = (sec: number) => {
@@ -526,13 +563,23 @@ export const BackgroundStudioPage: React.FC = () => {
               </button>
 
               {recState === 'idle' ? (
-                <button
-                  onClick={handleStartRecording}
-                  disabled={!cameraActive}
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg"
-                >
-                  <Video className="w-4 h-4" /> Start Recording
-                </button>
+                <>
+                  <button
+                    onClick={handleStartRecording}
+                    disabled={!cameraActive}
+                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg"
+                  >
+                    <Video className="w-4 h-4" /> Start Recording
+                  </button>
+                  {(lastRecording || project.clips.length > 0) && (
+                    <button
+                      onClick={() => void handleDeleteRecordedVideo()}
+                      className="px-4 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Video
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   <button
@@ -555,6 +602,12 @@ export const BackgroundStudioPage: React.FC = () => {
                     className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" /> Stop ({formatTimer(recElapsed)})
+                  </button>
+                  <button
+                    onClick={handleDiscardActiveRecording}
+                    className="px-4 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Video
                   </button>
                 </>
               )}
@@ -599,6 +652,12 @@ export const BackgroundStudioPage: React.FC = () => {
                 className="py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5 text-cyan-400" /> Download
+              </button>
+              <button
+                onClick={() => void handleDeleteRecordedVideo()}
+                className="col-span-2 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Video
               </button>
             </div>
           </div>
