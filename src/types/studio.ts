@@ -388,6 +388,13 @@ export interface EditorOverlay {
 
 export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
 
+export interface CutRange {
+  id: string;
+  start: number; // timeline seconds
+  end: number; // timeline seconds
+  label?: string;
+}
+
 export interface VideoClip {
   id: string;
   name: string;
@@ -559,6 +566,7 @@ export interface StudioProject {
   thumbnailDataUrl?: string;
   aspectRatio: AspectRatio;
   clips: VideoClip[];
+  cutRanges?: CutRange[];
   audioTracks: AudioTrack[];
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;

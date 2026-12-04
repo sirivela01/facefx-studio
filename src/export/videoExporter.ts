@@ -3,6 +3,7 @@ import {
   AspectRatio,
   AudioTrack,
   ColorAdjustments,
+  CutRange,
   DEFAULT_COLOR_ADJUSTMENTS,
   EditorOverlay,
   ExportSettings,
@@ -22,6 +23,7 @@ import { renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
+  applyCutRangesToClips,
   getActiveMainClipAtTime,
   getCanvasDimensionsForAspect,
   getTotalTimelineDuration,
@@ -38,6 +40,7 @@ export interface ExportJobInput {
   settings: ExportSettings;
   aspectRatio: AspectRatio;
   clips: VideoClip[];
+  cutRanges?: CutRange[];
   audioTracks: AudioTrack[];
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
@@ -789,8 +792,13 @@ function renderTimelineFrameToCanvas(
   return nextFaces;
 }
 
-export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJobResult> {
+export async function exportEditedVideo(rawInput: ExportJobInput): Promise<ExportJobResult> {
   const exportStartedAt = performance.now();
+  const effectiveClips =
+    rawInput.cutRanges && rawInput.cutRanges.length > 0
+      ? applyCutRangesToClips(rawInput.clips, rawInput.cutRanges)
+      : rawInput.clips;
+  const input: ExportJobInput = { ...rawInput, clips: effectiveClips, cutRanges: [] };
   const { settings, clips, abortSignal, onProgress } = input;
   if (clips.length === 0) {
     throw new Error('Add at least one video clip to the timeline before exporting.');
@@ -968,7 +976,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         let cursorSec = 0;
         let nextFrameIdx = 0;
 
-        for (const clip of mainClips) {
+        for (let ci = 0; ci < mainClips.length; ci++) {
+          const clip = mainClips[ci];
           if (abortSignal.aborted) throw new Error('Export cancelled by user.');
           if (encoderError) throw encoderError;
 
@@ -977,7 +986,10 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
           const clipEnd = Math.min(totalDuration, clipStart + clipDur);
           cursorSec += clipDur;
 
-          const endFrameIdx = Math.min(totalFrames - 1, Math.floor(clipEnd * fps));
+          const isLastClip = ci === mainClips.length - 1;
+          const endFrameIdx = isLastClip
+            ? totalFrames - 1
+            : Math.max(nextFrameIdx, Math.min(totalFrames - 1, Math.round(clipEnd * fps) - 1));
           if (endFrameIdx < nextFrameIdx) continue;
 
           const video = videoMap.get(clip.objectUrl);

@@ -1,4 +1,4 @@
-import { AspectRatio, VideoClip } from '@/types/studio';
+import { AspectRatio, CutRange, VideoClip } from '@/types/studio';
 
 export function getClipEffectiveDuration(clip: VideoClip): number {
   const raw = Math.max(0.1, clip.trimEnd - clip.trimStart);
@@ -57,11 +57,12 @@ export function splitClipAtTimelineTime(
       const elapsed = timelineSec - cursor;
       if (elapsed <= 0.15 || elapsed >= dur - 0.15) return clips;
       const splitSourceTime = c.trimStart + elapsed * c.speed;
+      const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const first: VideoClip = { ...c, trimEnd: splitSourceTime };
       const second: VideoClip = {
         ...c,
-        id: `${c.id}_part_${Date.now()}`,
-        name: `${c.name} (Part 2)`,
+        id: `${c.id}_seg_${uid}`,
+        name: `${c.name.replace(/\s+\(Part \d+\)$/, '')} (Part 2)`,
         trimStart: splitSourceTime,
       };
       const idx = clips.findIndex((x) => x.id === targetId);
@@ -72,6 +73,251 @@ export function splitClipAtTimelineTime(
     cursor += dur;
   }
   return clips;
+}
+
+export function findClipAtTimelineTime(
+  clips: VideoClip[],
+  timelineSec: number
+): VideoClip | null {
+  return getActiveMainClipAtTime(clips, timelineSec)?.clip ?? null;
+}
+
+export function reorderClipSegment(
+  clips: VideoClip[],
+  clipId: string,
+  direction: -1 | 1
+): VideoClip[] {
+  const mainIndices: number[] = [];
+  clips.forEach((c, i) => {
+    if (c.layer === 0) mainIndices.push(i);
+  });
+  const pos = mainIndices.findIndex((idx) => clips[idx].id === clipId);
+  if (pos < 0) return clips;
+  const swapPos = pos + direction;
+  if (swapPos < 0 || swapPos >= mainIndices.length) return clips;
+  const a = mainIndices[pos];
+  const b = mainIndices[swapPos];
+  const next = [...clips];
+  const tmp = next[a];
+  next[a] = next[b];
+  next[b] = tmp;
+  return next;
+}
+
+export function resetClipsToOriginal(clips: VideoClip[]): VideoClip[] {
+  const seenSources = new Set<string>();
+  const out: VideoClip[] = [];
+  for (const clip of clips) {
+    const key = clip.mediaKey || clip.objectUrl || clip.id;
+    if (clip.layer === 0) {
+      if (seenSources.has(key)) continue;
+      seenSources.add(key);
+    }
+    out.push({
+      ...clip,
+      name: clip.name.replace(/\s+\((?:Part|Seg)\s*\d+\)$/i, ''),
+      trimStart: 0,
+      trimEnd: clip.sourceDuration,
+      speed: 1,
+      reversed: false,
+    });
+  }
+  return out;
+}
+
+export function formatTimecode(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalCs = Math.round(safe * 100);
+  const cs = totalCs % 100;
+  const totalSec = Math.floor(totalCs / 100);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function parseTimecode(input: string): number | null {
+  const clean = input.trim();
+  if (!clean) return null;
+  if (/^\d+(\.\d+)?$/.test(clean)) {
+    const v = parseFloat(clean);
+    return Number.isFinite(v) && v >= 0 ? v : null;
+  }
+  const parts = clean.split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 2) {
+    return nums[0] * 60 + nums[1];
+  }
+  return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}
+
+export function snapTimelineValue(
+  timeSec: number,
+  maxSec: number,
+  opts: {
+    snapToCut?: boolean;
+    snapToFrame?: boolean;
+    fps?: number;
+    cutPoints?: number[];
+  }
+): number {
+  let t = Math.max(0, Math.min(maxSec, timeSec));
+  if (opts.snapToCut && opts.cutPoints && opts.cutPoints.length > 0) {
+    const threshold = Math.max(0.12, maxSec * 0.015);
+    let best = t;
+    let bestDist = threshold;
+    for (const cp of opts.cutPoints) {
+      const d = Math.abs(t - cp);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cp;
+      }
+    }
+    if (best !== t) return Math.max(0, Math.min(maxSec, Number(best.toFixed(3))));
+  }
+  if (opts.snapToFrame) {
+    const fps = opts.fps || 30;
+    t = Math.round(t * fps) / fps;
+  }
+  return Math.max(0, Math.min(maxSec, Number(t.toFixed(3))));
+}
+
+export function validateCutRange(
+  rawStart: number,
+  rawEnd: number,
+  totalDuration: number,
+  existingCuts: CutRange[],
+  excludeId?: string
+): { valid: boolean; reason?: string; start: number; end: number } {
+  const start = Math.max(0, Math.min(totalDuration, Number(rawStart.toFixed(3))));
+  const end = Math.max(0, Math.min(totalDuration, Number(rawEnd.toFixed(3))));
+  if (end - start < 0.15) {
+    return { valid: false, reason: 'Cut range must be at least 0.15s long (Point B after Point A).', start, end };
+  }
+  const remainingAfterCut = totalDuration - getCutRemovedDuration(
+    [...existingCuts.filter((c) => c.id !== excludeId), { id: 'probe', start, end }],
+    totalDuration
+  );
+  if (remainingAfterCut < 0.2) {
+    return { valid: false, reason: 'Cannot remove the entire video — at least 0.2s must remain.', start, end };
+  }
+  for (const c of existingCuts) {
+    if (c.id === excludeId) continue;
+    if (start < c.end - 0.01 && end > c.start + 0.01) {
+      return { valid: false, reason: 'Cut range overlaps an existing cut range.', start, end };
+    }
+  }
+  return { valid: true, start, end };
+}
+
+export function normalizeCutRanges(cuts: CutRange[], totalDuration: number): CutRange[] {
+  const sorted = [...cuts]
+    .map((c) => ({
+      ...c,
+      start: Math.max(0, Math.min(totalDuration, c.start)),
+      end: Math.max(0, Math.min(totalDuration, c.end)),
+    }))
+    .filter((c) => c.end - c.start >= 0.05)
+    .sort((a, b) => a.start - b.start);
+
+  const merged: CutRange[] = [];
+  for (const c of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev && c.start <= prev.end + 0.01) {
+      prev.end = Math.max(prev.end, c.end);
+    } else {
+      merged.push({ ...c });
+    }
+  }
+  return merged;
+}
+
+export function getCutRemovedDuration(cuts: CutRange[], totalDuration: number): number {
+  return normalizeCutRanges(cuts, totalDuration).reduce((acc, c) => acc + (c.end - c.start), 0);
+}
+
+/**
+ * Splits main-track clips at every cut boundary, removes unwanted middle/edge
+ * cut ranges, and automatically joins all remaining segments back-to-back.
+ */
+export function applyCutRangesToClips(clips: VideoClip[], rawCuts: CutRange[]): VideoClip[] {
+  const totalDur = getTotalTimelineDuration(clips);
+  const cuts = normalizeCutRanges(rawCuts, totalDur);
+  if (cuts.length === 0) return clips;
+
+  const mainClips = getMainTrackClips(clips);
+  const overlayClips = clips.filter((c) => c.layer > 0);
+  const keptSegments: VideoClip[] = [];
+  let cursor = 0;
+  let segNum = 1;
+
+  for (const clip of mainClips) {
+    const dur = getClipEffectiveDuration(clip);
+    const clipStart = cursor;
+    const clipEnd = cursor + dur;
+    cursor = clipEnd;
+
+    // Build complement intervals of cuts within [clipStart, clipEnd]
+    let curPos = clipStart;
+    const overlapping = cuts.filter((c) => c.end > clipStart + 0.005 && c.start < clipEnd - 0.005);
+
+    if (overlapping.length === 0) {
+      keptSegments.push(clip);
+      continue;
+    }
+
+    for (const cut of overlapping) {
+      const keepStart = curPos;
+      const keepEnd = Math.min(clipEnd, cut.start);
+      if (keepEnd - keepStart >= 0.08) {
+        const srcStart = clip.reversed
+          ? Math.max(clip.trimStart, clip.trimEnd - (keepEnd - clipStart) * clip.speed)
+          : Math.min(clip.trimEnd, clip.trimStart + (keepStart - clipStart) * clip.speed);
+        const srcEnd = clip.reversed
+          ? Math.min(clip.trimEnd, clip.trimEnd - (keepStart - clipStart) * clip.speed)
+          : Math.min(clip.trimEnd, clip.trimStart + (keepEnd - clipStart) * clip.speed);
+        if (srcEnd - srcStart >= 0.05) {
+          keptSegments.push({
+            ...clip,
+            id: keptSegments.some((k) => k.id === clip.id)
+              ? `${clip.id}_seg_${Date.now().toString(36)}_${segNum}`
+              : clip.id,
+            name: `${clip.name.replace(/\s+\((?:Part|Seg)\s*\d+\)$/i, '')} (Seg ${segNum++})`,
+            trimStart: srcStart,
+            trimEnd: srcEnd,
+          });
+        }
+      }
+      curPos = Math.max(curPos, Math.min(clipEnd, cut.end));
+    }
+
+    if (clipEnd - curPos >= 0.08) {
+      const keepStart = curPos;
+      const keepEnd = clipEnd;
+      const srcStart = clip.reversed
+        ? Math.max(clip.trimStart, clip.trimEnd - (keepEnd - clipStart) * clip.speed)
+        : Math.min(clip.trimEnd, clip.trimStart + (keepStart - clipStart) * clip.speed);
+      const srcEnd = clip.reversed
+        ? Math.min(clip.trimEnd, clip.trimEnd - (keepStart - clipStart) * clip.speed)
+        : Math.min(clip.trimEnd, clip.trimStart + (keepEnd - clipStart) * clip.speed);
+      if (srcEnd - srcStart >= 0.05) {
+        keptSegments.push({
+          ...clip,
+          id: keptSegments.some((k) => k.id === clip.id)
+            ? `${clip.id}_seg_${Date.now().toString(36)}_${segNum}`
+            : clip.id,
+          name: `${clip.name.replace(/\s+\((?:Part|Seg)\s*\d+\)$/i, '')} (Seg ${segNum++})`,
+          trimStart: srcStart,
+          trimEnd: srcEnd,
+        });
+      }
+    }
+  }
+
+  return [...keptSegments, ...overlayClips];
 }
 
 export function mergeWithNextClip(clips: VideoClip[], targetId: string): VideoClip[] {

@@ -1,25 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crop,
   Eye,
   Film,
   FlipHorizontal2,
   Frame,
-  Layers,
   Merge,
   Palette,
   Pause,
   Play,
   Plus,
+  Redo2,
+  RotateCcw,
   RotateCw,
   Scissors,
   Sliders,
   Sparkles,
+  Square,
   Sticker,
   Trash2,
   Type,
+  Undo2,
   Upload,
   Volume2,
   Wand2,
@@ -28,6 +34,7 @@ import { useStudio } from '@/hooks/useStudioState';
 import {
   AspectRatio,
   ColorAdjustments,
+  CutRange,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_FRAME_CONFIG,
   DEFAULT_VISUAL_EFFECTS,
@@ -49,19 +56,30 @@ import { FRAME_TEMPLATES, renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
+  applyCutRangesToClips,
+  findClipAtTimelineTime,
+  formatTimecode,
   getActiveMainClipAtTime,
   getCanvasDimensionsForAspect,
   getClipEffectiveDuration,
+  getCutRemovedDuration,
+  getMainTrackClips,
   getTotalTimelineDuration,
   mergeWithNextClip,
+  normalizeCutRanges,
+  parseTimecode,
   readVideoMetadata,
+  reorderClipSegment,
+  resetClipsToOriginal,
   splitClipAtTimelineTime,
+  validateCutRange,
 } from '@/video-editor/timelineUtils';
 import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother } from '@/animations/expressionSmoother';
 import { CanvasFrameStabilizer } from '@/camera/frameBuffer';
+import { ProVideoTimeline } from '@/components/ProVideoTimeline';
 
 type InspectorTab = 'clips' | 'filters' | 'frames' | 'text' | 'fx';
 
@@ -95,6 +113,10 @@ export const VideoEditorPage: React.FC = () => {
     uploadVideoFile,
     setNav,
     setExportModalOpen,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
     showToast,
   } = useStudio();
 
@@ -107,8 +129,9 @@ export const VideoEditorPage: React.FC = () => {
   const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderPreviewRef = useRef<() => void>(() => {});
   const isPlayingRef = useRef(false);
+  const segmentStopAtRef = useRef<number | null>(null);
 
-  const [tab, setTab] = useState<InspectorTab>('filters');
+  const [tab, setTab] = useState<InspectorTab>('clips');
   const [filterCat, setFilterCat] = useState<FilterCategory | 'all'>('all');
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     project.clips[0]?.id ?? null
@@ -118,13 +141,39 @@ export const VideoEditorPage: React.FC = () => {
   isPlayingRef.current = isPlaying;
   const [playhead, setPlayhead] = useState(0);
   const [compareOriginal, setCompareOriginal] = useState(false);
+  const [pendingCutStart, setPendingCutStart] = useState<number | null>(null);
+  const [pendingCutEnd, setPendingCutEnd] = useState<number | null>(null);
+  const [trimStartInput, setTrimStartInput] = useState('00:00:00.00');
+  const [trimEndInput, setTrimEndInput] = useState('00:00:00.00');
+  const [cutStartInput, setCutStartInput] = useState('');
+  const [cutEndInput, setCutEndInput] = useState('');
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   const totalDuration = Math.max(0.1, getTotalTimelineDuration(project.clips));
+  const cutRanges = project.cutRanges ?? [];
+  const normalizedCuts = normalizeCutRanges(cutRanges, totalDuration);
+  const removedDuration = getCutRemovedDuration(normalizedCuts, totalDuration);
+  const finalEditedDuration = Math.max(0, totalDuration - removedDuration);
   const selectedClip =
     project.clips.find((c) => c.id === selectedClipId) ?? project.clips[0] ?? null;
+
+  useEffect(() => {
+    if (selectedClip) {
+      setTrimStartInput(formatTimecode(selectedClip.trimStart));
+      setTrimEndInput(formatTimecode(selectedClip.trimEnd));
+    }
+  }, [selectedClip?.id, selectedClip?.trimStart, selectedClip?.trimEnd]);
+
+  useEffect(() => {
+    setCutStartInput(pendingCutStart !== null ? formatTimecode(pendingCutStart) : '');
+  }, [pendingCutStart]);
+
+  useEffect(() => {
+    setCutEndInput(pendingCutEnd !== null ? formatTimecode(pendingCutEnd) : '');
+  }, [pendingCutEnd]);
 
   useEffect(() => {
     if (!selectedClipId && project.clips[0]) {
@@ -241,7 +290,7 @@ export const VideoEditorPage: React.FC = () => {
     }
   }, [isPlaying, playhead, project.audioTracks, project.noiseRemoval.musicVolume]);
 
-  // Playback timer
+  // Playback timer (skips staged red cut ranges continuously & stops at segment end if previewing a segment)
   useEffect(() => {
     if (!isPlaying) return;
     let last = performance.now();
@@ -250,8 +299,20 @@ export const VideoEditorPage: React.FC = () => {
       const dt = (now - last) / 1000;
       last = now;
       setPlayhead((prev) => {
-        const next = prev + dt;
+        let next = prev + dt;
+        // Skip any unwanted red cut range during preview
+        for (const cut of normalizedCuts) {
+          if (next >= cut.start && next < cut.end) {
+            next = cut.end;
+          }
+        }
+        if (segmentStopAtRef.current !== null && next >= segmentStopAtRef.current) {
+          segmentStopAtRef.current = null;
+          setIsPlaying(false);
+          return Math.min(totalDuration, next);
+        }
         if (next >= totalDuration) {
+          segmentStopAtRef.current = null;
           setIsPlaying(false);
           return 0;
         }
@@ -261,7 +322,7 @@ export const VideoEditorPage: React.FC = () => {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, totalDuration]);
+  }, [isPlaying, totalDuration, normalizedCuts]);
 
   // Render current playhead frame onto preview canvas without black seek-flicker
   const renderPreviewFrame = useCallback(() => {
@@ -290,11 +351,17 @@ export const VideoEditorPage: React.FC = () => {
       displayCtx.drawImage(offCanvas, 0, 0, width, height);
     };
 
-    const active = getActiveMainClipAtTime(project.clips, playhead);
+    const active = getActiveMainClipAtTime(
+      project.clips,
+      Math.max(0, Math.min(playhead, Math.max(0, totalDuration - 0.002)))
+    );
     if (!active) {
       for (const el of videoElementsRef.current.values()) {
         el.muted = true;
         if (!el.paused) el.pause();
+      }
+      if (project.clips.length > 0) {
+        return;
       }
       ctx.fillStyle = '#05050a';
       ctx.fillRect(0, 0, width, height);
@@ -460,16 +527,245 @@ export const VideoEditorPage: React.FC = () => {
     renderPreviewFrame();
   }, [renderPreviewFrame]);
 
-  const updateSelectedClip = (patch: Partial<NonNullable<typeof selectedClip>>) => {
+  const updateSelectedClip = useCallback(
+    (patch: Partial<NonNullable<typeof selectedClip>>) => {
+      if (!selectedClip) return;
+      updateProject(
+        (p) => ({
+          ...p,
+          clips: p.clips.map((c) => (c.id === selectedClip.id ? { ...c, ...patch } : c)),
+        }),
+        true
+      );
+    },
+    [selectedClip, updateProject]
+  );
+
+  const handleStopPlayback = useCallback(() => {
+    segmentStopAtRef.current = null;
+    setIsPlaying(false);
+    setPlayhead(0);
+  }, []);
+
+  const handleStepFrames = useCallback(
+    (frames: number) => {
+      segmentStopAtRef.current = null;
+      setIsPlaying(false);
+      setPlayhead((prev) => {
+        const next = Math.max(0, Math.min(totalDuration, prev + frames / 30));
+        return Number(next.toFixed(3));
+      });
+    },
+    [totalDuration]
+  );
+
+  const handleSetTrimStartToPlayhead = useCallback(() => {
     if (!selectedClip) return;
+    const active = getActiveMainClipAtTime(project.clips, playhead);
+    const targetClip = active?.clip ?? selectedClip;
+    const localT = active && active.clip.id === targetClip.id ? active.localTime : targetClip.trimStart;
+    const nextStart = Math.max(0, Math.min(localT, targetClip.trimEnd - 0.2));
     updateProject(
       (p) => ({
         ...p,
-        clips: p.clips.map((c) => (c.id === selectedClip.id ? { ...c, ...patch } : c)),
+        clips: p.clips.map((c) => (c.id === targetClip.id ? { ...c, trimStart: Number(nextStart.toFixed(2)) } : c)),
       }),
       true
     );
-  };
+    setSelectedClipId(targetClip.id);
+    showToast(`Trim Start set to ${formatTimecode(nextStart)}`);
+  }, [playhead, project.clips, selectedClip, showToast, updateProject]);
+
+  const handleSetTrimEndToPlayhead = useCallback(() => {
+    if (!selectedClip) return;
+    const active = getActiveMainClipAtTime(project.clips, playhead);
+    const targetClip = active?.clip ?? selectedClip;
+    const localT = active && active.clip.id === targetClip.id ? active.localTime : targetClip.trimEnd;
+    const nextEnd = Math.min(targetClip.sourceDuration, Math.max(localT, targetClip.trimStart + 0.2));
+    updateProject(
+      (p) => ({
+        ...p,
+        clips: p.clips.map((c) => (c.id === targetClip.id ? { ...c, trimEnd: Number(nextEnd.toFixed(2)) } : c)),
+      }),
+      true
+    );
+    setSelectedClipId(targetClip.id);
+    showToast(`Trim End set to ${formatTimecode(nextEnd)}`);
+  }, [playhead, project.clips, selectedClip, showToast, updateProject]);
+
+  const handleSetCutStart = useCallback(() => {
+    const t = Number(playhead.toFixed(2));
+    setPendingCutStart(t);
+    if (pendingCutEnd !== null && pendingCutEnd <= t + 0.1) {
+      setPendingCutEnd(null);
+    }
+    showToast(`Point A (Cut Start) set at ${formatTimecode(t)}`);
+  }, [pendingCutEnd, playhead, showToast]);
+
+  const handleSetCutEnd = useCallback(() => {
+    const t = Number(playhead.toFixed(2));
+    if (pendingCutStart !== null && t <= pendingCutStart + 0.1) {
+      showToast('Point B (Cut End) must be after Point A.');
+      return;
+    }
+    if (pendingCutStart === null) {
+      setPendingCutStart(0);
+    }
+    setPendingCutEnd(t);
+    showToast(`Point B (Cut End) set at ${formatTimecode(t)}`);
+  }, [pendingCutStart, playhead, showToast]);
+
+  const handleAddCutRange = useCallback(() => {
+    if (pendingCutStart === null || pendingCutEnd === null) {
+      showToast('Set both Cut Start (Point A) and Cut End (Point B) first.');
+      return;
+    }
+    const check = validateCutRange(pendingCutStart, pendingCutEnd, totalDuration, cutRanges);
+    if (!check.valid) {
+      showToast(check.reason || 'Invalid cut range.');
+      return;
+    }
+    const nextCut: CutRange = {
+      id: `cut_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      start: check.start,
+      end: check.end,
+    };
+    updateProject((p) => ({ ...p, cutRanges: [...(p.cutRanges ?? []), nextCut] }), true);
+    setPendingCutStart(null);
+    setPendingCutEnd(null);
+    showToast(`Added Cut Range (${formatTimecode(check.start)} → ${formatTimecode(check.end)})`);
+  }, [cutRanges, pendingCutEnd, pendingCutStart, showToast, totalDuration, updateProject]);
+
+  const handleRemoveSelectedSection = useCallback(() => {
+    let cutsToApply = [...cutRanges];
+    if (pendingCutStart !== null && pendingCutEnd !== null) {
+      const check = validateCutRange(pendingCutStart, pendingCutEnd, totalDuration, cutsToApply);
+      if (!check.valid) {
+        showToast(check.reason || 'Invalid cut selection.');
+        return;
+      }
+      cutsToApply.push({
+        id: `cut_${Date.now()}`,
+        start: check.start,
+        end: check.end,
+      });
+    }
+    if (cutsToApply.length === 0) {
+      showToast('Mark Point A (Set Cut Start) and Point B (Set Cut End) first.');
+      return;
+    }
+
+    setIsPlaying(false);
+    const joined = applyCutRangesToClips(project.clips, cutsToApply);
+    const nextMain = getMainTrackClips(joined);
+    if (nextMain.length === 0) {
+      showToast('Cannot remove the entire video.');
+      return;
+    }
+    const newTotal = getTotalTimelineDuration(joined);
+    updateProject((p) => ({ ...p, clips: joined, cutRanges: [] }), true);
+    setPendingCutStart(null);
+    setPendingCutEnd(null);
+    setSelectedClipId(nextMain[0]?.id ?? null);
+    setPlayhead((cur) => Math.min(cur, Math.max(0, newTotal - 0.05)));
+    showToast(`Removed unwanted section & joined ${nextMain.length} segment(s)! Final: ${formatTimecode(newTotal)}`);
+  }, [cutRanges, pendingCutEnd, pendingCutStart, project.clips, showToast, totalDuration, updateProject]);
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const target = findClipAtTimelineTime(project.clips, playhead) ?? selectedClip;
+    if (!target) return;
+    const nextClips = splitClipAtTimelineTime(project.clips, target.id, playhead);
+    if (nextClips.length === project.clips.length) {
+      showToast('Move playhead inside the clip (away from edges) to split.');
+      return;
+    }
+    updateProject((p) => ({ ...p, clips: nextClips }), true);
+    showToast(`Clip split at ${formatTimecode(playhead)}`);
+  }, [playhead, project.clips, selectedClip, showToast, updateProject]);
+
+  const handleResetAllEdits = useCallback(() => {
+    setIsPlaying(false);
+    segmentStopAtRef.current = null;
+    updateProject(
+      (p) => ({
+        ...p,
+        clips: resetClipsToOriginal(p.clips),
+        cutRanges: [],
+      }),
+      true
+    );
+    setPendingCutStart(null);
+    setPendingCutEnd(null);
+    setPlayhead(0);
+    setConfirmResetOpen(false);
+    showToast('All trim & cut edits reset to original clip(s)');
+  }, [showToast, updateProject]);
+
+  // Keyboard shortcuts for precision frame navigation & cutting
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      switch (e.key) {
+        case ' ':
+          e.preventDefault();
+          setIsPlaying((p) => !p);
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          handleStepFrames(e.shiftKey ? -30 : -1);
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          handleStepFrames(e.shiftKey ? 30 : 1);
+          break;
+        case 'i':
+        case 'I':
+          handleSetTrimStartToPlayhead();
+          break;
+        case 'o':
+        case 'O':
+          handleSetTrimEndToPlayhead();
+          break;
+        case 'a':
+        case 'A':
+          handleSetCutStart();
+          break;
+        case 'b':
+        case 'B':
+          handleSetCutEnd();
+          break;
+        case 's':
+        case 'S':
+          handleSplitAtPlayhead();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleSetCutEnd,
+    handleSetCutStart,
+    handleSetTrimEndToPlayhead,
+    handleSetTrimStartToPlayhead,
+    handleSplitAtPlayhead,
+    handleStepFrames,
+    redo,
+    undo,
+  ]);
 
   const handleCreateDemoClip = async () => {
     const c = document.createElement('canvas');
@@ -593,20 +889,14 @@ export const VideoEditorPage: React.FC = () => {
 
           <div className="h-5 w-px bg-white/10 mx-1 hidden sm:block" />
 
-          {/* Clip Actions */}
+          {/* Clip & History Actions */}
           <button
             disabled={!selectedClip}
-            onClick={() => {
-              if (!selectedClip) return;
-              updateProject(
-                (p) => ({ ...p, clips: splitClipAtTimelineTime(p.clips, selectedClip.id, playhead) }),
-                true
-              );
-              showToast('Clip split at playhead');
-            }}
+            onClick={handleSplitAtPlayhead}
+            title="Split clip at current playhead (Shortcut: S)"
             className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-xs flex items-center gap-1"
           >
-            <Scissors className="w-3.5 h-3.5 text-violet-300" /> Split
+            <Scissors className="w-3.5 h-3.5 text-violet-300" /> Split at Playhead
           </button>
           <button
             disabled={!selectedClip || project.clips.length < 2}
@@ -668,6 +958,33 @@ export const VideoEditorPage: React.FC = () => {
           >
             <Trash2 className="w-3.5 h-3.5" /> Delete
           </button>
+
+          <div className="h-5 w-px bg-white/10 mx-1 hidden sm:block" />
+
+          <button
+            disabled={!canUndo}
+            onClick={undo}
+            title="Undo (Ctrl+Z)"
+            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-xs flex items-center gap-1"
+          >
+            <Undo2 className="w-3.5 h-3.5 text-zinc-200" /> Undo
+          </button>
+          <button
+            disabled={!canRedo}
+            onClick={redo}
+            title="Redo (Ctrl+Y)"
+            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-xs flex items-center gap-1"
+          >
+            <Redo2 className="w-3.5 h-3.5 text-zinc-200" /> Redo
+          </button>
+          <button
+            disabled={project.clips.length === 0}
+            onClick={() => setConfirmResetOpen(true)}
+            title="Reset all trims, splits & cut edits"
+            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-amber-300 text-xs flex items-center gap-1"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Reset Edits
+          </button>
         </div>
 
         {/* Aspect Ratio & Clean Audio Shortcut */}
@@ -726,37 +1043,78 @@ export const VideoEditorPage: React.FC = () => {
             <canvas ref={canvasRef} className="max-w-full max-h-[460px] object-contain" />
           </div>
 
-          {/* Playback Controls */}
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setIsPlaying((p) => !p)}
-              className="w-10 h-10 rounded-xl neon-gradient-btn text-white flex items-center justify-center shrink-0 shadow-neon"
-            >
-              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-            </button>
+          {/* Playback & Precision Frame Controls */}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => {
+                  segmentStopAtRef.current = null;
+                  setIsPlaying((p) => !p);
+                }}
+                title="Play / Pause (Space)"
+                className="w-10 h-10 rounded-xl neon-gradient-btn text-white flex items-center justify-center shadow-neon"
+              >
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              </button>
+              <button
+                onClick={handleStopPlayback}
+                title="Stop & Reset to Start"
+                className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+              <button
+                onClick={() => handleStepFrames(-1)}
+                title="Previous Frame (Left Arrow)"
+                className="px-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 text-[11px] font-mono flex items-center"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />1f
+              </button>
+              <button
+                onClick={() => handleStepFrames(1)}
+                title="Next Frame (Right Arrow)"
+                className="px-2 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 text-[11px] font-mono flex items-center"
+              >
+                1f<ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-            <span className="font-mono text-xs text-zinc-300 w-24 shrink-0">
-              {playhead.toFixed(1)}s / {totalDuration.toFixed(1)}s
+            <span className="font-mono text-[11px] sm:text-xs text-cyan-300 shrink-0">
+              {formatTimecode(playhead)} / {formatTimecode(totalDuration)}
             </span>
 
             <input
               type="range"
               min={0}
               max={totalDuration}
-              step={0.05}
+              step={0.03}
               value={playhead}
               onChange={(e) => {
+                segmentStopAtRef.current = null;
                 setIsPlaying(false);
                 setPlayhead(parseFloat(e.target.value));
               }}
-              className="flex-1 h-1.5 bg-white/10 rounded-lg cursor-pointer"
+              className="flex-1 min-w-[120px] h-1.5 bg-white/10 rounded-lg cursor-pointer"
             />
 
             <button
-              onClick={() => setExportModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white shrink-0"
+              onClick={() => {
+                segmentStopAtRef.current = null;
+                setPlayhead(0);
+                setIsPlaying(true);
+              }}
+              disabled={project.clips.length === 0}
+              title="Preview complete edited video skipping all cut sections"
+              className="px-3 py-2 rounded-xl bg-violet-600/25 hover:bg-violet-600/35 border border-violet-400/40 disabled:opacity-40 text-xs font-semibold text-violet-100 shrink-0"
             >
-              Export
+              Preview Edited
+            </button>
+
+            <button
+              onClick={() => setExportModalOpen(true)}
+              className="px-4 py-2 rounded-xl neon-gradient-btn text-xs font-bold text-white shrink-0 shadow-neon"
+            >
+              Export Video
             </button>
           </div>
         </div>
@@ -798,15 +1156,34 @@ export const VideoEditorPage: React.FC = () => {
 
                     <div className="space-y-2.5 p-3 rounded-xl bg-white/5 border border-white/10">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-zinc-200">Trim / Cut Clip</span>
+                        <span className="font-semibold text-zinc-200">Basic Trim (Keep Selected Range)</span>
                         <span className="text-[11px] font-mono text-cyan-300">
                           {Math.max(0.2, selectedClip.trimEnd - selectedClip.trimStart).toFixed(1)}s / {selectedClip.sourceDuration.toFixed(1)}s
                         </span>
                       </div>
-                      <label className="block space-y-1">
-                        <div className="flex justify-between text-zinc-400">
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-zinc-400">
                           <span>Start</span>
-                          <span className="font-mono text-violet-300">{selectedClip.trimStart.toFixed(1)}s</span>
+                          <input
+                            type="text"
+                            aria-label="Trim Start Timestamp"
+                            value={trimStartInput}
+                            onChange={(e) => setTrimStartInput(e.target.value)}
+                            onBlur={() => {
+                              const parsed = parseTimecode(trimStartInput);
+                              if (parsed !== null) {
+                                const clamped = Math.max(0, Math.min(parsed, selectedClip.trimEnd - 0.2));
+                                updateSelectedClip({ trimStart: Number(clamped.toFixed(2)) });
+                              } else {
+                                setTrimStartInput(formatTimecode(selectedClip.trimStart));
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                            }}
+                            className="w-28 px-2 py-0.5 rounded bg-black/40 border border-white/15 font-mono text-[11px] text-violet-300 text-right outline-none focus:border-violet-400"
+                          />
                         </div>
                         <input
                           type="range"
@@ -821,11 +1198,33 @@ export const VideoEditorPage: React.FC = () => {
                           }}
                           className="w-full"
                         />
-                      </label>
-                      <label className="block space-y-1">
-                        <div className="flex justify-between text-zinc-400">
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-zinc-400">
                           <span>End</span>
-                          <span className="font-mono text-violet-300">{selectedClip.trimEnd.toFixed(1)}s</span>
+                          <input
+                            type="text"
+                            aria-label="Trim End Timestamp"
+                            value={trimEndInput}
+                            onChange={(e) => setTrimEndInput(e.target.value)}
+                            onBlur={() => {
+                              const parsed = parseTimecode(trimEndInput);
+                              if (parsed !== null) {
+                                const clamped = Math.min(
+                                  selectedClip.sourceDuration,
+                                  Math.max(parsed, selectedClip.trimStart + 0.2)
+                                );
+                                updateSelectedClip({ trimEnd: Number(clamped.toFixed(2)) });
+                              } else {
+                                setTrimEndInput(formatTimecode(selectedClip.trimEnd));
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                            }}
+                            className="w-28 px-2 py-0.5 rounded bg-black/40 border border-white/15 font-mono text-[11px] text-violet-300 text-right outline-none focus:border-violet-400"
+                          />
                         </div>
                         <input
                           type="range"
@@ -843,31 +1242,20 @@ export const VideoEditorPage: React.FC = () => {
                           }}
                           className="w-full"
                         />
-                      </label>
+                      </div>
+
                       <div className="grid grid-cols-3 gap-1.5 pt-1 text-[11px]">
                         <button
-                          onClick={() => {
-                            const active = getActiveMainClipAtTime(project.clips, playhead);
-                            if (active && active.clip.id === selectedClip.id) {
-                              const nextStart = Math.max(0, Math.min(active.localTime, selectedClip.trimEnd - 0.2));
-                              updateSelectedClip({ trimStart: Number(nextStart.toFixed(1)) });
-                            }
-                          }}
-                          title="Cut everything before the current playhead"
-                          className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-medium"
+                          onClick={handleSetTrimStartToPlayhead}
+                          title="Set Trim Start to current playhead (Shortcut: I)"
+                          className="py-1.5 px-2 rounded-lg bg-violet-600/20 hover:bg-violet-600/35 border border-violet-400/35 text-violet-100 font-medium"
                         >
                           Set Start
                         </button>
                         <button
-                          onClick={() => {
-                            const active = getActiveMainClipAtTime(project.clips, playhead);
-                            if (active && active.clip.id === selectedClip.id) {
-                              const nextEnd = Math.min(selectedClip.sourceDuration, Math.max(active.localTime, selectedClip.trimStart + 0.2));
-                              updateSelectedClip({ trimEnd: Number(nextEnd.toFixed(1)) });
-                            }
-                          }}
-                          title="Cut everything after the current playhead"
-                          className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-medium"
+                          onClick={handleSetTrimEndToPlayhead}
+                          title="Set Trim End to current playhead (Shortcut: O)"
+                          className="py-1.5 px-2 rounded-lg bg-violet-600/20 hover:bg-violet-600/35 border border-violet-400/35 text-violet-100 font-medium"
                         >
                           Set End
                         </button>
@@ -1585,109 +1973,359 @@ export const VideoEditorPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Multi-Track Timeline at Bottom */}
-      <div className="glass-panel rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 font-semibold text-white">
-            <Layers className="w-4 h-4 text-violet-400" />
-            Multi-Track Timeline
+      {/* Professional Timeline (Thumbnails, Zoom, Snap, Purple Trim Handles, Red Cut Overlays) */}
+      <ProVideoTimeline
+        clips={project.clips}
+        cutRanges={normalizedCuts}
+        pendingCutStart={pendingCutStart}
+        pendingCutEnd={pendingCutEnd}
+        overlays={project.overlays}
+        audioTracks={project.audioTracks}
+        noiseRemovalEnabled={project.noiseRemoval.enabled}
+        noiseStrength={project.noiseRemoval.strength}
+        selectedClipId={selectedClip?.id ?? null}
+        selectedOverlayId={selectedOverlayId}
+        playhead={playhead}
+        onSeek={(t) => {
+          segmentStopAtRef.current = null;
+          setIsPlaying(false);
+          setPlayhead(t);
+        }}
+        onSelectClip={(id) => {
+          setSelectedClipId(id);
+          setTab('clips');
+        }}
+        onPreviewSegment={(clip, startTimeline, endTimeline) => {
+          setSelectedClipId(clip.id);
+          segmentStopAtRef.current = endTimeline;
+          setPlayhead(startTimeline);
+          setIsPlaying(true);
+        }}
+        onTrimClipByHandles={(clipId, trimStart, trimEnd) => {
+          updateProject((p) => ({
+            ...p,
+            clips: p.clips.map((c) => (c.id === clipId ? { ...c, trimStart, trimEnd } : c)),
+          }));
+        }}
+        onReorderClip={(clipId, dir) => {
+          updateProject((p) => ({ ...p, clips: reorderClipSegment(p.clips, clipId, dir) }), true);
+          showToast('Segment order updated');
+        }}
+        onDeleteClip={(clipId) => {
+          updateProject((p) => ({ ...p, clips: p.clips.filter((c) => c.id !== clipId) }), true);
+          if (selectedClipId === clipId) setSelectedClipId(null);
+          showToast('Segment removed');
+        }}
+        onSelectOverlay={(ovId) => {
+          setSelectedOverlayId(ovId);
+          setTab('text');
+        }}
+        onOpenAudioStudio={() => setNav('audio')}
+        onDeleteCutRange={(cutId) => {
+          updateProject(
+            (p) => ({ ...p, cutRanges: (p.cutRanges ?? []).filter((c) => c.id !== cutId) }),
+            true
+          );
+          showToast('Cut marker removed');
+        }}
+        onJumpToCut={(t) => {
+          setIsPlaying(false);
+          setPlayhead(t);
+        }}
+      />
+
+      {/* Dedicated Cut Middle / Multiple Cuts / Trim / Split / Undo / Export Control Deck */}
+      <div className="glass-panel rounded-2xl p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display font-bold text-sm text-white flex items-center gap-2">
+              <Scissors className="w-4 h-4 text-rose-400" />
+              Cut Middle / Remove Selected Section &amp; Multi-Cut Studio
+            </h3>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Move playhead to Point A → <strong>Set Cut Start</strong>, move to Point B → <strong>Set Cut End</strong>, then click <strong>Remove Selected Section</strong> (or <strong>Add Cut Range</strong> to queue multiple cuts).
+            </p>
           </div>
-          <span className="font-mono text-zinc-400">
-            Playhead: {playhead.toFixed(2)}s / {totalDuration.toFixed(2)}s
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-zinc-300">
+              Original: {formatTimecode(totalDuration)}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 font-semibold">
+              Final: {formatTimecode(finalEditedDuration)}
+            </span>
+          </div>
         </div>
 
-        {/* Video Clips Track */}
-        <div className="space-y-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-zinc-400 flex items-center gap-1">
-              <Film className="w-3.5 h-3.5 text-blue-400" /> Video
-            </span>
-            <div className="flex-1 flex items-center gap-1.5 overflow-x-auto bg-white/5 rounded-xl p-1.5 min-h-[48px] border border-white/5">
-              {project.clips.length === 0 ? (
-                <span className="text-zinc-500 px-2">Empty video track — upload or record a clip</span>
-              ) : (
-                project.clips.map((c) => {
-                  const dur = getClipEffectiveDuration(c);
-                  const active = selectedClip?.id === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      onClick={() => setSelectedClipId(c.id)}
-                      style={{ minWidth: `${Math.max(110, Math.round(dur * 24))}px` }}
-                      className={`px-3 py-2 rounded-lg text-left transition border ${
-                        active
-                          ? 'bg-violet-600/35 border-violet-400 text-white'
-                          : 'bg-blue-600/20 border-blue-400/25 text-zinc-200'
-                      }`}
-                    >
-                      <div className="font-semibold truncate text-[11px]">{c.name}</div>
-                      <div className="text-[10px] text-zinc-300 font-mono">
-                        {dur.toFixed(1)}s • {c.speed}x
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Text & Stickers Track */}
-          <div className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-zinc-400 flex items-center gap-1">
-              <Type className="w-3.5 h-3.5 text-amber-400" /> Overlays
-            </span>
-            <div className="flex-1 flex items-center gap-1.5 overflow-x-auto bg-white/5 rounded-xl p-1.5 min-h-[40px] border border-white/5">
-              {project.overlays.length === 0 ? (
-                <span className="text-zinc-500 px-2">No text or sticker layers</span>
-              ) : (
-                project.overlays.map((ov) => (
-                  <button
-                    key={ov.id}
-                    onClick={() => {
-                      setSelectedOverlayId(ov.id);
-                      setTab('text');
-                    }}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] truncate max-w-[160px] ${
-                      selectedOverlayId === ov.id
-                        ? 'bg-amber-500/30 border-amber-400 text-white'
-                        : 'bg-amber-500/15 border-amber-400/25 text-amber-100'
-                    }`}
-                  >
-                    {ov.content} ({ov.startTime.toFixed(1)}s–{ov.endTime.toFixed(1)}s)
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Audio Track */}
-          <div className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-zinc-400 flex items-center gap-1">
-              <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> Audio
-            </span>
-            <div className="flex-1 flex items-center gap-1.5 overflow-x-auto bg-white/5 rounded-xl p-1.5 min-h-[40px] border border-white/5">
-              {project.noiseRemoval.enabled && (
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold">
-                  AI Cleaned Voice ({project.noiseRemoval.strength}%)
-                </span>
-              )}
-              {project.audioTracks.map((a) => (
-                <span
-                  key={a.id}
-                  onClick={() => setNav('audio')}
-                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/30 text-cyan-100 text-[11px] cursor-pointer"
+        {/* Point A / Point B Inputs & Action Buttons */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-center text-xs">
+          <div className="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-400/30 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-rose-200 font-semibold text-[11px]">Point A (Cut Start)</span>
+                <button
+                  onClick={handleSetCutStart}
+                  title="Set Point A at Playhead (Shortcut: A)"
+                  className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white text-[11px] font-semibold"
                 >
-                  {a.name}
-                </span>
-              ))}
-              {!project.noiseRemoval.enabled && project.audioTracks.length === 0 && (
-                <span className="text-zinc-500 px-2">Original clip audio • Open Audio Studio for AI Clean &amp; Voiceover</span>
-              )}
+                  Set Cut Start
+                </button>
+              </div>
+              <input
+                type="text"
+                placeholder="00:00:00.00"
+                aria-label="Cut Start Timestamp"
+                value={cutStartInput}
+                onChange={(e) => setCutStartInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = parseTimecode(cutStartInput);
+                  if (parsed !== null) {
+                    setPendingCutStart(Math.max(0, Math.min(totalDuration, Number(parsed.toFixed(2)))));
+                  } else if (pendingCutStart !== null) {
+                    setCutStartInput(formatTimecode(pendingCutStart));
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                }}
+                className="w-full px-2.5 py-1 rounded-lg bg-black/40 border border-white/15 font-mono text-rose-200 outline-none focus:border-rose-400"
+              />
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-400/30 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-rose-200 font-semibold text-[11px]">Point B (Cut End)</span>
+                <button
+                  onClick={handleSetCutEnd}
+                  title="Set Point B at Playhead (Shortcut: B)"
+                  className="px-2 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                >
+                  Set Cut End
+                </button>
+              </div>
+              <input
+                type="text"
+                placeholder="00:00:00.00"
+                aria-label="Cut End Timestamp"
+                value={cutEndInput}
+                onChange={(e) => setCutEndInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = parseTimecode(cutEndInput);
+                  if (parsed !== null) {
+                    setPendingCutEnd(Math.max(0, Math.min(totalDuration, Number(parsed.toFixed(2)))));
+                  } else if (pendingCutEnd !== null) {
+                    setCutEndInput(formatTimecode(pendingCutEnd));
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                }}
+                className="w-full px-2.5 py-1 rounded-lg bg-black/40 border border-white/15 font-mono text-rose-200 outline-none focus:border-rose-400"
+              />
             </div>
           </div>
+
+          <div className="xl:col-span-7 flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleSetTrimStartToPlayhead}
+              disabled={!selectedClip}
+              className="px-3 py-2 rounded-xl bg-violet-600/25 hover:bg-violet-600/35 border border-violet-400/40 disabled:opacity-40 text-violet-100 font-semibold"
+            >
+              Trim Start
+            </button>
+            <button
+              onClick={handleSetTrimEndToPlayhead}
+              disabled={!selectedClip}
+              className="px-3 py-2 rounded-xl bg-violet-600/25 hover:bg-violet-600/35 border border-violet-400/40 disabled:opacity-40 text-violet-100 font-semibold"
+            >
+              Trim End
+            </button>
+            <button
+              onClick={handleSplitAtPlayhead}
+              disabled={!selectedClip}
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 disabled:opacity-40 text-white font-semibold flex items-center gap-1.5"
+            >
+              <Scissors className="w-3.5 h-3.5 text-violet-300" /> Split at Playhead
+            </button>
+            <button
+              onClick={handleAddCutRange}
+              disabled={pendingCutStart === null || pendingCutEnd === null}
+              className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 disabled:opacity-40 text-rose-200 font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Cut Range
+            </button>
+            <button
+              onClick={handleRemoveSelectedSection}
+              disabled={(pendingCutStart === null || pendingCutEnd === null) && normalizedCuts.length === 0}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 disabled:opacity-40 text-white font-bold flex items-center gap-1.5 shadow-lg"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Remove Selected Section
+            </button>
+            <button
+              onClick={undo}
+              disabled={!canUndo}
+              className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-zinc-200 font-medium flex items-center gap-1"
+            >
+              <Undo2 className="w-3.5 h-3.5" /> Undo
+            </button>
+            <button
+              onClick={redo}
+              disabled={!canRedo}
+              className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-35 text-zinc-200 font-medium flex items-center gap-1"
+            >
+              <Redo2 className="w-3.5 h-3.5" /> Redo
+            </button>
+            <button
+              onClick={() => setExportModalOpen(true)}
+              disabled={project.clips.length === 0}
+              className="px-4 py-2 rounded-xl neon-gradient-btn disabled:opacity-40 text-white font-bold shadow-neon ml-auto"
+            >
+              Export Edited Video
+            </button>
+          </div>
+        </div>
+
+        {/* Staged Multiple Cut Ranges List */}
+        {normalizedCuts.length > 0 && (
+          <div className="p-3 rounded-xl bg-red-500/10 border border-red-400/30 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-red-200">
+                Queued Cut Ranges ({normalizedCuts.length}) — Marked Red on Timeline
+              </span>
+              <button
+                onClick={handleRemoveSelectedSection}
+                className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold"
+              >
+                Apply All Cuts &amp; Join Video
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {normalizedCuts.map((cut, idx) => (
+                <div
+                  key={cut.id}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/40 border border-red-400/35"
+                >
+                  <span className="text-red-300 font-bold">Cut #{idx + 1}</span>
+                  <input
+                    type="text"
+                    defaultValue={formatTimecode(cut.start)}
+                    onBlur={(e) => {
+                      const p = parseTimecode(e.target.value);
+                      if (p === null) return;
+                      const chk = validateCutRange(p, cut.end, totalDuration, normalizedCuts, cut.id);
+                      if (!chk.valid) {
+                        showToast(chk.reason || 'Invalid cut range');
+                        e.target.value = formatTimecode(cut.start);
+                        return;
+                      }
+                      updateProject(
+                        (pr) => ({
+                          ...pr,
+                          cutRanges: (pr.cutRanges ?? []).map((c) =>
+                            c.id === cut.id ? { ...c, start: chk.start } : c
+                          ),
+                        }),
+                        true
+                      );
+                    }}
+                    className="w-24 px-1.5 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[11px] text-white"
+                  />
+                  <span className="text-zinc-500">→</span>
+                  <input
+                    type="text"
+                    defaultValue={formatTimecode(cut.end)}
+                    onBlur={(e) => {
+                      const p = parseTimecode(e.target.value);
+                      if (p === null) return;
+                      const chk = validateCutRange(cut.start, p, totalDuration, normalizedCuts, cut.id);
+                      if (!chk.valid) {
+                        showToast(chk.reason || 'Invalid cut range');
+                        e.target.value = formatTimecode(cut.end);
+                        return;
+                      }
+                      updateProject(
+                        (pr) => ({
+                          ...pr,
+                          cutRanges: (pr.cutRanges ?? []).map((c) =>
+                            c.id === cut.id ? { ...c, end: chk.end } : c
+                          ),
+                        }),
+                        true
+                      );
+                    }}
+                    className="w-24 px-1.5 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[11px] text-white"
+                  />
+                  <span className="font-mono text-[10px] text-rose-300">
+                    (-{(cut.end - cut.start).toFixed(1)}s)
+                  </span>
+                  <button
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setPlayhead(cut.start);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-cyan-200"
+                  >
+                    Jump
+                  </button>
+                  <button
+                    onClick={() =>
+                      updateProject(
+                        (pr) => ({
+                          ...pr,
+                          cutRanges: (pr.cutRanges ?? []).filter((c) => c.id !== cut.id),
+                        }),
+                        true
+                      )
+                    }
+                    title="Delete cut range"
+                    className="text-red-300 hover:text-white"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="text-[11px] text-zinc-500 flex flex-wrap gap-x-4 gap-y-1">
+          <span>Shortcuts: <kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">Space</kbd> Play/Pause</span>
+          <span><kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">← / →</kbd> Frame Step</span>
+          <span><kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">I / O</kbd> Trim Start/End</span>
+          <span><kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">A / B</kbd> Cut Start/End</span>
+          <span><kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">S</kbd> Split</span>
+          <span><kbd className="px-1 py-0.5 rounded bg-white/10 text-zinc-300">Ctrl+Z / Ctrl+Y</kbd> Undo/Redo</span>
         </div>
       </div>
+
+      {/* Confirmation Modal for Reset All Edits */}
+      {confirmResetOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl max-w-md w-full p-5 border border-white/15 space-y-4">
+            <div className="flex items-center gap-2.5 text-amber-300 font-display font-bold text-base">
+              <AlertTriangle className="w-5 h-5" />
+              Reset All Trim &amp; Cut Edits?
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              This restores original full clip bounds, merges split segments back to original, and clears all staged cut ranges. You can still Undo afterwards.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmResetOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleResetAllEdits}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold"
+              >
+                Confirm Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -75,6 +75,7 @@ export const ExportModal: React.FC = () => {
         settings: exportCfg,
         aspectRatio: project.aspectRatio,
         clips: project.clips,
+        cutRanges: project.cutRanges ?? [],
         audioTracks: project.audioTracks,
         activeMaskId: project.activeMaskId,
         maskCustomization: project.maskCustomization,
