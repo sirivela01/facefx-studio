@@ -328,9 +328,16 @@ export const ExportModal: React.FC = () => {
         {/* EXPORT COMPLETE VIEW */}
         {phase === 'complete' && result && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-emerald-300 text-sm font-semibold">
-              <CheckCircle2 className="w-5 h-5" />
-              Export Complete — Ready to Download!
+            <div className="flex items-center justify-between gap-2 text-emerald-300 text-sm font-semibold">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5" />
+                Export Complete — Ready to Download!
+              </span>
+              {result.exportElapsedSec !== undefined && (
+                <span className="text-xs font-mono text-cyan-300 bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-0.5 rounded-full">
+                  Finished in {result.exportElapsedSec.toFixed(1)}s
+                </span>
+              )}
             </div>
 
             {result.note && (

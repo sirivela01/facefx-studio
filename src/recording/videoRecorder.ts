@@ -45,7 +45,7 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
   setTimeout(() => {
     a.remove();
     URL.revokeObjectURL(url);
-  }, 2500);
+  }, 10_000);
 }
 
 export class CompositedVideoRecorder {
