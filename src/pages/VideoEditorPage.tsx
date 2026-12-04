@@ -7,7 +7,6 @@ import {
   Copy,
   Crop,
   Eye,
-  Film,
   FlipHorizontal2,
   Frame,
   Merge,

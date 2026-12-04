@@ -98,28 +98,6 @@ function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
   });
 }
 
-function waitNextVideoFrame(video: HTMLVideoElement, maxMs = 40): Promise<void> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    };
-    const rVfc = (
-      video as HTMLVideoElement & {
-        requestVideoFrameCallback?: (cb: () => void) => number;
-      }
-    ).requestVideoFrameCallback;
-    if (typeof rVfc === 'function') {
-      rVfc.call(video, finish);
-      setTimeout(finish, maxMs);
-    } else {
-      setTimeout(finish, Math.min(12, maxMs));
-    }
-  });
-}
-
 /**
  * Stream-driven continuous clip capture for WebCodecs export:
  * Plays each forward clip continuously ONCE from trimStart to trimEnd using

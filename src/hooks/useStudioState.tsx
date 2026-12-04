@@ -12,7 +12,6 @@ import {
   DEFAULT_VISUAL_EFFECTS,
   EditorOverlay,
   FrameConfig,
-  MaskCustomization,
   NavSection,
   NoiseRemovalConfig,
   StudioProject,

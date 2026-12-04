@@ -3,7 +3,6 @@ import {
   Camera,
   Eye,
   Film,
-  FolderOpen,
   Layers,
   Mic,
   Play,
