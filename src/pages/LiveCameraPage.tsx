@@ -3,11 +3,14 @@ import {
   Camera,
   CameraOff,
   Download,
+  ExternalLink,
   Eye,
   Film,
   FlipHorizontal2,
   Image as ImageIcon,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
   RefreshCw,
@@ -51,6 +54,7 @@ import {
   renderFilterOverlays,
 } from '@/filters/filterPresets';
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
+import { NavSection } from '@/types/studio';
 
 const RESOLUTION_MAP = {
   '480p': { width: 854, height: 480 },
@@ -58,8 +62,25 @@ const RESOLUTION_MAP = {
   '1080p': { width: 1920, height: 1080 },
 };
 
-export const LiveCameraPage: React.FC = () => {
+interface LiveCameraPageProps {
+  isActiveView?: boolean;
+  currentNav?: NavSection;
+}
+
+export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
+  isActiveView = true,
+  currentNav = 'camera',
+}) => {
   const { project, updateProject, addRecordedClip, setNav, settings, showToast } = useStudio();
+
+  const [hasActivatedCameraTab, setHasActivatedCameraTab] = useState(isActiveView);
+  const [pipCollapsed, setPipCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (isActiveView) {
+      setHasActivatedCameraTab(true);
+    }
+  }, [isActiveView]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -507,150 +528,167 @@ export const LiveCameraPage: React.FC = () => {
     return `${m}:${s}`;
   };
 
+  const showFloatingPip =
+    !isActiveView &&
+    (cameraActive || cameraLoading || (hasActivatedCameraTab && currentNav !== 'backgrounds'));
+
   return (
-    <div className="max-w-7xl mx-auto p-3 sm:p-5 lg:p-6 space-y-5">
+    <div className={isActiveView ? 'max-w-7xl mx-auto p-3 sm:p-5 lg:p-6 space-y-5' : ''}>
       {/* Top Camera Control Strip */}
-      <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {!cameraActive ? (
+      {isActiveView ? (
+        <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {!cameraActive ? (
+              <button
+                onClick={() => handleStartCamera()}
+                disabled={cameraLoading}
+                className="px-5 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shadow-neon disabled:opacity-60"
+              >
+                <Camera className="w-4 h-4" />
+                {cameraLoading ? 'Starting Camera...' : 'Start Camera'}
+              </button>
+            ) : (
+              <button
+                onClick={stopCamera}
+                className="px-4 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-sm font-semibold flex items-center gap-2"
+              >
+                <CameraOff className="w-4 h-4" />
+                Stop Camera
+              </button>
+            )}
+
             <button
-              onClick={() => handleStartCamera()}
-              disabled={cameraLoading}
-              className="px-5 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shadow-neon disabled:opacity-60"
+              onClick={handleSwitchFacing}
+              title="Switch Front / Rear Camera"
+              className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs sm:text-sm font-medium flex items-center gap-1.5"
             >
-              <Camera className="w-4 h-4" />
-              {cameraLoading ? 'Starting Camera...' : 'Start Camera'}
+              <SwitchCamera className="w-4 h-4 text-cyan-400" />
+              <span className="hidden sm:inline">{facingMode === 'user' ? 'Front' : 'Rear'}</span>
             </button>
-          ) : (
+
             <button
-              onClick={stopCamera}
-              className="px-4 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-sm font-semibold flex items-center gap-2"
+              onClick={() => setMirrored((m) => !m)}
+              title="Toggle Mirror Mode"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                mirrored
+                  ? 'bg-violet-500/20 border-violet-400/40 text-violet-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
             >
-              <CameraOff className="w-4 h-4" />
-              Stop Camera
+              <FlipHorizontal2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Mirror</span>
             </button>
-          )}
 
-          <button
-            onClick={handleSwitchFacing}
-            title="Switch Front / Rear Camera"
-            className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs sm:text-sm font-medium flex items-center gap-1.5"
-          >
-            <SwitchCamera className="w-4 h-4 text-cyan-400" />
-            <span className="hidden sm:inline">{facingMode === 'user' ? 'Front' : 'Rear'}</span>
-          </button>
-
-          <button
-            onClick={() => setMirrored((m) => !m)}
-            title="Toggle Mirror Mode"
-            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-              mirrored
-                ? 'bg-violet-500/20 border-violet-400/40 text-violet-200'
-                : 'bg-white/5 border-white/10 text-zinc-300'
-            }`}
-          >
-            <FlipHorizontal2 className="w-4 h-4" />
-            <span className="hidden sm:inline">Mirror</span>
-          </button>
-
-          <button
-            onClick={() => setShowCustomize((s) => !s)}
-            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-              showCustomize
-                ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
-                : 'bg-white/5 border-white/10 text-zinc-300'
-            }`}
-          >
-            <Sliders className="w-4 h-4" />
-            <span className="hidden sm:inline">Customize Mask</span>
-          </button>
-
-          <button
-            onClick={() => setShowBgStudio((b) => !b)}
-            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-              showBgStudio || project.backgroundConfig?.enabled
-                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                : 'bg-white/5 border-white/10 text-zinc-300'
-            }`}
-          >
-            <ImageIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">Virtual BG</span>
-          </button>
-
-          <button
-            onClick={() => setShowTelemetry((t) => !t)}
-            className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-              showTelemetry
-                ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
-                : 'bg-white/5 border-white/10 text-zinc-400'
-            }`}
-          >
-            <Eye className="w-4 h-4" />
-            <span className="hidden md:inline">Eye Sync HUD</span>
-          </button>
-        </div>
-
-        {/* Camera & Mic & Quality Selectors */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {devices.cameras.length > 0 && (
-            <select
-              value={selectedCameraId}
-              onChange={(e) => {
-                setSelectedCameraId(e.target.value);
-                if (cameraActive) handleStartCamera(facingMode, e.target.value);
-              }}
-              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[160px]"
+            <button
+              onClick={() => setShowCustomize((s) => !s)}
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showCustomize
+                  ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
             >
-              <option value="" className="bg-zinc-900">Default Camera</option>
-              {devices.cameras.map((c, idx) => (
-                <option key={c.deviceId} value={c.deviceId} className="bg-zinc-900">
-                  {c.label || `Camera ${idx + 1}`}
-                </option>
-              ))}
-            </select>
-          )}
+              <Sliders className="w-4 h-4" />
+              <span className="hidden sm:inline">Customize Mask</span>
+            </button>
 
-          {devices.microphones.length > 0 && (
-            <select
-              value={selectedMicId}
-              onChange={(e) => setSelectedMicId(e.target.value)}
-              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[150px]"
+            <button
+              onClick={() => setShowBgStudio((b) => !b)}
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showBgStudio || project.backgroundConfig?.enabled
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
             >
-              <option value="" className="bg-zinc-900">Default Mic</option>
-              {devices.microphones.map((m, idx) => (
-                <option key={m.deviceId} value={m.deviceId} className="bg-zinc-900">
-                  {m.label || `Mic ${idx + 1}`}
-                </option>
-              ))}
+              <ImageIcon className="w-4 h-4" />
+              <span className="hidden sm:inline">Virtual BG</span>
+            </button>
+
+            <button
+              onClick={() => setShowTelemetry((t) => !t)}
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showTelemetry
+                  ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+                  : 'bg-white/5 border-white/10 text-zinc-400'
+              }`}
+            >
+              <Eye className="w-4 h-4" />
+              <span className="hidden md:inline">Eye Sync HUD</span>
+            </button>
+          </div>
+
+          {/* Camera & Mic & Quality Selectors */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {devices.cameras.length > 0 && (
+              <select
+                value={selectedCameraId}
+                onChange={(e) => {
+                  setSelectedCameraId(e.target.value);
+                  if (cameraActive) handleStartCamera(facingMode, e.target.value);
+                }}
+                className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[160px]"
+              >
+                <option value="" className="bg-zinc-900">Default Camera</option>
+                {devices.cameras.map((c, idx) => (
+                  <option key={c.deviceId} value={c.deviceId} className="bg-zinc-900">
+                    {c.label || `Camera ${idx + 1}`}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {devices.microphones.length > 0 && (
+              <select
+                value={selectedMicId}
+                onChange={(e) => setSelectedMicId(e.target.value)}
+                className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[150px]"
+              >
+                <option value="" className="bg-zinc-900">Default Mic</option>
+                {devices.microphones.map((m, idx) => (
+                  <option key={m.deviceId} value={m.deviceId} className="bg-zinc-900">
+                    {m.label || `Mic ${idx + 1}`}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={recResolution}
+              onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p')}
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
+            >
+              <option value="480p" className="bg-zinc-900">480p</option>
+              <option value="720p" className="bg-zinc-900">720p HD</option>
+              <option value="1080p" className="bg-zinc-900">1080p FHD</option>
             </select>
-          )}
 
-          <select
-            value={recResolution}
-            onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p')}
-            className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
-          >
-            <option value="480p" className="bg-zinc-900">480p</option>
-            <option value="720p" className="bg-zinc-900">720p HD</option>
-            <option value="1080p" className="bg-zinc-900">1080p FHD</option>
-          </select>
-
-          <select
-            value={recFps}
-            onChange={(e) => setRecFps(Number(e.target.value) as 24 | 30 | 60)}
-            className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
-          >
-            <option value={24} className="bg-zinc-900">24 FPS</option>
-            <option value={30} className="bg-zinc-900">30 FPS</option>
-            <option value={60} className="bg-zinc-900">60 FPS</option>
-          </select>
+            <select
+              value={recFps}
+              onChange={(e) => setRecFps(Number(e.target.value) as 24 | 30 | 60)}
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
+            >
+              <option value={24} className="bg-zinc-900">24 FPS</option>
+              <option value={30} className="bg-zinc-900">30 FPS</option>
+              <option value={60} className="bg-zinc-900">60 FPS</option>
+            </select>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Main Camera Viewport + Optional Customization / Recording Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className={`${showCustomize || lastRecording ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4`}>
-          <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] aspect-video flex items-center justify-center shadow-2xl">
+      <div className={isActiveView ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : ''}>
+        <div className={isActiveView ? `${showCustomize || lastRecording ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4` : ''}>
+          <div
+            data-testid="live-camera-viewport"
+            className={
+              isActiveView
+                ? 'relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] aspect-video flex items-center justify-center shadow-2xl'
+                : showFloatingPip
+                  ? `fixed bottom-20 lg:bottom-5 right-4 z-50 w-72 sm:w-80 rounded-2xl overflow-hidden border border-cyan-400/40 bg-[#05050a] shadow-2xl shadow-black/80 flex items-center justify-center transition-all ${
+                      pipCollapsed ? 'h-11' : 'aspect-video'
+                    }`
+                  : 'hidden'
+            }
+          >
             {/* Keep video element actively decoded at full aspect bounds (never 2x2 or opacity 0.001) */}
             <video
               ref={videoRef}
@@ -670,7 +708,70 @@ export const LiveCameraPage: React.FC = () => {
               className={`relative z-10 w-full h-full object-contain ${cameraActive ? 'block' : 'hidden'}`}
             />
 
-            {!cameraActive && (
+            {/* Persistent Floating Dock Controls when browsing AI Masks or other tabs */}
+            {showFloatingPip && (
+              <div className="absolute top-0 left-0 right-0 z-30 h-11 px-2.5 bg-gradient-to-b from-black/85 via-black/65 to-transparent flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      cameraActive
+                        ? cameraStreamState === 'active'
+                          ? 'bg-emerald-400'
+                          : 'bg-red-400'
+                        : cameraStreamState === 'starting'
+                          ? 'bg-amber-400'
+                          : 'bg-zinc-500'
+                    }`}
+                  />
+                  <span className="text-[11px] font-semibold text-white truncate">
+                    {cameraActive
+                      ? recState !== 'idle'
+                        ? `REC ${formatTimer(recElapsed)}`
+                        : 'Live Camera'
+                      : cameraLoading
+                        ? 'Starting...'
+                        : 'Camera Off'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {!cameraActive && !cameraLoading && (
+                    <button
+                      onClick={() => handleStartCamera()}
+                      title="Start Live Camera"
+                      className="px-2 py-1 rounded-lg neon-gradient-btn text-white text-[10px] font-semibold flex items-center gap-1"
+                    >
+                      <Camera className="w-3 h-3" /> Start
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setPipCollapsed((c) => !c)}
+                    title={pipCollapsed ? 'Show Camera Preview' : 'Minimize Preview'}
+                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 transition"
+                  >
+                    {pipCollapsed ? <Maximize2 className="w-3 h-3" /> : <Minimize2 className="w-3 h-3" />}
+                  </button>
+                  <button
+                    onClick={() => setNav('camera')}
+                    title="Open Full Live Camera"
+                    className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-200 text-[10px] font-semibold flex items-center gap-1 transition"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Full
+                  </button>
+                  {cameraActive && (
+                    <button
+                      onClick={stopCamera}
+                      title="Stop Camera"
+                      className="p-1.5 rounded-lg bg-red-500/25 hover:bg-red-500/40 text-red-200 transition"
+                    >
+                      <CameraOff className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!cameraActive && isActiveView && (
               <div className="relative z-20 text-center p-8 max-w-md space-y-4">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-zinc-300">
                   <span
@@ -708,8 +809,22 @@ export const LiveCameraPage: React.FC = () => {
               </div>
             )}
 
+            {!cameraActive && showFloatingPip && !pipCollapsed && (
+              <div className="relative z-20 text-center px-4 pt-9 pb-3 space-y-2">
+                <p className="text-xs text-zinc-400">Live camera stays visible as you switch tabs.</p>
+                <button
+                  onClick={() => handleStartCamera()}
+                  disabled={cameraLoading}
+                  className="px-4 py-1.5 rounded-xl neon-gradient-btn text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-neon"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  {cameraLoading ? 'Starting...' : 'Start Camera'}
+                </button>
+              </div>
+            )}
+
             {/* Status & Recording Pill */}
-            {cameraActive && (
+            {cameraActive && isActiveView && (
               <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
                 <div className="flex flex-wrap items-center gap-2">
                   <div
@@ -756,7 +871,7 @@ export const LiveCameraPage: React.FC = () => {
             )}
 
             {/* Live Eye Synchronization Telemetry HUD */}
-            {cameraActive && showTelemetry && telemetry.faceState && (
+            {cameraActive && isActiveView && showTelemetry && telemetry.faceState && (
               <div className="absolute bottom-3.5 left-3.5 z-20 p-3 rounded-2xl bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono space-y-1.5 max-w-[260px] pointer-events-none">
                 <div className="text-cyan-300 font-semibold flex items-center gap-1.5">
                   <Eye className="w-3.5 h-3.5" />
@@ -786,7 +901,8 @@ export const LiveCameraPage: React.FC = () => {
           </div>
 
           {/* Camera Capture & Recording Action Bar */}
-          <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-4">
+          {isActiveView && (
+            <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-4">
             {/* Zoom Slider */}
             <div className="flex items-center gap-2.5 min-w-[180px]">
               <ZoomIn className="w-4 h-4 text-zinc-400" />
@@ -842,10 +958,11 @@ export const LiveCameraPage: React.FC = () => {
               )}
             </div>
           </div>
+          )}
         </div>
 
         {/* Right Side Panel: Mask Customization or Recorded Video Preview */}
-        {(showCustomize || lastRecording) && (
+        {isActiveView && (showCustomize || lastRecording) && (
           <div className="lg:col-span-4 space-y-4">
             {lastRecording && (
               <div className="glass-panel rounded-2xl p-4 space-y-3 border border-emerald-500/30">
@@ -900,6 +1017,7 @@ export const LiveCameraPage: React.FC = () => {
       </div>
 
       {/* Active AR Mask Selector */}
+      {isActiveView && (
       <div className="glass-panel rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -946,9 +1064,10 @@ export const LiveCameraPage: React.FC = () => {
           })}
         </div>
       </div>
+      )}
 
       {/* Inline AI Virtual Background Studio Drawer */}
-      {showBgStudio && (
+      {isActiveView && showBgStudio && (
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
             <span className="text-sm font-display font-bold text-white flex items-center gap-2">

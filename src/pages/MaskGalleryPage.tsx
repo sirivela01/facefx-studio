@@ -14,11 +14,10 @@ export const MaskGalleryPage: React.FC = () => {
 
   const filtered = MASK_CATALOG.filter((m) => category === 'all' || m.category === category);
 
-  const handleApplyAndLaunchCamera = (target: MaskDefinition) => {
+  const handleApplyMask = (target: MaskDefinition) => {
     updateProject((p) => ({ ...p, activeMaskId: target.id }));
     setPreviewMask(null);
-    setNav('camera');
-    showToast(`Applied ${target.name} — click Start Camera to try it live!`);
+    showToast(`Applied ${target.name} to Live Camera`);
   };
 
   return (
@@ -129,7 +128,7 @@ export const MaskGalleryPage: React.FC = () => {
                 </button>
 
                 <button
-                  onClick={() => handleApplyAndLaunchCamera(mask)}
+                  onClick={() => handleApplyMask(mask)}
                   className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
                     isApplied
                       ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300'
@@ -162,7 +161,7 @@ export const MaskGalleryPage: React.FC = () => {
       <MaskPreviewModal
         mask={previewMask}
         onClose={() => setPreviewMask(null)}
-        onApply={handleApplyAndLaunchCamera}
+        onApply={handleApplyMask}
       />
     </div>
   );

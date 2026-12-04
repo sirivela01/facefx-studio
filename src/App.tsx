@@ -36,16 +36,24 @@ const ActiveWorkspace: React.FC = () => {
   const { nav } = useStudio();
 
   return (
-    <Suspense fallback={<PageLoader />}>
-      {nav === 'home' && <HomeDashboard />}
-      {nav === 'camera' && <LiveCameraPage />}
-      {nav === 'masks' && <MaskGalleryPage />}
-      {nav === 'backgrounds' && <BackgroundStudioPage />}
-      {nav === 'editor' && <VideoEditorPage />}
-      {nav === 'audio' && <AudioStudioPage />}
-      {nav === 'projects' && <ProjectsPage />}
-      {nav === 'settings' && <SettingsPage />}
-    </Suspense>
+    <>
+      {/* Keep LiveCameraPage mounted in its own Suspense boundary so switching to AI Masks or any other tab never unmounts the live camera */}
+      <Suspense fallback={nav === 'camera' ? <PageLoader /> : null}>
+        <LiveCameraPage isActiveView={nav === 'camera'} currentNav={nav} />
+      </Suspense>
+
+      {nav !== 'camera' && (
+        <Suspense fallback={<PageLoader />}>
+          {nav === 'home' && <HomeDashboard />}
+          {nav === 'masks' && <MaskGalleryPage />}
+          {nav === 'backgrounds' && <BackgroundStudioPage />}
+          {nav === 'editor' && <VideoEditorPage />}
+          {nav === 'audio' && <AudioStudioPage />}
+          {nav === 'projects' && <ProjectsPage />}
+          {nav === 'settings' && <SettingsPage />}
+        </Suspense>
+      )}
+    </>
   );
 };
 
