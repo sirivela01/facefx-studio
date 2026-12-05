@@ -86,8 +86,18 @@ export class ExpressionSmoother {
       roll: raw.roll,
     };
 
-    // Pose & position smoothing (responsive yet jitter-free)
-    const poseAlpha = 0.45;
+    // Velocity-adaptive pose smoothing: rock-steady when still, instant lock on fast turns/zoom
+    const posDelta = Math.hypot(rawEyeMidX - prev.eyeMidX, rawEyeMidY - prev.eyeMidY);
+    const rotDelta = Math.max(
+      Math.abs(raw.yaw - prev.yaw),
+      Math.abs(raw.pitch - prev.pitch),
+      Math.abs(raw.roll - prev.roll)
+    );
+    const scaleDelta = Math.abs(raw.faceScale - prev.faceScale);
+    const motionFactor = clamp(Math.max(posDelta * 18, rotDelta * 3.2), 0, 1);
+    const poseAlpha = lerp(0.32, 0.86, motionFactor);
+    const scaleAlpha = lerp(0.26, 0.78, clamp(scaleDelta * 22, 0, 1));
+
     const exprAlpha = 0.68;
     const eyeAlpha = 0.84; // snappy blink response on fast natural blinks
 
@@ -113,9 +123,9 @@ export class ExpressionSmoother {
       centerY: lerp(prev.centerY, raw.centerY, poseAlpha),
       eyeMidX: lerp(prev.eyeMidX, rawEyeMidX, poseAlpha),
       eyeMidY: lerp(prev.eyeMidY, rawEyeMidY, poseAlpha),
-      eyeSpanX: lerp(prev.eyeSpanX, rawEyeSpanX, 0.38),
-      eyeSpanY: lerp(prev.eyeSpanY, rawEyeSpanY, 0.38),
-      faceScale: lerp(prev.faceScale, raw.faceScale, 0.35),
+      eyeSpanX: lerp(prev.eyeSpanX, rawEyeSpanX, scaleAlpha),
+      eyeSpanY: lerp(prev.eyeSpanY, rawEyeSpanY, scaleAlpha),
+      faceScale: lerp(prev.faceScale, raw.faceScale, scaleAlpha),
       pitch: lerp(prev.pitch, raw.pitch, poseAlpha),
       yaw: lerp(prev.yaw, raw.yaw, poseAlpha),
       roll: lerp(prev.roll, raw.roll, poseAlpha),

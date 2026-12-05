@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Maximize2,
   Minimize2,
+  Palette,
   Pause,
   Play,
   RotateCcw,
@@ -25,7 +26,7 @@ import {
 import { useStudio } from '@/hooks/useStudioState';
 import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
-import { DEFAULT_VIRTUAL_BACKGROUND } from '@/types/studio';
+import { AspectRatio, ColorAdjustments, DEFAULT_COLOR_ADJUSTMENTS, DEFAULT_VIRTUAL_BACKGROUND } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import {
@@ -47,12 +48,14 @@ import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expres
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
 import {
+  FILTER_PRESETS,
   buildFilterCssString,
   getFilterPresetById,
   mergeAdjustments,
   renderFilterOverlays,
 } from '@/filters/filterPresets';
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
+import { getCanvasDimensionsForAspect } from '@/video-editor/timelineUtils';
 import { cleanupClipResources } from '@/storage/indexedDb';
 import { NavSection } from '@/types/studio';
 
@@ -60,6 +63,21 @@ const RESOLUTION_MAP = {
   '480p': { width: 854, height: 480 },
   '720p': { width: 1280, height: 720 },
   '1080p': { width: 1920, height: 1080 },
+  '4k': { width: 3840, height: 2160 },
+};
+
+const REC_ASPECT_RATIOS: { id: AspectRatio; label: string }[] = [
+  { id: '16:9', label: '16:9' },
+  { id: '9:16', label: '9:16 Reels' },
+  { id: '1:1', label: '1:1' },
+  { id: '4:5', label: '4:5' },
+];
+
+const REC_BITRATE_MAP: Record<'480p' | '720p' | '1080p' | '4k', number> = {
+  '480p': 4_500_000,
+  '720p': 8_000_000,
+  '1080p': 10_000_000,
+  '4k': 16_000_000,
 };
 
 interface LiveCameraPageProps {
@@ -110,7 +128,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [mirrored, setMirrored] = useState<boolean>(settings.mirrorCameraDefault);
   const [zoom, setZoom] = useState<number>(1);
 
-  const [recResolution, setRecResolution] = useState<'480p' | '720p' | '1080p'>(settings.defaultResolution);
+  const [recResolution, setRecResolution] = useState<'480p' | '720p' | '1080p' | '4k'>(settings.defaultResolution);
   const [recFps, setRecFps] = useState<24 | 30 | 60>(settings.defaultFps);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState<number>(0);
@@ -120,6 +138,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   const [showCustomize, setShowCustomize] = useState(false);
   const [showBgStudio, setShowBgStudio] = useState(false);
+  const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [telemetry, setTelemetry] = useState<{
     faces: number;
@@ -135,6 +154,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   zoomRef.current = zoom;
   const recStateRef = useRef(recState);
   recStateRef.current = recState;
+  const recResolutionRef = useRef(recResolution);
+  recResolutionRef.current = recResolution;
 
   const stopCamera = useCallback(() => {
     loopTokenRef.current += 1;
@@ -205,10 +226,12 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           const rawW = video.videoWidth;
           const rawH = video.videoHeight;
           if (rawW > 0 && rawH > 0) {
+            const curProj = projectRef.current;
+            const targetDims = getCanvasDimensionsForAspect(curProj.aspectRatio, recResolutionRef.current);
             // Lock canvas resolution during recording so captureStream never resets frames
             const isRecording = recStateRef.current !== 'idle';
-            const w = isRecording && canvas.width > 0 ? canvas.width : rawW;
-            const h = isRecording && canvas.height > 0 ? canvas.height : rawH;
+            const w = isRecording && canvas.width > 0 ? canvas.width : targetDims.width;
+            const h = isRecording && canvas.height > 0 ? canvas.height : targetDims.height;
 
             const resKey = `${w}x${h}`;
             if (resKey !== lastReportedResKey) {
@@ -216,7 +239,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               setStreamResolution({ width: w, height: h });
             }
 
-            // Capture current frame if valid, or preserve last valid frame on transient glitches
+            // Capture cover-cropped frame matching output aspect (16:9, 9:16, 1:1, 4:5)
             const stabilizedVideo = frameStabilizerRef.current.captureVideoFrame(video, w, h);
             const surface = stabilizedVideo
               ? frameStabilizerRef.current.getCompositeSurface(w, h)
@@ -224,7 +247,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
             if (stabilizedVideo && surface) {
               const { ctx } = surface;
-              const curProj = projectRef.current;
               const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
               const isMirrored = mirroredRef.current;
               const curZoom = zoomRef.current;
@@ -236,31 +258,32 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 void selfieSegmentationService.init();
               }
 
-              // 1. Interleaved AI Scheduler: run against stabilized offscreen canvas so WebGL/video never conflict
+              // 1. Synchronized AI Pipeline: detect face first so segmentation anchors onto real person
               const needSeg = curBg.enabled && curBg.mode !== 'none';
-              const needFace = Boolean(curProj.activeMaskId);
-              if (now - lastDetectMs >= 20) {
+              const needFace = Boolean(curProj.activeMaskId) || needSeg;
+              if (needFace && now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45)) {
                 lastDetectMs = now;
-                const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
-                if (runSegThisTick) {
-                  cachedSegMask = selfieSegmentationService.segmentFrame(stabilizedVideo, now, curBg.edgeFeather);
-                } else if (!needSeg) {
-                  cachedSegMask = null;
+                const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
+                lastRawCount = rawFaces.length;
+                if (rawFaces.length > 0) {
+                  cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+                } else {
+                  const held = smootherRef.current.getWithOcclusionHold(0, now);
+                  cachedFaces = held ? [held] : [];
                 }
-
-                if (!runSegThisTick && needFace) {
-                  const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
-                  lastRawCount = rawFaces.length;
-                  if (rawFaces.length > 0) {
-                    cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
-                  } else {
-                    const held = smootherRef.current.getWithOcclusionHold(0, now);
-                    cachedFaces = held ? [held] : [];
-                  }
-                } else if (!needFace) {
-                  cachedFaces = [];
-                  lastRawCount = 0;
-                }
+              } else if (!needFace) {
+                cachedFaces = [];
+                lastRawCount = 0;
+              }
+              if (needSeg) {
+                cachedSegMask = selfieSegmentationService.segmentFrame(
+                  stabilizedVideo,
+                  now,
+                  curBg.edgeFeather,
+                  cachedFaces
+                );
+              } else {
+                cachedSegMask = null;
               }
 
               // 2. Apply active filter CSS + Virtual Background Segmentation or stabilized Camera draw
@@ -462,7 +485,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setLastRecordedClipId(null);
     setSavedToProject(false);
     try {
-      recorderRef.current.start(canvas, streamRef.current, recFps, 10_000_000);
+      recorderRef.current.start(canvas, streamRef.current, recFps, REC_BITRATE_MAP[recResolution]);
       setRecState('recording');
       setRecElapsed(0);
       showToast('Recording started with applied mask & effects');
@@ -640,6 +663,18 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              onClick={() => setShowEffects((e) => !e)}
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showEffects || project.activeFilterId
+                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Palette className="w-4 h-4" />
+              <span className="hidden sm:inline">Color &amp; FX</span>
+            </button>
+
+            <button
               onClick={() => setShowTelemetry((t) => !t)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showTelemetry
@@ -688,13 +723,29 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
 
             <select
+              value={project.aspectRatio}
+              disabled={recState !== 'idle'}
+              onChange={(e) => updateProject((p) => ({ ...p, aspectRatio: e.target.value as AspectRatio }))}
+              title="Output Video Format (Landscape / Reels 9:16 / Square)"
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none disabled:opacity-50"
+            >
+              {REC_ASPECT_RATIOS.map((ar) => (
+                <option key={ar.id} value={ar.id} className="bg-zinc-900">
+                  {ar.label}
+                </option>
+              ))}
+            </select>
+
+            <select
               value={recResolution}
-              onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p')}
-              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none"
+              disabled={recState !== 'idle'}
+              onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p' | '4k')}
+              className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none disabled:opacity-50"
             >
               <option value="480p" className="bg-zinc-900">480p</option>
               <option value="720p" className="bg-zinc-900">720p HD</option>
               <option value="1080p" className="bg-zinc-900">1080p FHD</option>
+              <option value="4k" className="bg-zinc-900">4K UHD</option>
             </select>
 
             <select
@@ -717,7 +768,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             data-testid="live-camera-viewport"
             className={
               isActiveView
-                ? 'relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] aspect-video flex items-center justify-center shadow-2xl'
+                ? `relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] flex items-center justify-center shadow-2xl mx-auto ${
+                    project.aspectRatio === '9:16'
+                      ? 'aspect-[9/16] max-h-[70vh] max-w-[410px] w-full'
+                      : project.aspectRatio === '1:1'
+                        ? 'aspect-square max-h-[68vh] max-w-[540px] w-full'
+                        : project.aspectRatio === '4:5'
+                          ? 'aspect-[4/5] max-h-[68vh] max-w-[460px] w-full'
+                          : 'aspect-video w-full'
+                  }`
                 : showFloatingPip
                   ? `fixed bottom-20 lg:bottom-5 right-4 z-50 w-72 sm:w-80 rounded-2xl overflow-hidden border border-cyan-400/40 bg-[#05050a] shadow-2xl shadow-black/80 flex items-center justify-center transition-all ${
                       pipCollapsed ? 'h-11' : 'aspect-video'
@@ -1149,6 +1208,99 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             config={project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND}
             onChange={(next) => updateProject((p) => ({ ...p, backgroundConfig: next }))}
           />
+        </div>
+      )}
+
+      {/* Inline Live Color & Cinematic Effects Drawer */}
+      {isActiveView && showEffects && (
+        <div className="glass-panel rounded-2xl p-4 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-display font-bold text-white flex items-center gap-2">
+              <Palette className="w-4 h-4 text-amber-400" />
+              Live Color Grading &amp; Video Effects
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() =>
+                  updateProject((p) => ({
+                    ...p,
+                    activeFilterId: null,
+                    colorAdjustments: { ...DEFAULT_COLOR_ADJUSTMENTS },
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
+              >
+                Reset FX
+              </button>
+              <button
+                onClick={() => setShowEffects(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                Hide Panel
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              onClick={() => updateProject((p) => ({ ...p, activeFilterId: null }))}
+              className={`shrink-0 px-3 py-1.5 rounded-xl border font-semibold transition ${
+                !project.activeFilterId
+                  ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                  : 'border-white/10 bg-white/5 text-zinc-300'
+              }`}
+            >
+              No Filter
+            </button>
+            {FILTER_PRESETS.slice(0, 14).map((f) => (
+              <button
+                key={f.id}
+                onClick={() => updateProject((p) => ({ ...p, activeFilterId: f.id }))}
+                className={`shrink-0 px-3 py-1.5 rounded-xl border font-medium flex items-center gap-1.5 transition ${
+                  project.activeFilterId === f.id
+                    ? 'border-amber-400 bg-amber-500/20 text-white'
+                    : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
+                }`}
+              >
+                <span className="w-3 h-3 rounded-full" style={{ background: f.previewGradient }} />
+                {f.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            {(
+              [
+                ['brightness', 'Brightness', -100, 100],
+                ['contrast', 'Contrast', -100, 100],
+                ['saturation', 'Saturation', -100, 100],
+                ['exposure', 'Exposure', -100, 100],
+                ['temperature', 'Warm / Cool', -100, 100],
+                ['vignette', 'Vignette', 0, 100],
+                ['blur', 'Camera Blur', 0, 20],
+              ] as [keyof ColorAdjustments, string, number, number][]
+            ).map(([key, label, min, max]) => (
+              <label key={key} className="space-y-1 bg-white/5 p-2 rounded-xl border border-white/10">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-zinc-300">{label}</span>
+                  <span className="font-mono text-cyan-300">{project.colorAdjustments[key]}</span>
+                </div>
+                <input
+                  type="range"
+                  min={min}
+                  max={max}
+                  value={project.colorAdjustments[key]}
+                  onChange={(e) =>
+                    updateProject((p) => ({
+                      ...p,
+                      colorAdjustments: { ...p.colorAdjustments, [key]: Number(e.target.value) },
+                    }))
+                  }
+                  className="w-full h-1"
+                />
+              </label>
+            ))}
+          </div>
         </div>
       )}
     </div>

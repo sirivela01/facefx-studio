@@ -239,7 +239,7 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
               }`}
             >
               <Palette className="w-3.5 h-3.5 text-pink-400" />
-              <span>Custom Color</span>
+              <span>Solid / Custom</span>
               <input
                 type="color"
                 value={config.customColor}
@@ -255,6 +255,42 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
                 className="w-5 h-5 rounded bg-transparent border-0 cursor-pointer"
               />
             </label>
+
+            <div className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-white/5 border border-white/10" title="Quick Solid Background Colors">
+              {[
+                { label: 'White', color: '#ffffff' },
+                { label: 'Black', color: '#050507' },
+                { label: 'Red', color: '#dc2626' },
+                { label: 'Blue', color: '#1d4ed8' },
+                { label: 'Purple', color: '#7c3aed' },
+                { label: 'Green', color: '#16a34a' },
+              ].map((sw) => {
+                const active =
+                  config.enabled &&
+                  config.mode === 'custom-color' &&
+                  config.customColor.toLowerCase() === sw.color;
+                return (
+                  <button
+                    key={sw.color}
+                    type="button"
+                    title={`Solid ${sw.label}`}
+                    onClick={() =>
+                      onChange({
+                        ...config,
+                        enabled: true,
+                        mode: 'custom-color',
+                        presetId: null,
+                        customColor: sw.color,
+                      })
+                    }
+                    className={`w-5 h-5 rounded-full border transition ${
+                      active ? 'ring-2 ring-cyan-400 border-white scale-110' : 'border-white/25 hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: sw.color }}
+                  />
+                );
+              })}
+            </div>
 
             <button
               onClick={() => uploadInputRef.current?.click()}

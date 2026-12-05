@@ -96,7 +96,26 @@ export class CanvasFrameStabilizer {
 
       if (this.rawCtx) {
         try {
-          this.rawCtx.drawImage(video, 0, 0, targetW, targetH);
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const srcAspect = vw / Math.max(1, vh);
+          const dstAspect = targetW / Math.max(1, targetH);
+          if (Math.abs(srcAspect - dstAspect) > 0.02) {
+            let sx = 0;
+            let sy = 0;
+            let sw = vw;
+            let sh = vh;
+            if (srcAspect > dstAspect) {
+              sw = Math.round(vh * dstAspect);
+              sx = Math.round((vw - sw) / 2);
+            } else {
+              sh = Math.round(vw / dstAspect);
+              sy = Math.round((vh - sh) / 2);
+            }
+            this.rawCtx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+          } else {
+            this.rawCtx.drawImage(video, 0, 0, targetW, targetH);
+          }
           const blank = this.hasValid && this.isBlankFrame(this.rawCanvas);
           if (!blank) {
             const validPair = this.ensureSize(this.validCanvas, this.validCtx, targetW, targetH);

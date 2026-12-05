@@ -33,7 +33,7 @@ export class VirtualBackgroundCompositor {
   /**
    * Renders the virtual background (solid, preset, custom image, or portrait blur)
    * and composites the segmented foreground person cleanly on top.
-   * Returns true if virtual background was rendered; false if caller should draw raw camera.
+   * Never leaks raw unprocessed webcam room pixels when a replacement background is enabled.
    */
   render(
     targetCtx: CanvasRenderingContext2D,
@@ -50,26 +50,31 @@ export class VirtualBackgroundCompositor {
       return false;
     }
 
-    // If segmentation isn't ready yet, gracefully fall back to normal video
-    if (!segMask) {
-      return false;
+    // For Portrait Blur specifically, keep original blurred camera fallback while model initializes
+    if (config.mode === 'blur' && !segMask) {
+      targetCtx.save();
+      const blurPx = Math.max(8, config.blur || 14);
+      targetCtx.filter = [cameraCssFilter !== 'none' ? cameraCssFilter : '', `blur(${blurPx}px)`]
+        .filter(Boolean)
+        .join(' ');
+      targetCtx.translate(width / 2, height / 2);
+      targetCtx.scale((mirrored ? -cameraZoom : cameraZoom) * 1.06, cameraZoom * 1.06);
+      targetCtx.drawImage(source, -width / 2, -height / 2, width, height);
+      targetCtx.restore();
+      return true;
     }
 
-    // If custom image is still loading or preset unresolved, do NOT paint black; fall back to normal video
-    if (config.mode === 'custom-image') {
-      if (!config.customImageUrl || !getLoadedCustomImage(config.customImageUrl)) {
-        return false;
-      }
-    } else if (config.mode === 'preset') {
-      if (!config.presetId || !getBackgroundPresetById(config.presetId)) {
-        return false;
-      }
-    }
+    // Never expose raw bedroom/room pixels when background replacement is active:
+    // Always paint an opaque canvas base + the chosen background first.
+    targetCtx.save();
+    targetCtx.fillStyle = '#05050a';
+    targetCtx.fillRect(0, 0, width, height);
+    targetCtx.restore();
 
     const intensity = Math.max(0, Math.min(1, config.intensity / 100));
 
-    // 1. Draw base original camera frame first when intensity < 100% or in blur mode
-    if (intensity < 0.99 || config.mode === 'blur') {
+    // 1. Draw base camera frame only in Portrait Blur mode (or explicitly lowered intensity < 100%)
+    if (config.mode === 'blur' || intensity < 0.99) {
       targetCtx.save();
       const blurPx = config.mode === 'blur' ? Math.max(8, config.blur || 14) : 0;
       const bgFilterParts = [
@@ -80,7 +85,6 @@ export class VirtualBackgroundCompositor {
       ].filter(Boolean);
       targetCtx.filter = bgFilterParts.length > 0 ? bgFilterParts.join(' ') : 'none';
       targetCtx.translate(width / 2, height / 2);
-      // Slight 1.06x bleed when blurred prevents dark blur vignette edges
       const bleed = blurPx > 0 ? 1.06 : 1.0;
       targetCtx.scale((mirrored ? -cameraZoom : cameraZoom) * bleed, cameraZoom * bleed);
       targetCtx.drawImage(source, -width / 2, -height / 2, width, height);
@@ -88,6 +92,7 @@ export class VirtualBackgroundCompositor {
     }
 
     // 2. Draw Virtual Background Layer (preset / custom color / custom image)
+    let customImg: HTMLImageElement | null = null;
     if (config.mode !== 'blur') {
       targetCtx.save();
       targetCtx.globalAlpha = intensity;
@@ -108,9 +113,19 @@ export class VirtualBackgroundCompositor {
         targetCtx.fillStyle = config.customColor || '#1e1b4b';
         targetCtx.fillRect(0, 0, width, height);
       } else if (config.mode === 'custom-image' && config.customImageUrl) {
-        const img = getLoadedCustomImage(config.customImageUrl);
-        if (img) {
-          this.drawCoverImage(targetCtx, img, img.naturalWidth, img.naturalHeight, width, height, bgZoom, shiftX, shiftY);
+        customImg = getLoadedCustomImage(config.customImageUrl);
+        if (customImg) {
+          this.drawCoverImage(
+            targetCtx,
+            customImg,
+            customImg.naturalWidth,
+            customImg.naturalHeight,
+            width,
+            height,
+            bgZoom,
+            shiftX,
+            shiftY
+          );
         }
       } else if (config.mode === 'preset' && config.presetId) {
         const preset = getBackgroundPresetById(config.presetId);
@@ -122,11 +137,16 @@ export class VirtualBackgroundCompositor {
       targetCtx.restore();
     }
 
+    // Wait cleanly on the replacement background while segmentation finishes initial warm-up
+    if (!segMask) {
+      return true;
+    }
+
     // 3. Extract Foreground Person cleanly into offscreen personCanvas
     this.ensurePersonCanvas(width, height);
     const pCtx = this.personCtx;
     const pCanvas = this.personCanvas;
-    if (!pCtx || !pCanvas) return false;
+    if (!pCtx || !pCanvas) return true;
 
     pCtx.clearRect(0, 0, width, height);
 
@@ -138,11 +158,11 @@ export class VirtualBackgroundCompositor {
     pCtx.drawImage(source, -width / 2, -height / 2, width, height);
     pCtx.restore();
 
-    // Apply fast hardware bilinear mask compositing (avoids slow full-res CPU canvas blur!)
+    // Apply high-precision bicubic alpha mask compositing
     pCtx.save();
     pCtx.globalCompositeOperation = 'destination-in';
     pCtx.imageSmoothingEnabled = true;
-    pCtx.imageSmoothingQuality = 'low';
+    pCtx.imageSmoothingQuality = 'high';
     pCtx.translate(width / 2, height / 2);
     pCtx.scale(mirrored ? -cameraZoom : cameraZoom, cameraZoom);
     pCtx.drawImage(segMask.maskCanvas, -width / 2, -height / 2, width, height);

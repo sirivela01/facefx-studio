@@ -430,7 +430,7 @@ export function applyTrackingToThreeMask(
   const worldEyeDx = (face.eyeSpanX ?? face.faceScale) * frustumW;
   const worldEyeDy = (face.eyeSpanY ?? 0) * frustumH;
   const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
-  const trueEyeDist = projEyeDist / Math.max(0.65, Math.cos(face.yaw));
+  const trueEyeDist = projEyeDist / Math.max(0.72, Math.cos(face.yaw));
 
   const fitFactor = isCyberAi ? 1.08 : 1.04;
   const baseScale = Math.max(0.28, trueEyeDist * fitFactor * align.scaleMultiplier) * custom.size;

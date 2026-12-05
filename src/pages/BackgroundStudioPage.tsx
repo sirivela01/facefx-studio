@@ -164,29 +164,30 @@ export const BackgroundStudioPage: React.FC = () => {
               const isMirrored = mirroredRef.current;
               const timeSec = now / 1000;
 
-              // Interleaved AI scheduler: never block one frame with both segmentation & face landmarker
+              // Synchronized AI processing: detect face anchor first, then segment active frame cleanly
               const needSeg = curBg.enabled && curBg.mode !== 'none';
-              const needFace = Boolean(curProj.activeMaskId);
-              if (now - lastAiMs >= 20) {
+              const needFace = Boolean(curProj.activeMaskId) || needSeg;
+              if (needFace && now - lastAiMs >= (curProj.activeMaskId ? 20 : 45)) {
                 lastAiMs = now;
-                const runSegThisTick = needSeg && (!needFace || ((Math.floor(now / 20) & 1) === 0));
-                if (runSegThisTick) {
-                  cachedSeg = selfieSegmentationService.segmentFrame(stabilizedVideo, now, curBg.edgeFeather);
-                } else if (!needSeg) {
-                  cachedSeg = null;
+                const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
+                if (rawFaces.length > 0) {
+                  cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+                } else {
+                  const held = smootherRef.current.getWithOcclusionHold(0, now);
+                  cachedFaces = held ? [held] : [];
                 }
-
-                if (!runSegThisTick && needFace) {
-                  const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
-                  if (rawFaces.length > 0) {
-                    cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
-                  } else {
-                    const held = smootherRef.current.getWithOcclusionHold(0, now);
-                    cachedFaces = held ? [held] : [];
-                  }
-                } else if (!needFace) {
-                  cachedFaces = [];
-                }
+              } else if (!needFace) {
+                cachedFaces = [];
+              }
+              if (needSeg) {
+                cachedSeg = selfieSegmentationService.segmentFrame(
+                  stabilizedVideo,
+                  now,
+                  curBg.edgeFeather,
+                  cachedFaces
+                );
+              } else {
+                cachedSeg = null;
               }
 
               const preset = getFilterPresetById(curProj.activeFilterId);
@@ -303,7 +304,7 @@ export const BackgroundStudioPage: React.FC = () => {
       setSegStatus('Loading AI Segmentation...');
       await Promise.all([
         selfieSegmentationService.init((m) => setSegStatus(m)),
-        project.activeMaskId ? faceLandmarkerService.init() : Promise.resolve(null),
+        faceLandmarkerService.init(),
       ]);
       setSegStatus('AI Segmentation Active');
     } catch (err) {

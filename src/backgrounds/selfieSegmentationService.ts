@@ -99,6 +99,10 @@ export class SelfieSegmentationService {
   private outImageData: ImageData | null = null;
 
   private workBuf: Float32Array | null = null;
+  private morphBuf: Float32Array | null = null;
+  private morphMask: Uint8Array | null = null;
+  private ccKeep: Uint8Array | null = null;
+  private ccQueue: Int32Array | null = null;
   private bilateralBuf: Float32Array | null = null;
   private prevMask: Float32Array | null = null;
   private lastTimestampMs = -1;
@@ -154,9 +158,9 @@ export class SelfieSegmentationService {
         baseOptions: { modelAssetPath: handPath, delegate: this.currentDelegate },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.35,
-        minHandPresenceConfidence: 0.35,
-        minTrackingConfidence: 0.35,
+        minHandDetectionConfidence: 0.58,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55,
       })
         .then((hl) => {
           this.handLandmarker = hl;
@@ -196,7 +200,8 @@ export class SelfieSegmentationService {
   segmentFrame(
     source: HTMLVideoElement | HTMLCanvasElement,
     timestampMs: number,
-    edgeFeather = 65
+    edgeFeather = 65,
+    faceAnchors?: { centerX: number; centerY: number }[]
   ): SegmentationMaskFrame | null {
     if (!this.segmenter) {
       return this.lastValidMaskFrame;
@@ -216,8 +221,10 @@ export class SelfieSegmentationService {
       srcH = source.height;
     }
 
-    const detW = 256;
-    const detH = Math.max(2, Math.round((srcH / srcW) * detW));
+    const maxSide = 320;
+    const scale = maxSide / Math.max(srcW, srcH);
+    const detW = Math.max(2, Math.round(srcW * scale));
+    const detH = Math.max(2, Math.round(srcH * scale));
 
     if (!this.detCanvas) {
       this.detCanvas = document.createElement('canvas');
@@ -296,11 +303,19 @@ export class SelfieSegmentationService {
         this.outImageData = null;
         this.prevMask = null;
         this.workBuf = null;
+        this.morphBuf = null;
+        this.morphMask = null;
+        this.ccKeep = null;
+        this.ccQueue = null;
         this.bilateralBuf = null;
       }
       if (!this.outCtx) return null;
       if (!this.outImageData) this.outImageData = this.outCtx.createImageData(mw, mh);
       if (!this.workBuf || this.workBuf.length !== total) this.workBuf = new Float32Array(total);
+      if (!this.morphBuf || this.morphBuf.length !== total) this.morphBuf = new Float32Array(total);
+      if (!this.morphMask || this.morphMask.length !== total) this.morphMask = new Uint8Array(total);
+      if (!this.ccKeep || this.ccKeep.length !== total) this.ccKeep = new Uint8Array(total);
+      if (!this.ccQueue || this.ccQueue.length !== total) this.ccQueue = new Int32Array(total);
       if (!this.bilateralBuf || this.bilateralBuf.length !== total) this.bilateralBuf = new Float32Array(total);
       if (!this.prevMask || this.prevMask.length !== total) {
         this.prevMask = new Float32Array(raw);
@@ -360,10 +375,10 @@ export class SelfieSegmentationService {
         }
 
         const palmLen = Math.max(8, Math.hypot(pts[9].x - pts[0].x, pts[9].y - pts[0].y));
-        const wristExtX = pts[0].x + (pts[0].x - pts[9].x) * 0.65;
-        const wristExtY = pts[0].y + (pts[0].y - pts[9].y) * 0.65;
+        const wristExtX = pts[0].x + (pts[0].x - pts[9].x) * 0.45;
+        const wristExtY = pts[0].y + (pts[0].y - pts[9].y) * 0.45;
 
-        const pad = palmLen * 0.55;
+        const pad = palmLen * 0.35;
         const bx0 = Math.max(0, Math.floor(Math.min(minX, wristExtX) - pad));
         const by0 = Math.max(0, Math.floor(Math.min(minY, wristExtY) - pad));
         const bx1 = Math.min(mw - 1, Math.ceil(Math.max(maxX, wristExtX) + pad));
@@ -371,10 +386,10 @@ export class SelfieSegmentationService {
 
         const palmCx = (pts[0].x + pts[5].x + pts[9].x + pts[17].x) * 0.25;
         const palmCy = (pts[0].y + pts[5].y + pts[9].y + pts[17].y) * 0.25;
-        const palmRadiusSq = Math.pow(palmLen * 0.56, 2);
-        const fingerRadiusSq = Math.pow(Math.max(3.2, palmLen * 0.19), 2);
-        const fingerSearchSq = Math.pow(Math.max(5.5, palmLen * 0.34), 2);
-        const wristRadiusSq = Math.pow(Math.max(5, palmLen * 0.42), 2);
+        const palmRadiusSq = Math.pow(palmLen * 0.48, 2);
+        const fingerRadiusSq = Math.pow(Math.max(2.6, palmLen * 0.16), 2);
+        const fingerSearchSq = Math.pow(Math.max(4.5, palmLen * 0.26), 2);
+        const wristRadiusSq = Math.pow(Math.max(4, palmLen * 0.34), 2);
 
         for (let y = by0; y <= by1; y++) {
           for (let x = bx0; x <= bx1; x++) {
@@ -390,16 +405,18 @@ export class SelfieSegmentationService {
             }
 
             if (
-              dPalmSq <= palmRadiusSq * 0.72 ||
-              minBoneSq <= fingerRadiusSq * 0.65 ||
-              dWristSq <= wristRadiusSq * 0.65
+              dPalmSq <= palmRadiusSq * 0.6 ||
+              minBoneSq <= fingerRadiusSq * 0.55 ||
+              dWristSq <= wristRadiusSq * 0.55
             ) {
-              work[idx] = Math.max(work[idx], 0.96);
+              work[idx] = Math.max(work[idx], 0.94);
               continue;
             }
 
             if (
-              (dPalmSq <= palmRadiusSq * 1.4 || minBoneSq <= fingerSearchSq || dWristSq <= wristRadiusSq * 1.35) &&
+              this.hasCalibratedSkin &&
+              work[idx] >= 0.25 &&
+              (dPalmSq <= palmRadiusSq * 1.15 || minBoneSq <= fingerSearchSq || dWristSq <= wristRadiusSq * 1.1) &&
               rgbData
             ) {
               const i4 = idx * 4;
@@ -410,10 +427,224 @@ export class SelfieSegmentationService {
               const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
               const chromaDist = Math.hypot(cb - this.skinMeanCb, cr - this.skinMeanCr);
 
-              if (chromaDist < 26) {
-                const skinMatch = 1 - chromaDist / 26;
-                work[idx] = Math.max(work[idx], Math.min(0.95, 0.45 + skinMatch * 0.65));
+              if (chromaDist < 15) {
+                const skinMatch = 1 - chromaDist / 15;
+                work[idx] = Math.max(work[idx], Math.min(0.92, 0.58 + skinMatch * 0.38));
               }
+            }
+          }
+        }
+      }
+
+      // Step 2.5: Strict Background Rejection Gate + Morphological Cleanup + Island Removal
+      const featherNorm = Math.max(0, Math.min(1, edgeFeather / 100));
+      const lowEdge = 0.50 + (1 - featherNorm) * 0.14;
+      const highEdge = Math.min(0.92, lowEdge + 0.14 + featherNorm * 0.14);
+      const fgGate = Math.max(0.46, lowEdge - 0.04);
+
+      for (let i = 0; i < total; i++) {
+        if (work[i] < 0.36) work[i] = 0;
+      }
+
+      const morphBuf = this.morphBuf;
+      const morphMask = this.morphMask;
+      morphBuf.set(work);
+
+      // Morphological speckle opening (suppress isolated pillow/wall clusters)
+      for (let y = 0; y < mh; y++) {
+        const y0 = y > 0 ? y - 1 : 0;
+        const y1 = y < mh - 1 ? y + 1 : mh - 1;
+        for (let x = 0; x < mw; x++) {
+          const cIdx = y * mw + x;
+          const v = morphBuf[cIdx];
+          if (v < fgGate) {
+            work[cIdx] = 0;
+            continue;
+          }
+          const x0 = x > 0 ? x - 1 : 0;
+          const x1 = x < mw - 1 ? x + 1 : mw - 1;
+          let countFg = 0;
+          for (let ny = y0; ny <= y1; ny++) {
+            const rowOff = ny * mw;
+            for (let nx = x0; nx <= x1; nx++) {
+              if (morphBuf[rowOff + nx] >= fgGate) countFg++;
+            }
+          }
+          if (countFg <= 4 && v < 0.9) {
+            work[cIdx] = 0;
+          } else if (countFg <= 2) {
+            work[cIdx] = 0;
+          }
+        }
+      }
+
+      // Interior hole fill for dark clothing folds inside solid body
+      morphBuf.set(work);
+      for (let y = 1; y < mh - 1; y++) {
+        const row = y * mw;
+        for (let x = 1; x < mw - 1; x++) {
+          const cIdx = row + x;
+          if (morphBuf[cIdx] < fgGate) {
+            let solidNeighbors = 0;
+            let sum = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+              const nRow = (y + dy) * mw;
+              for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dy === 0) continue;
+                const nv = morphBuf[nRow + x + dx];
+                if (nv >= 0.72) {
+                  solidNeighbors++;
+                  sum += nv;
+                }
+              }
+            }
+            if (solidNeighbors >= 6) {
+              work[cIdx] = sum / solidNeighbors;
+            }
+          }
+        }
+      }
+
+      // Connected-component isolation: remove ALL background clothes/wall/pillow blobs.
+      // Only keep components anchored by a detected Face (when faces present) or HandLandmarker hand,
+      // falling back to the single largest body component when no face is temporarily tracked.
+      const ccKeep = this.ccKeep;
+      const ccQueue = this.ccQueue;
+      morphMask.fill(0);
+      ccKeep.fill(0);
+      const minPersonArea = Math.max(24, Math.floor(total * 0.015));
+      const minHandArea = Math.max(12, Math.floor(total * 0.004));
+      const hasFaceAnchors = Boolean(faceAnchors && faceAnchors.length > 0);
+
+      const compIndices: number[] = [];
+      const compOffsets: number[] = [];
+      const compLengths: number[] = [];
+      const compIsFace: boolean[] = [];
+      const compIsHand: boolean[] = [];
+      let bestFallbackIdx = -1;
+      let bestFallbackScore = 0;
+
+      for (let i = 0; i < total; i++) {
+        if (work[i] >= fgGate && morphMask[i] === 0) {
+          let head = 0;
+          let tail = 0;
+          let maxPeak = 0;
+          let hitsHandAnchor = false;
+          let hitsFaceAnchor = false;
+          morphMask[i] = 1;
+          ccQueue[tail++] = i;
+
+          while (head < tail) {
+            const cur = ccQueue[head++];
+            const val = work[cur];
+            if (val > maxPeak) maxPeak = val;
+            const cy = Math.floor(cur / mw);
+            const cx = cur - cy * mw;
+
+            if (!hitsFaceAnchor && faceAnchors && faceAnchors.length > 0) {
+              for (let fIdx = 0; fIdx < faceAnchors.length; fIdx++) {
+                const fa = faceAnchors[fIdx];
+                if (Math.abs(cx - fa.centerX * mw) < 12 && Math.abs(cy - fa.centerY * mh) < 12) {
+                  hitsFaceAnchor = true;
+                  break;
+                }
+              }
+            }
+
+            if (!hitsHandAnchor && this.cachedHands.length > 0) {
+              for (let hIdx = 0; hIdx < this.cachedHands.length; hIdx++) {
+                const palm = this.cachedHands[hIdx][9];
+                if (palm && Math.abs(cx - palm.x * mw) < 6 && Math.abs(cy - palm.y * mh) < 6) {
+                  hitsHandAnchor = true;
+                  break;
+                }
+              }
+            }
+
+            if (cx > 0) {
+              const n = cur - 1;
+              if (morphMask[n] === 0 && work[n] >= fgGate) {
+                morphMask[n] = 1;
+                ccQueue[tail++] = n;
+              }
+            }
+            if (cx < mw - 1) {
+              const n = cur + 1;
+              if (morphMask[n] === 0 && work[n] >= fgGate) {
+                morphMask[n] = 1;
+                ccQueue[tail++] = n;
+              }
+            }
+            if (cy > 0) {
+              const n = cur - mw;
+              if (morphMask[n] === 0 && work[n] >= fgGate) {
+                morphMask[n] = 1;
+                ccQueue[tail++] = n;
+              }
+            }
+            if (cy < mh - 1) {
+              const n = cur + mw;
+              if (morphMask[n] === 0 && work[n] >= fgGate) {
+                morphMask[n] = 1;
+                ccQueue[tail++] = n;
+              }
+            }
+          }
+
+          if (tail >= minHandArea && maxPeak >= 0.84) {
+            const cIdx = compOffsets.length;
+            compOffsets.push(compIndices.length);
+            compLengths.push(tail);
+            for (let k = 0; k < tail; k++) {
+              compIndices.push(ccQueue[k]);
+            }
+            compIsFace.push(hitsFaceAnchor);
+            compIsHand.push(hitsHandAnchor);
+            const score = tail * maxPeak;
+
+            if (tail >= minPersonArea && maxPeak >= 0.88 && score > bestFallbackScore) {
+              bestFallbackScore = score;
+              bestFallbackIdx = cIdx;
+            }
+          }
+        }
+      }
+
+      const anyCompHasFace = hasFaceAnchors && compIsFace.some(Boolean);
+      for (let c = 0; c < compOffsets.length; c++) {
+        const keep = anyCompHasFace
+          ? compIsFace[c] || compIsHand[c]
+          : c === bestFallbackIdx || compIsHand[c];
+        if (keep) {
+          const off = compOffsets[c];
+          const len = compLengths[c];
+          for (let k = 0; k < len; k++) {
+            ccKeep[compIndices[off + k]] = 1;
+          }
+        }
+      }
+
+      for (let i = 0; i < total; i++) {
+        if (ccKeep[i] === 0) {
+          work[i] = 0;
+        }
+      }
+
+      // Gentle 1px boundary halo trim to strip wall color fringes around shoulders/hair
+      morphBuf.set(work);
+      for (let y = 1; y < mh - 1; y++) {
+        const row = y * mw;
+        for (let x = 1; x < mw - 1; x++) {
+          const cIdx = row + x;
+          const v = morphBuf[cIdx];
+          if (v > 0 && v < 0.84) {
+            if (
+              morphBuf[cIdx - 1] === 0 ||
+              morphBuf[cIdx + 1] === 0 ||
+              morphBuf[cIdx - mw] === 0 ||
+              morphBuf[cIdx + mw] === 0
+            ) {
+              work[cIdx] = v * 0.78;
             }
           }
         }
@@ -464,20 +695,17 @@ export class SelfieSegmentationService {
         filtered.set(work);
       }
 
-      // Step 4: Asymmetric Motion-Aware EMA + Smoothstep Feathering
-      const featherSpan = 0.08 + (edgeFeather / 100) * 0.20;
-      const lowEdge = Math.max(0.18, 0.42 - featherSpan * 0.5);
-      const highEdge = Math.min(0.88, 0.42 + featherSpan * 0.5);
-
+      // Step 4: Motion-Adaptive Temporal EMA + Tight Smoothstep Feathering
       const data = this.outImageData.data;
       const prev = this.prevMask;
 
       for (let i = 0; i < total; i++) {
         const personVal = filtered[i];
-        const emaWeight = personVal > prev[i] ? 0.95 : 0.74;
+        const delta = Math.abs(personVal - prev[i]);
+        const emaWeight = delta > 0.25 ? 0.90 : personVal > prev[i] ? 0.68 : 0.56;
         const smoothed = emaWeight * personVal + (1 - emaWeight) * prev[i];
         prev[i] = smoothed;
-        const alpha = Math.round(smoothstep(lowEdge, highEdge, smoothed) * 255);
+        const alpha = smoothed < lowEdge ? 0 : Math.round(smoothstep(lowEdge, highEdge, smoothed) * 255);
         const p = i * 4;
         data[p] = 255;
         data[p + 1] = 255;

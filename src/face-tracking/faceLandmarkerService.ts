@@ -120,9 +120,11 @@ export class FaceLandmarkerService {
       srcH = source.height;
     }
 
-    // Downscale frame to 384px wide for fast, stall-free tracking even on 1080p/4K feeds
-    const targetW = Math.min(384, srcW);
-    const targetH = Math.max(2, Math.round((srcH / srcW) * targetW));
+    // Downscale frame max dimension to 384px for fast, stall-free tracking in landscape & vertical 9:16 feeds
+    const maxDim = Math.max(srcW, srcH);
+    const detScale = Math.min(1, 384 / maxDim);
+    const targetW = Math.max(2, Math.round(srcW * detScale));
+    const targetH = Math.max(2, Math.round(srcH * detScale));
     if (!this.detCanvas) {
       this.detCanvas = document.createElement('canvas');
       this.detCtx = this.detCanvas.getContext('2d', { willReadFrequently: false });
