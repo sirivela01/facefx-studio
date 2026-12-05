@@ -3,7 +3,6 @@ import {
   AspectRatio,
   AudioTrack,
   ColorAdjustments,
-  CutRange,
   DEFAULT_COLOR_ADJUSTMENTS,
   EditorOverlay,
   ExportSettings,
@@ -23,7 +22,6 @@ import { renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
-  applyCutRangesToClips,
   getActiveMainClipAtTime,
   getCanvasDimensionsForAspect,
   getTotalTimelineDuration,
@@ -40,7 +38,6 @@ export interface ExportJobInput {
   settings: ExportSettings;
   aspectRatio: AspectRatio;
   clips: VideoClip[];
-  cutRanges?: CutRange[];
   audioTracks: AudioTrack[];
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
@@ -770,13 +767,8 @@ function renderTimelineFrameToCanvas(
   return nextFaces;
 }
 
-export async function exportEditedVideo(rawInput: ExportJobInput): Promise<ExportJobResult> {
+export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJobResult> {
   const exportStartedAt = performance.now();
-  const effectiveClips =
-    rawInput.cutRanges && rawInput.cutRanges.length > 0
-      ? applyCutRangesToClips(rawInput.clips, rawInput.cutRanges)
-      : rawInput.clips;
-  const input: ExportJobInput = { ...rawInput, clips: effectiveClips, cutRanges: [] };
   const { settings, clips, abortSignal, onProgress } = input;
   if (clips.length === 0) {
     throw new Error('Add at least one video clip to the timeline before exporting.');

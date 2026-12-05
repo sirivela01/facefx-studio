@@ -3,7 +3,6 @@ import {
   AspectRatio,
   AudioTrack,
   ColorAdjustments,
-  CutRange,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_FRAME_CONFIG,
   DEFAULT_MASK_CUSTOMIZATION,
@@ -34,7 +33,6 @@ import { CleanedAudioResult } from '@/noise-removal/aiNoiseRemover';
 
 interface EditorSnapshot {
   clips: VideoClip[];
-  cutRanges: CutRange[];
   aspectRatio: AspectRatio;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
@@ -56,7 +54,6 @@ function createBlankProject(name = 'Untitled Studio Project'): StudioProject {
     status: 'draft',
     aspectRatio: '16:9',
     clips: [],
-    cutRanges: [],
     audioTracks: [],
     activeMaskId: 'golden-warrior',
     maskCustomization: { ...DEFAULT_MASK_CUSTOMIZATION },
@@ -134,7 +131,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toSnapshot = (p: StudioProject): EditorSnapshot => ({
     clips: p.clips,
-    cutRanges: p.cutRanges ?? [],
     aspectRatio: p.aspectRatio,
     activeFilterId: p.activeFilterId,
     colorAdjustments: p.colorAdjustments,
