@@ -112,7 +112,7 @@ export const HomeDashboard: React.FC = () => {
             <p className="text-zinc-300 text-sm sm:text-base leading-relaxed">
               Transform your face with animated 3D Lion, Tiger, Anime, Superhero, and Robot masks
               that blink, wink, and track your eyes in real time. Record, edit on a multi-track
-              timeline, clean background noise with AI, and export HD video.
+              timeline, clean background noise with AI, and download HD video.
             </p>
 
             {/* Primary CTA Buttons */}

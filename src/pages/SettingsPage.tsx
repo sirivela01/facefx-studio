@@ -49,7 +49,7 @@ export const SettingsPage: React.FC = () => {
           Studio Settings
         </h1>
         <p className="text-sm text-zinc-400 mt-1">
-          Configure camera, microphone, default export preferences, storage &amp; local-first privacy.
+          Configure camera, microphone, default download preferences, storage &amp; local-first privacy.
         </p>
       </div>
 
@@ -57,7 +57,7 @@ export const SettingsPage: React.FC = () => {
       <section className="glass-panel rounded-2xl p-5 space-y-4 text-sm">
         <div className="font-display font-bold text-base text-white flex items-center gap-2">
           <Palette className="w-4 h-4 text-violet-400" />
-          Theme &amp; Export Preferences
+          Theme &amp; Download Preferences
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">

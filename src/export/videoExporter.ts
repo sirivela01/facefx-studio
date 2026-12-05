@@ -308,7 +308,7 @@ async function exportForwardClipContinuous(
           const pct = 12 + Math.round((nextFrameIdx / totalFramesApprox) * 84);
           onProgress(
             Math.min(96, pct),
-            `Fast GPU Export • ${curT.toFixed(1)}s / ${totalDuration.toFixed(1)}s`
+            `Preparing video • ${curT.toFixed(1)}s / ${totalDuration.toFixed(1)}s`
           );
         }
 
@@ -1036,7 +1036,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
               if (performance.now() - lastYieldAt > 18) {
                 lastYieldAt = performance.now();
                 const pct = 12 + Math.round((frameIdx / totalFrames) * 84);
-                onProgress(Math.min(96, pct), `Fast GPU Export • ${timelineSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s`);
+                onProgress(Math.min(96, pct), `Preparing video • ${timelineSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s`);
                 await new Promise((r) => setTimeout(r, 0));
               }
             }
@@ -1085,7 +1085,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
 
         const mp4Blob = new Blob([muxerTarget.buffer], { type: 'video/mp4' });
         const exportElapsedSec = (performance.now() - exportStartedAt) / 1000;
-        onProgress(100, `Export complete in ${exportElapsedSec.toFixed(1)}s!`);
+        onProgress(100, `Video ready in ${exportElapsedSec.toFixed(1)}s!`);
 
         return {
           blob: mp4Blob,
@@ -1253,7 +1253,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   }
 
   const exportElapsedSec = (performance.now() - exportStartedAt) / 1000;
-  onProgress(100, `Export complete in ${exportElapsedSec.toFixed(1)}s!`);
+  onProgress(100, `Video ready in ${exportElapsedSec.toFixed(1)}s!`);
 
   return {
     blob: rawBlob,

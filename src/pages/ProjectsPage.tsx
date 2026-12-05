@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   Check,
+  Download,
   Edit3,
   Film,
   FolderKanban,
   Play,
   Plus,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
 
@@ -155,10 +155,10 @@ export const ProjectsPage: React.FC = () => {
                     await openProjectById(p.id, 'editor');
                     setExportModalOpen(true);
                   }}
-                  title="Export Project"
+                  title="Download Video"
                   className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-cyan-300"
                 >
-                  <Upload className="w-4 h-4" />
+                  <Download className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => deleteProjectById(p.id)}

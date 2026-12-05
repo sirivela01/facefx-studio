@@ -11,7 +11,6 @@ import {
   Sliders,
   Sparkles,
   Undo2,
-  Upload,
   Video,
   Volume2,
 } from 'lucide-react';
@@ -36,7 +35,6 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
     project,
     updateProject,
     saveCurrentProject,
-    setExportModalOpen,
     canUndo,
     canRedo,
     undo,
@@ -125,14 +123,6 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           >
             <Save className="w-4 h-4 text-violet-400" />
             <span className="hidden sm:inline">Save</span>
-          </button>
-
-          <button
-            onClick={() => setExportModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl neon-gradient-btn text-white text-xs sm:text-sm font-semibold shadow-neon transition active:scale-95"
-          >
-            <Upload className="w-4 h-4 rotate-0" />
-            <span>EXPORT</span>
           </button>
         </div>
       </header>

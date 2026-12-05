@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Copy,
   Crop,
+  Download,
   Eye,
   FlipHorizontal2,
   Frame,
@@ -1101,9 +1102,10 @@ export const VideoEditorPage: React.FC = () => {
 
             <button
               onClick={() => setExportModalOpen(true)}
-              className="px-4 py-2 rounded-xl neon-gradient-btn text-xs font-bold text-white shrink-0 shadow-neon"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl neon-gradient-btn text-xs font-bold text-white shrink-0 shadow-neon"
             >
-              Export Video
+              <Download className="w-4 h-4" />
+              Download Video
             </button>
           </div>
         </div>

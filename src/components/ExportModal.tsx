@@ -64,7 +64,7 @@ export const ExportModal: React.FC = () => {
   const startExport = async () => {
     setErrorMsg('');
     setProgress(0);
-    setStageMsg('Starting export pipeline...');
+    setStageMsg('Preparing video for download...');
     setPhase('rendering');
 
     const ctrl = new AbortController();
@@ -95,9 +95,12 @@ export const ExportModal: React.FC = () => {
 
       setResult(out);
       setPhase('complete');
+      const cleanName = exportCfg.filename.replace(/\.(mp4|webm)$/i, '');
+      triggerBlobDownload(out.blob, `${cleanName}.${out.actualFormat}`);
+      showToast(`Downloading ${cleanName}.${out.actualFormat}`);
       await saveCurrentProject('exported').catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Export failed unexpectedly.');
+      setErrorMsg(err instanceof Error ? err.message : 'Video download failed unexpectedly.');
       setPhase('error');
     } finally {
       abortRef.current = null;
@@ -143,7 +146,7 @@ export const ExportModal: React.FC = () => {
               <Film className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h2 className="font-display text-lg font-bold text-white">Export &amp; Download Video</h2>
+              <h2 className="font-display text-lg font-bold text-white">Download Video</h2>
               <p className="text-xs text-zinc-400">
                 Render full video with masks, filters, frames, text, transitions &amp; cleaned audio
               </p>
@@ -226,7 +229,7 @@ export const ExportModal: React.FC = () => {
 
             {/* Include Toggles */}
             <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-2">
-              <div className="font-semibold text-zinc-200 mb-1">Include in Exported Video</div>
+              <div className="font-semibold text-zinc-200 mb-1">Include in Downloaded Video</div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {(
                   [
@@ -269,9 +272,10 @@ export const ExportModal: React.FC = () => {
               <button
                 onClick={startExport}
                 disabled={project.clips.length === 0}
-                className="px-6 py-2.5 rounded-xl neon-gradient-btn text-white font-semibold shadow-neon disabled:opacity-40"
+                className="flex items-center gap-2 px-6 py-2.5 rounded-xl neon-gradient-btn text-white font-semibold shadow-neon disabled:opacity-40"
               >
-                EXPORT VIDEO
+                <Download className="w-4 h-4" />
+                DOWNLOAD VIDEO
               </button>
             </div>
           </div>
@@ -295,7 +299,7 @@ export const ExportModal: React.FC = () => {
               onClick={handleCancel}
               className="px-5 py-2 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-semibold"
             >
-              Cancel Export
+              Cancel
             </button>
           </div>
         )}
@@ -304,7 +308,7 @@ export const ExportModal: React.FC = () => {
         {phase === 'error' && (
           <div className="py-6 space-y-4 text-center">
             <AlertCircle className="w-12 h-12 text-red-400 mx-auto" />
-            <div className="text-base font-bold text-white">Export Failed</div>
+            <div className="text-base font-bold text-white">Download Failed</div>
             <p className="text-xs text-red-200 bg-red-500/10 border border-red-500/30 p-3 rounded-xl">
               {errorMsg}
             </p>
@@ -319,19 +323,19 @@ export const ExportModal: React.FC = () => {
                 onClick={startExport}
                 className="px-4 py-2 rounded-xl neon-gradient-btn text-xs font-semibold text-white"
               >
-                Retry Export
+                Retry Download
               </button>
             </div>
           </div>
         )}
 
-        {/* EXPORT COMPLETE VIEW */}
+        {/* DOWNLOAD COMPLETE VIEW */}
         {phase === 'complete' && result && (
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2 text-emerald-300 text-sm font-semibold">
               <span className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5" />
-                Export Complete — Ready to Download!
+                Video Ready — Downloading Now!
               </span>
               {result.exportElapsedSec !== undefined && (
                 <span className="text-xs font-mono text-cyan-300 bg-cyan-500/15 border border-cyan-400/30 px-2.5 py-0.5 rounded-full">
@@ -393,14 +397,14 @@ export const ExportModal: React.FC = () => {
                   className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  EXPORT AGAIN
+                  RENDER AGAIN
                 </button>
                 <button
                   onClick={handleDownload}
                   className="px-6 py-2.5 rounded-xl neon-gradient-btn text-white text-xs sm:text-sm font-bold shadow-neon flex items-center gap-2"
                 >
                   <Download className="w-4 h-4" />
-                  DOWNLOAD VIDEO
+                  DOWNLOAD AGAIN
                 </button>
               </div>
             </div>
