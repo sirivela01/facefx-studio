@@ -6,9 +6,9 @@ import {
 } from '@/types/studio';
 
 export const MASK_CATEGORIES: { id: MaskCategory | 'all'; label: string; description: string }[] = [
-  { id: 'all', label: 'All Masks (2)', description: 'Golden Warrior & Cyber AI custom 3D AR masks' },
+  { id: 'all', label: 'All Masks (3)', description: 'Golden Warrior, Cyber AI & Golden Cyber AI 3D AR masks' },
   { id: 'superhero', label: 'Warrior', description: 'Golden Warrior metallic helm' },
-  { id: 'robot', label: 'Cyber AI', description: 'Futuristic neon-blue cybernetic AI helmet' },
+  { id: 'robot', label: 'Futuristic / AI Masks', description: 'Cyber AI & Golden Cybernetic AI helmets' },
 ];
 
 const DEFAULT_BLENDSHAPES: MaskBlendshapeMap = {
@@ -113,7 +113,51 @@ export const CYBER_AI_MASK: MaskDefinition = {
   },
 };
 
-export const MASK_CATALOG: MaskDefinition[] = [GOLDEN_WARRIOR_MASK, CYBER_AI_MASK];
+export const GOLDEN_CYBER_AI_MASK: MaskDefinition = {
+  id: 'golden-cyber-ai-mask',
+  name: 'GOLDEN CYBER AI MASK',
+  category: 'robot',
+  tagline: 'Metallic gold forehead armor & horns with black face plate, glowing electric-blue robotic eyes, cyan circuitry & mechanical lip/blink sync',
+  popular: true,
+  supportsEyeSync: true,
+  supportsMouthSync: true,
+  supportsBrowSync: true,
+  textureUrl: './masks/golden-cyber-ai-mask.png',
+  alignment: IMAGE_MASK_ALIGNMENT,
+  eyeAnimation: {
+    mode: 'cyber-aperture',
+    blinkScaleY: 0.12,
+    winkIndependent: true,
+    glowResponsive: true,
+    trackPupil: true,
+  },
+  mouthAnimation: {
+    mode: 'armored-vent',
+    maxJawAngle: 0.22,
+    smileSpread: 0.08,
+  },
+  blendshapeMap: DEFAULT_BLENDSHAPES,
+  features: {
+    silhouette: 'golden-cyber-ai-image',
+    textureKind: 'gold-filigree',
+    hasCircuitGlow: true,
+    primaryColor: '#ffffff',
+    secondaryColor: '#b45309',
+    accentColor: '#22d3ee',
+    eyeColor: '#38bdf8',
+    glowColor: '#0ea5e9',
+    metalness: 0.55,
+    roughness: 0.26,
+    clearcoat: 0.6,
+    bumpScale: 0.025,
+  },
+};
+
+export const MASK_CATALOG: MaskDefinition[] = [
+  GOLDEN_WARRIOR_MASK,
+  CYBER_AI_MASK,
+  GOLDEN_CYBER_AI_MASK,
+];
 
 export function getMaskById(id: string | null | undefined): MaskDefinition | null {
   if (!id) return null;

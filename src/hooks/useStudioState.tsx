@@ -204,8 +204,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setProject({
         ...loaded,
         activeMaskId:
-          loaded.activeMaskId === 'cyber-ai-mask'
-            ? 'cyber-ai-mask'
+          loaded.activeMaskId === 'cyber-ai-mask' || loaded.activeMaskId === 'golden-cyber-ai-mask'
+            ? loaded.activeMaskId
             : loaded.activeMaskId
               ? 'golden-warrior'
               : null,

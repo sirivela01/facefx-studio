@@ -29,7 +29,7 @@ export const MaskGalleryPage: React.FC = () => {
             3D AR Face Mask Gallery
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Custom high-detail Golden Warrior &amp; Cybernetic AI masks with real-time 3D face tracking, eye blink, brow &amp; mouth synchronization.
+            Custom high-detail Golden Warrior, Cyber AI &amp; Golden Cyber AI masks with real-time 3D face tracking, eye blink, brow &amp; mouth synchronization.
           </p>
         </div>
 
@@ -69,7 +69,7 @@ export const MaskGalleryPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map((mask) => {
           const isApplied = project.activeMaskId === mask.id;
-          const isCyber = mask.id === 'cyber-ai-mask';
+          const isCyber = mask.id === 'cyber-ai-mask' || mask.id === 'golden-cyber-ai-mask';
 
           return (
             <div
