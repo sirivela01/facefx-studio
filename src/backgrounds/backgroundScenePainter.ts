@@ -230,6 +230,27 @@ function paintSceneToCanvas(preset: VirtualBackgroundPreset, w = 1280, h = 720):
       break;
     }
 
+    case 'hist-imperial-durbar':
+    case 'hist-mughal-palace':
+    case 'hist-roman-rotunda': {
+      ctx.fillStyle = p;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = a;
+      ctx.lineWidth = 7;
+      [0.2, 0.5, 0.8].forEach((xr) => {
+        ctx.beginPath();
+        ctx.arc(w * xr, h * 0.34, 140, Math.PI, 0);
+        ctx.lineTo(w * xr + 140, h * 0.85);
+        ctx.moveTo(w * xr - 140, h * 0.34);
+        ctx.lineTo(w * xr - 140, h * 0.85);
+        ctx.stroke();
+      });
+      drawBokehDots(ctx, w, h, 20, 'rgba(251, 191, 36, 0.28)', 20, 90, 8);
+      drawPerspectiveFloor(ctx, w, h, h * 0.8, '#140c06');
+      break;
+    }
+
+    case 'hist-medieval-castle':
     case 'special-luxury-living':
     default: {
       const room = ctx.createLinearGradient(0, 0, w, h);

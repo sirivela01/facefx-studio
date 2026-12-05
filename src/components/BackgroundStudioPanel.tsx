@@ -274,7 +274,7 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search galaxy, palace, neon, forest..."
+              placeholder="Search historical, palace, galaxy, neon..."
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-cyan-400/50"
             />
           </div>

@@ -504,7 +504,8 @@ export type BackgroundCategory =
   | 'cinematic'
   | 'nature'
   | 'creative'
-  | 'special';
+  | 'special'
+  | 'historical';
 
 export interface VirtualBackgroundPreset {
   id: string;
