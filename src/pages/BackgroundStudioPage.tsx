@@ -406,7 +406,7 @@ export const BackgroundStudioPage: React.FC = () => {
             AI Virtual Background Studio
           </h1>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Real-time MediaPipe Selfie Segmentation • Switch 50+ studios, cinematic, nature &amp; custom backgrounds before or during recording.
+            Real-time MediaPipe Selfie Segmentation • Switch curated Space, Royal Palace, Neon, Forest, Studio &amp; custom backgrounds before or during recording.
           </p>
         </div>
 

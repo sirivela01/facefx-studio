@@ -178,7 +178,7 @@ export const HomeDashboard: React.FC = () => {
             >
               <Layers className="w-6 h-6 text-emerald-400 mb-2 group-hover:scale-110 transition-transform" />
               <div className="font-semibold text-sm text-white">AI Backgrounds</div>
-              <div className="text-xs text-zinc-400 mt-0.5">50+ Studios, Nature &amp; Neon</div>
+              <div className="text-xs text-zinc-400 mt-0.5">Space, Palace, Neon &amp; Studio</div>
             </button>
           </div>
         </div>
