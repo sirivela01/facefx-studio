@@ -4,6 +4,7 @@ import {
   FolderKanban,
   Home,
   Image as ImageIcon,
+  Languages,
   Palette,
   Redo2,
   Save,
@@ -24,6 +25,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
   { id: 'editor', label: 'Video Editor', icon: Video },
   { id: 'audio', label: 'Audio Studio', icon: Volume2 },
+  { id: 'translate', label: 'AI Dubbing', icon: Languages },
   { id: 'projects', label: 'My Projects', icon: FolderKanban },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -198,11 +200,13 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     ? 'Editor'
                     : item.id === 'audio'
                       ? 'Audio'
-                      : item.id === 'projects'
-                        ? 'Projects'
-                        : item.id === 'settings'
-                          ? 'Settings'
-                          : 'Home';
+                      : item.id === 'translate'
+                        ? 'Dubbing'
+                        : item.id === 'projects'
+                          ? 'Projects'
+                          : item.id === 'settings'
+                            ? 'Settings'
+                            : 'Home';
           return (
             <button
               key={item.id}

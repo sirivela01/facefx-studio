@@ -10,6 +10,7 @@ import {
   Eye,
   FlipHorizontal2,
   Frame,
+  Languages,
   Merge,
   Palette,
   Pause,
@@ -1013,6 +1014,14 @@ export const VideoEditorPage: React.FC = () => {
           >
             <Volume2 className="w-3.5 h-3.5" />
             CLEAN AUDIO (AI)
+          </button>
+
+          <button
+            onClick={() => setNav('translate')}
+            className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5"
+          >
+            <Languages className="w-3.5 h-3.5" />
+            MULTI-LANG AUDIO
           </button>
         </div>
       </div>

@@ -19,6 +19,9 @@ const VideoEditorPage = lazy(() =>
 const AudioStudioPage = lazy(() =>
   import('@/pages/AudioStudioPage').then((m) => ({ default: m.AudioStudioPage }))
 );
+const VideoTranslationPage = lazy(() =>
+  import('@/pages/VideoTranslationPage').then((m) => ({ default: m.VideoTranslationPage }))
+);
 const ProjectsPage = lazy(() =>
   import('@/pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
 );
@@ -49,6 +52,7 @@ const ActiveWorkspace: React.FC = () => {
           {nav === 'backgrounds' && <BackgroundStudioPage />}
           {nav === 'editor' && <VideoEditorPage />}
           {nav === 'audio' && <AudioStudioPage />}
+          {nav === 'translate' && <VideoTranslationPage />}
           {nav === 'projects' && <ProjectsPage />}
           {nav === 'settings' && <SettingsPage />}
         </Suspense>

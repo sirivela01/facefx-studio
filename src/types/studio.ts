@@ -5,6 +5,7 @@ export type NavSection =
   | 'backgrounds'
   | 'editor'
   | 'audio'
+  | 'translate'
   | 'projects'
   | 'settings';
 
