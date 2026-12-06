@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
   CheckCircle2,
+  Download,
   Mic,
   Music,
   Pause,
   Play,
   Repeat,
   RotateCcw,
+  Save,
   Sparkles,
   Square,
   Trash2,
@@ -30,6 +32,7 @@ import {
   generateBuiltInAudioTrack,
 } from '@/audio/audioStudioEngine';
 import { saveMediaBlob } from '@/storage/indexedDb';
+import { triggerBlobDownload } from '@/recording/videoRecorder';
 
 const WaveformBars: React.FC<{
   peaks: number[];
@@ -59,7 +62,7 @@ const WaveformBars: React.FC<{
 );
 
 export const AudioStudioPage: React.FC = () => {
-  const { project, updateProject, cleanedAudio, setCleanedAudio, showToast } = useStudio();
+  const { project, updateProject, saveCurrentProject, cleanedAudio, setCleanedAudio, showToast } = useStudio();
 
   const [sourceAudioUrl, setSourceAudioUrl] = useState<string | null>(null);
   const [sourceAudioName, setSourceAudioName] = useState<string>('Project Video Audio');
@@ -185,8 +188,15 @@ export const AudioStudioPage: React.FC = () => {
     setProcessing(true);
     try {
       const nextCfg: NoiseRemovalConfig = { ...cfg, enabled: true };
-      updateProject((p) => ({ ...p, noiseRemoval: nextCfg }));
       const result: CleanedAudioResult = await processAudioWithAI(targetBuf, nextCfg);
+      const cleanedKey = `cleaned_${Date.now()}`;
+      await saveMediaBlob(cleanedKey, result.wavBlob).catch(() => {});
+      updateProject((p) => ({
+        ...p,
+        noiseRemoval: nextCfg,
+        cleanedAudioMediaKey: cleanedKey,
+        cleanedAudioUrl: result.wavUrl,
+      }));
       setCleanedAudio(result);
       setPreviewMode('after');
       showToast(`AI Audio Cleaned! Reduced background noise floor by ${result.noiseReductionDb} dB`);
@@ -197,8 +207,64 @@ export const AudioStudioPage: React.FC = () => {
     }
   };
 
+  const activeCleanedUrl = cleanedAudio?.wavUrl ?? project.cleanedAudioUrl ?? null;
+
+  const handleDownloadCleanedAudio = async () => {
+    const cleanBase =
+      (sourceAudioName || project.name || 'facefx-cleaned-audio')
+        .replace(/\.[^.]+$/, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-') || 'facefx-cleaned-audio';
+
+    if (cleanedAudio?.wavBlob) {
+      triggerBlobDownload(cleanedAudio.wavBlob, `${cleanBase}-cleaned-ai.wav`);
+      showToast(`Downloading ${cleanBase}-cleaned-ai.wav`);
+      return;
+    }
+    if (project.cleanedAudioUrl) {
+      try {
+        const res = await fetch(project.cleanedAudioUrl);
+        const blob = await res.blob();
+        triggerBlobDownload(blob, `${cleanBase}-cleaned-ai.wav`);
+        showToast(`Downloading ${cleanBase}-cleaned-ai.wav`);
+        return;
+      } catch {
+        // fall through
+      }
+    }
+    showToast('Click CLEAN AUDIO (AI) first to generate cleaned audio.');
+  };
+
+  const handleSaveCleanedAudioToProject = async () => {
+    if (!cleanedAudio && !project.cleanedAudioUrl) {
+      showToast('Click CLEAN AUDIO (AI) first to generate cleaned audio.');
+      return;
+    }
+    try {
+      if (cleanedAudio) {
+        const cleanedKey = project.cleanedAudioMediaKey || `cleaned_${Date.now()}`;
+        await saveMediaBlob(cleanedKey, cleanedAudio.wavBlob);
+        updateProject((p) => ({
+          ...p,
+          noiseRemoval: { ...p.noiseRemoval, enabled: true },
+          cleanedAudioMediaKey: cleanedKey,
+          cleanedAudioUrl: cleanedAudio.wavUrl,
+        }));
+      }
+      await saveCurrentProject();
+      showToast('Cleaned Audio (AI) saved to project & enabled for Video Download!');
+    } catch {
+      showToast('Could not save cleaned audio to project.');
+    }
+  };
+
   const handleResetAudio = () => {
-    updateProject((p) => ({ ...p, noiseRemoval: { ...DEFAULT_NOISE_REMOVAL } }));
+    updateProject((p) => ({
+      ...p,
+      noiseRemoval: { ...DEFAULT_NOISE_REMOVAL },
+      cleanedAudioMediaKey: undefined,
+      cleanedAudioUrl: undefined,
+    }));
     setCleanedAudio(null);
     setPreviewMode('before');
     showToast('Audio cleaning settings reset');
@@ -207,7 +273,7 @@ export const AudioStudioPage: React.FC = () => {
   const togglePlayPreview = () => {
     const el = audioElRef.current;
     if (!el) return;
-    const url = previewMode === 'after' && cleanedAudio ? cleanedAudio.wavUrl : sourceAudioUrl;
+    const url = previewMode === 'after' && activeCleanedUrl ? activeCleanedUrl : sourceAudioUrl;
     if (!url) {
       showToast('Load audio or run Clean Audio first');
       return;
@@ -224,12 +290,12 @@ export const AudioStudioPage: React.FC = () => {
   useEffect(() => {
     const el = audioElRef.current;
     if (!el || !isPlaying) return;
-    const url = previewMode === 'after' && cleanedAudio ? cleanedAudio.wavUrl : sourceAudioUrl;
+    const url = previewMode === 'after' && activeCleanedUrl ? activeCleanedUrl : sourceAudioUrl;
     if (url && el.src !== url) {
       el.src = url;
       el.play().catch(() => {});
     }
-  }, [previewMode, cleanedAudio, sourceAudioUrl, isPlaying]);
+  }, [previewMode, activeCleanedUrl, sourceAudioUrl, isPlaying]);
 
   const addBuiltInTrack = async (id: string, name: string, kind: 'music' | 'sfx') => {
     const gen = await generateBuiltInAudioTrack(id);
@@ -367,6 +433,16 @@ export const AudioStudioPage: React.FC = () => {
             <Wand2 className="w-4 h-4" />
             {processing ? 'Processing AI Denoise...' : 'CLEAN AUDIO (AI)'}
           </button>
+
+          {activeCleanedUrl && (
+            <button
+              onClick={() => void handleDownloadCleanedAudio()}
+              className="px-4 py-3 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-sm flex items-center gap-2 transition"
+            >
+              <Download className="w-4 h-4" />
+              Download Cleaned (.wav)
+            </button>
+          )}
         </div>
       </div>
 
@@ -424,7 +500,7 @@ export const AudioStudioPage: React.FC = () => {
               </button>
               <button
                 onClick={() => setPreviewMode('after')}
-                disabled={!cleanedAudio}
+                disabled={!activeCleanedUrl}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-40 ${
                   previewMode === 'after' ? 'bg-emerald-500/25 text-emerald-200' : 'text-zinc-400'
                 }`}
@@ -433,13 +509,13 @@ export const AudioStudioPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={togglePlayPreview}
                 className="px-4 py-2 rounded-xl neon-gradient-btn text-white text-xs font-semibold flex items-center gap-1.5"
               >
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                {isPlaying ? 'Pause' : `Play ${previewMode === 'after' && cleanedAudio ? 'Cleaned' : 'Original'}`}
+                {isPlaying ? 'Pause' : `Play ${previewMode === 'after' && activeCleanedUrl ? 'Cleaned' : 'Original'}`}
               </button>
               <button
                 onClick={handleResetAudio}
@@ -450,6 +526,36 @@ export const AudioStudioPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {activeCleanedUrl && (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/30 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-emerald-200">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  Cleaned Audio (AI) is Ready
+                </div>
+                <div className="text-[11px] text-emerald-300/80 mt-0.5">
+                  Download the standalone .wav file or save it to your project for Video Editor Download.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => void handleSaveCleanedAudioToProject()}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Save className="w-3.5 h-3.5 text-violet-300" />
+                  Save Cleaned Audio
+                </button>
+                <button
+                  onClick={() => void handleDownloadCleanedAudio()}
+                  className="px-4 py-2 rounded-xl neon-gradient-btn text-white text-xs font-bold flex items-center gap-1.5 shadow-neon"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Cleaned (.wav)
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* AI Noise Reduction Controls */}

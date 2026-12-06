@@ -38,7 +38,7 @@ export const ExportModal: React.FC = () => {
     includeTransitions: true,
     includeBackgroundMusic: true,
     includeOriginalAudio: true,
-    includeCleanedAudio: Boolean(cleanedAudio || project.noiseRemoval.enabled),
+    includeCleanedAudio: Boolean(cleanedAudio || project.cleanedAudioUrl || project.noiseRemoval.enabled),
     filename: project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'facefx-studio-export',
   });
 
@@ -53,11 +53,11 @@ export const ExportModal: React.FC = () => {
     if (exportModalOpen) {
       setExportCfg((prev) => ({
         ...prev,
-        includeCleanedAudio: Boolean(cleanedAudio || project.noiseRemoval.enabled),
+        includeCleanedAudio: Boolean(cleanedAudio || project.cleanedAudioUrl || project.noiseRemoval.enabled),
         filename: project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'facefx-studio-export',
       }));
     }
-  }, [exportModalOpen, cleanedAudio, project.name, project.noiseRemoval.enabled]);
+  }, [exportModalOpen, cleanedAudio, project.cleanedAudioUrl, project.name, project.noiseRemoval.enabled]);
 
   if (!exportModalOpen) return null;
 
@@ -84,7 +84,7 @@ export const ExportModal: React.FC = () => {
         visualEffects: project.visualEffects,
         overlays: project.overlays,
         noiseRemoval: project.noiseRemoval,
-        cleanedAudioUrl: cleanedAudio?.wavUrl ?? null,
+        cleanedAudioUrl: cleanedAudio?.wavUrl ?? project.cleanedAudioUrl ?? null,
         muteOriginalVideoAudio: project.muteOriginalVideoAudio,
         onProgress: (pct, msg) => {
           setProgress(pct);

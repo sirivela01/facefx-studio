@@ -572,4 +572,6 @@ export interface StudioProject {
   overlays: EditorOverlay[];
   noiseRemoval: NoiseRemovalConfig;
   muteOriginalVideoAudio: boolean;
+  cleanedAudioMediaKey?: string;
+  cleanedAudioUrl?: string;
 }

@@ -131,10 +131,15 @@ export async function loadProjectWithMedia(id: string): Promise<StudioProject | 
     })
   );
 
+  const cleanedBlob = project.cleanedAudioMediaKey
+    ? await getMediaBlob(project.cleanedAudioMediaKey)
+    : null;
+
   return {
     ...project,
     clips: rehydratedClips,
     audioTracks: rehydratedAudio,
+    cleanedAudioUrl: cleanedBlob ? URL.createObjectURL(cleanedBlob) : project.cleanedAudioUrl,
   };
 }
 
