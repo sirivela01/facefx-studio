@@ -158,6 +158,11 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   try {
     parsed = text ? JSON.parse(text) : null;
   } catch {
+    if (text.trimStart().startsWith('<')) {
+      throw new Error(
+        'STATIC_HOST_ONLY: This site is currently hosted on a Static Site (which cannot run /api routes or FFmpeg). Deploy the Node Web Service from render.yaml or connect its URL in Backend Settings.'
+      );
+    }
     throw new Error(
       `Backend API returned non-JSON response (HTTP ${res.status}). Make sure FaceFX backend server is running.`
     );

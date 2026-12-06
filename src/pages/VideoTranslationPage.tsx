@@ -350,9 +350,36 @@ export const VideoTranslationPage: React.FC = () => {
         )}
 
         {serverError && (
-          <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-xs text-red-200 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-            <span>{serverError}</span>
+          <div
+            className={`p-3.5 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              serverError.includes('STATIC_HOST_ONLY')
+                ? 'bg-amber-500/15 border-amber-400/35 text-amber-100'
+                : 'bg-red-500/15 border-red-500/30 text-red-200'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  serverError.includes('STATIC_HOST_ONLY') ? 'text-amber-400' : 'text-red-400'
+                }`}
+              />
+              <div className="space-y-1">
+                <div>{serverError.replace('STATIC_HOST_ONLY: ', '')}</div>
+                {serverError.includes('STATIC_HOST_ONLY') && (
+                  <div className="text-[11px] text-amber-200/85">
+                    In Render Dashboard: deploy a <strong>Node Web Service</strong> (<code className="text-white">npm ci && npm run build</code> → <code className="text-white">npm start</code>) with <code className="text-white">OPENAI_API_KEY</code>, <code className="text-white">GEMINI_API_KEY</code>, and <code className="text-white">ELEVENLABS_API_KEY</code>, then paste its URL in <strong>Backend Settings</strong> (or open the Web Service URL directly).
+                  </div>
+                )}
+              </div>
+            </div>
+            {serverError.includes('STATIC_HOST_ONLY') && (
+              <button
+                onClick={() => setShowApiConfig(true)}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-100 font-semibold shrink-0"
+              >
+                Enter Backend URL
+              </button>
+            )}
           </div>
         )}
       </div>
