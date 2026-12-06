@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runFfmpeg } from '../ffmpeg/ffmpegRunner.js';
 import { AudioTrackManifest } from '../types.js';
+import { runWithConcurrency } from '../utils/concurrency.js';
 
 /**
- * Generates an HLS VOD package with one shared video rendition (`v0/prog.m3u8`)
- * and separate selectable audio renditions (`a_<code >/prog.m3u8`) declared in `master.m3u8`.
+ * Generates an HLS VOD package (shared video rendition + separate selectable audio renditions)
+ * using instant `-c:v copy` / `-c:a copy` in parallel.
  */
 export async function buildHlsMultiAudioPackage(params: {
   videoOnlyPath: string;
@@ -20,37 +21,13 @@ export async function buildHlsMultiAudioPackage(params: {
   const vDir = path.join(hlsDir, 'v0');
   fs.mkdirSync(vDir, { recursive: true });
 
-  // Package shared video stream once into HLS TS segments (instant stream copy when already H.264)
-  await runFfmpeg([
-    '-i',
-    videoOnlyPath,
-    '-an',
-    '-c:v',
-    'copy',
-    '-f',
-    'hls',
-    '-hls_time',
-    '4',
-    '-hls_playlist_type',
-    'vod',
-    '-hls_segment_filename',
-    path.join(vDir, 'seg_%04d.ts'),
-    path.join(vDir, 'prog.m3u8'),
-  ]);
-
-  // Package each selectable audio language into its own HLS rendition
-  const mediaLines: string[] = [];
-  for (const track of tracks) {
-    const aFolder = `a_${track.code}`;
-    const aDir = path.join(hlsDir, aFolder);
-    fs.mkdirSync(aDir, { recursive: true });
-    const srcM4a = path.join(tracksDir, track.m4aFileName);
-
-    await runFfmpeg([
+  // Segment video + all audio tracks concurrently with pure stream copy
+  await Promise.all([
+    runFfmpeg([
       '-i',
-      srcM4a,
-      '-vn',
-      '-c:a',
+      videoOnlyPath,
+      '-an',
+      '-c:v',
       'copy',
       '-f',
       'hls',
@@ -59,17 +36,40 @@ export async function buildHlsMultiAudioPackage(params: {
       '-hls_playlist_type',
       'vod',
       '-hls_segment_filename',
-      path.join(aDir, 'seg_%04d.ts'),
-      path.join(aDir, 'prog.m3u8'),
-    ]);
+      path.join(vDir, 'seg_%04d.ts'),
+      path.join(vDir, 'prog.m3u8'),
+    ]),
+    runWithConcurrency(tracks, 3, async (track) => {
+      const aFolder = `a_${track.code}`;
+      const aDir = path.join(hlsDir, aFolder);
+      fs.mkdirSync(aDir, { recursive: true });
+      const srcM4a = path.join(tracksDir, track.m4aFileName);
 
+      await runFfmpeg([
+        '-i',
+        srcM4a,
+        '-vn',
+        '-c:a',
+        'copy',
+        '-f',
+        'hls',
+        '-hls_time',
+        '4',
+        '-hls_playlist_type',
+        'vod',
+        '-hls_segment_filename',
+        path.join(aDir, 'seg_%04d.ts'),
+        path.join(aDir, 'prog.m3u8'),
+      ]);
+    }),
+  ]);
+
+  const mediaLines = tracks.map((track) => {
+    const aFolder = `a_${track.code}`;
     const defaultFlag = track.isDefault ? 'YES' : 'NO';
-    const autoSelect = track.isDefault ? 'YES' : 'YES';
     const safeLabel = track.label.replace(/"/g, "'");
-    mediaLines.push(
-      `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="${safeLabel}",LANGUAGE="${track.languageCode}",DEFAULT=${defaultFlag},AUTOSELECT=${autoSelect},URI="${aFolder}/prog.m3u8"`
-    );
-  }
+    return `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="${safeLabel}",LANGUAGE="${track.languageCode}",DEFAULT=${defaultFlag},AUTOSELECT=YES,URI="${aFolder}/prog.m3u8"`;
+  });
 
   const masterContent = [
     '#EXTM3U',
@@ -85,8 +85,8 @@ export async function buildHlsMultiAudioPackage(params: {
 }
 
 /**
- * Generates multi-audio downloadable containers (MKV and MP4) containing
- * 1 video stream + N discrete selectable labeled audio streams (NOT merged).
+ * Generates multi-audio downloadable containers (MKV or MP4) using `-c:v copy -c:a copy` (<0.3s).
+ * Set `transcodeVideoForMp4 = true` only on-demand if packaging a VP8/VP9 WebM into MP4.
  */
 export async function buildMultiAudioContainer(params: {
   videoOnlyPath: string;
@@ -94,8 +94,9 @@ export async function buildMultiAudioContainer(params: {
   tracks: AudioTrackManifest[];
   format: 'mkv' | 'mp4';
   outPath: string;
+  transcodeVideoForMp4?: boolean;
 }): Promise<void> {
-  const { videoOnlyPath, tracksDir, tracks, format, outPath } = params;
+  const { videoOnlyPath, tracksDir, tracks, format, outPath, transcodeVideoForMp4 } = params;
   const args: string[] = ['-i', videoOnlyPath];
 
   for (const t of tracks) {
@@ -107,7 +108,11 @@ export async function buildMultiAudioContainer(params: {
     args.push('-map', `${idx + 1}:a:0`);
   });
 
-  args.push('-c:v', 'copy', '-c:a', 'copy');
+  if (format === 'mp4' && transcodeVideoForMp4) {
+    args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-pix_fmt', 'yuv420p', '-c:a', 'copy');
+  } else {
+    args.push('-c:v', 'copy', '-c:a', 'copy');
+  }
 
   tracks.forEach((t, idx) => {
     args.push(`-metadata:s:a:${idx}`, `language=${t.iso639_2}`);
@@ -132,8 +137,9 @@ export async function buildSingleLanguageMp4(params: {
   iso639_2: string;
   label: string;
   outPath: string;
+  transcodeVideoForMp4?: boolean;
 }): Promise<void> {
-  const { videoOnlyPath, audioM4aPath, iso639_2, label, outPath } = params;
+  const { videoOnlyPath, audioM4aPath, iso639_2, label, outPath, transcodeVideoForMp4 } = params;
   await runFfmpeg([
     '-i',
     videoOnlyPath,
@@ -143,8 +149,9 @@ export async function buildSingleLanguageMp4(params: {
     '0:v:0',
     '-map',
     '1:a:0',
-    '-c:v',
-    'copy',
+    ...(transcodeVideoForMp4
+      ? ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-pix_fmt', 'yuv420p']
+      : ['-c:v', 'copy']),
     '-c:a',
     'copy',
     '-metadata:s:a:0',

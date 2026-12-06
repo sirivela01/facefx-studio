@@ -3,6 +3,7 @@ import path from 'node:path';
 import { SERVER_CONFIG } from '../config.js';
 import { normalizeLanguageCode } from '../languages.js';
 import { TranscriptSegment } from '../types.js';
+import { fetchWithTimeoutRetry } from '../utils/concurrency.js';
 
 export interface WhisperTranscriptionResult {
   languageCode: string;
@@ -43,13 +44,17 @@ async function transcribeWithOpenAIWhisper(
     form.append('language', normalizeLanguageCode(languageHint).code);
   }
 
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${SERVER_CONFIG.openaiApiKey}`,
+  const res = await fetchWithTimeoutRetry(
+    'https://api.openai.com/v1/audio/transcriptions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${SERVER_CONFIG.openaiApiKey}`,
+      },
+      body: form,
     },
-    body: form,
-  });
+    { timeoutMs: 75_000, maxRetries: 2 }
+  );
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -110,21 +115,25 @@ async function transcribeWithGeminiFallback(
     '{"languageCode":"<ISO-639-1 e.g. te, en, hi, ta, kn, ml, bn>","segments":[{"start":0.0,"end":3.2,"text":"..."}]}',
   ].join('\n');
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inlineData: { mimeType: 'audio/mpeg', data: b64 } },
-          ],
-        },
-      ],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-    }),
-  });
+  const res = await fetchWithTimeoutRetry(
+    endpoint,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType: 'audio/mpeg', data: b64 } },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+      }),
+    },
+    { timeoutMs: 75_000, maxRetries: 2 }
+  );
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

@@ -6,7 +6,7 @@ import multer from 'multer';
 import { getCapabilities, SERVER_CONFIG } from '../config.js';
 import { probeMedia } from '../ffmpeg/ffmpegRunner.js';
 import { getLanguageByCode, SUPPORTED_LANGUAGES } from '../languages.js';
-import { buildSingleLanguageMp4 } from '../pipeline/mediaPackager.js';
+import { buildMultiAudioContainer, buildSingleLanguageMp4 } from '../pipeline/mediaPackager.js';
 import { startTranslationJobAsync } from '../pipeline/translationJobRunner.js';
 import {
   getJobState,
@@ -458,6 +458,7 @@ videoTranslationRouter.get('/download/:video_id', async (req, res) => {
         iso639_2: getLanguageByCode(track.languageCode).iso639_2,
         label: track.label,
         outPath: singleOut,
+        transcodeVideoForMp4: !videoOnlyPath.endsWith('.mp4'),
       });
     }
 
@@ -468,8 +469,20 @@ videoTranslationRouter.get('/download/:video_id', async (req, res) => {
   // Multi-audio package containing ALL generated languages
   const targetFile = path.join(videoDir, format === 'mp4' ? 'all_languages.mp4' : 'all_languages.mkv');
   if (!fs.existsSync(targetFile)) {
-    res.status(409).json({ error: 'Multi-audio video package has not finished generating yet.' });
-    return;
+    const videoOnlyPath = meta.normalizedVideoPath || path.join(videoDir, 'video_only.mkv');
+    if (format === 'mp4' && meta.published && meta.tracks.length > 0 && fs.existsSync(videoOnlyPath)) {
+      await buildMultiAudioContainer({
+        videoOnlyPath,
+        tracksDir: path.join(videoDir, 'tracks'),
+        tracks: meta.tracks,
+        format: 'mp4',
+        outPath: targetFile,
+        transcodeVideoForMp4: !videoOnlyPath.endsWith('.mp4'),
+      });
+    } else {
+      res.status(409).json({ error: 'Multi-audio video package has not finished generating yet.' });
+      return;
+    }
   }
   const mime = format === 'mp4' ? 'video/mp4' : 'video/x-matroska';
   sendRangeFile(req, res, targetFile, mime, `${baseName}-multilang.${format}`);

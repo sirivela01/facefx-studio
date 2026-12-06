@@ -3,6 +3,7 @@ import path from 'node:path';
 import { SERVER_CONFIG } from '../config.js';
 import { getLanguageByCode } from '../languages.js';
 import { VoiceGenerationMode } from '../types.js';
+import { fetchWithTimeoutRetry } from '../utils/concurrency.js';
 
 export interface VoiceSynthesisResult {
   audioPath: string;
@@ -26,13 +27,17 @@ export async function isolateVocalsWithElevenLabs(
   const form = new FormData();
   form.append('audio', new Blob([bytes], { type: mime }), path.basename(sourceAudioPath));
 
-  const res = await fetch('https://api.elevenlabs.io/v1/audio-isolation', {
-    method: 'POST',
-    headers: {
-      'xi-api-key': SERVER_CONFIG.elevenlabsApiKey,
+  const res = await fetchWithTimeoutRetry(
+    'https://api.elevenlabs.io/v1/audio-isolation',
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': SERVER_CONFIG.elevenlabsApiKey,
+      },
+      body: form,
     },
-    body: form,
-  });
+    { timeoutMs: 60_000, maxRetries: 1 }
+  );
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -66,13 +71,17 @@ export async function createConsentedSpeakerClone(
     'Authorized temporary voice profile created with explicit speaker consent inside FaceFX Studio.'
   );
 
-  const res = await fetch('https://api.elevenlabs.io/v1/voices/add', {
-    method: 'POST',
-    headers: {
-      'xi-api-key': SERVER_CONFIG.elevenlabsApiKey,
+  const res = await fetchWithTimeoutRetry(
+    'https://api.elevenlabs.io/v1/voices/add',
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': SERVER_CONFIG.elevenlabsApiKey,
+      },
+      body: form,
     },
-    body: form,
-  });
+    { timeoutMs: 45_000, maxRetries: 1 }
+  );
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -121,7 +130,7 @@ export async function synthesizeTranslatedSegment(params: {
     const mode: VoiceGenerationMode = clonedVoiceId ? 'elevenlabs_cloned' : 'elevenlabs_tts';
     const mp3Path = `${outAudioBasePath}.mp3`;
 
-    const res = await fetch(
+    const res = await fetchWithTimeoutRetry(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
       {
         method: 'POST',
@@ -140,7 +149,8 @@ export async function synthesizeTranslatedSegment(params: {
             use_speaker_boost: true,
           },
         }),
-      }
+      },
+      { timeoutMs: 45_000, maxRetries: 2 }
     );
 
     if (!res.ok) {

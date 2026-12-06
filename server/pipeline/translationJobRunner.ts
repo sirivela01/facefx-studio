@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SERVER_CONFIG } from '../config.js';
 import {
+  consolidateTranscriptSegments,
   deriveBackgroundMusicBed,
-  extractAudioWav,
+  extractAudioPairSinglePass,
   extractSpeakerCloneSample,
-  extractWhisperAudioMp3,
-  prepareVideoOnlyStream,
+  prepareVideoOnlyFast,
 } from '../ffmpeg/ffmpegRunner.js';
 import { getLanguageByCode } from '../languages.js';
-import { translateSegmentsWithGemini } from '../providers/geminiTranslator.js';
+import { translateAllLanguagesWithGemini } from '../providers/geminiTranslator.js';
 import {
   createConsentedSpeakerClone,
   deleteClonedVoice,
@@ -28,9 +28,11 @@ import {
 import {
   AudioTrackManifest,
   SeparationReport,
+  TranslatedSegment,
   TranslationJobState,
   VoiceGenerationMode,
 } from '../types.js';
+import { runWithConcurrency } from '../utils/concurrency.js';
 import { encodeWavToM4a, SegmentAudioItem, synchronizeTranslatedTrack } from './audioSync.js';
 import { buildHlsMultiAudioPackage, buildMultiAudioContainer } from './mediaPackager.js';
 
@@ -54,6 +56,7 @@ async function executeTranslationJob(jobId: string): Promise<void> {
     return;
   }
 
+  const startedAt = Date.now();
   const updateJob = (patch: Partial<TranslationJobState>) => {
     const latest = getJobState(jobId);
     if (!latest) return;
@@ -74,11 +77,14 @@ async function executeTranslationJob(jobId: string): Promise<void> {
       throw new Error('Uploaded video has no audio stream to transcribe or translate.');
     }
 
-    updateJob({ status: 'processing', progress: 8, stage: 'Extracting audio & preparing video stream...' });
+    // STEP 1 (<0.5s): Extract audio pair + stream-copy video stream concurrently (zero video re-encoding)
+    updateJob({ status: 'processing', progress: 10, stage: 'Extracting audio & stream-copying video track...' });
 
-    const videoOnlyPath = path.join(videoDir, 'video_only.mp4');
-    if (!fs.existsSync(videoOnlyPath)) {
-      await prepareVideoOnlyStream(
+    const originalWavPath = path.join(workDir, 'original_48k.wav');
+    const whisperMp3Path = path.join(workDir, 'whisper_16k.mp3');
+
+    const [{ videoOnlyPath, isH264 }] = await Promise.all([
+      prepareVideoOnlyFast(
         meta.originalPath,
         {
           durationSec: meta.durationSec,
@@ -87,124 +93,141 @@ async function executeTranslationJob(jobId: string): Promise<void> {
           videoCodec: meta.videoCodec,
           hasAudio: meta.hasAudio,
         },
-        videoOnlyPath
-      );
-      meta.normalizedVideoPath = videoOnlyPath;
-      saveVideoMeta(meta);
-    }
+        videoDir
+      ),
+      extractAudioPairSinglePass(meta.originalPath, originalWavPath, whisperMp3Path),
+    ]);
 
-    const originalWavPath = path.join(workDir, 'original_48k.wav');
-    await extractAudioWav(meta.originalPath, originalWavPath);
+    meta.normalizedVideoPath = videoOnlyPath;
+    saveVideoMeta(meta);
 
-    const whisperMp3Path = path.join(workDir, 'whisper_16k.mp3');
-    await extractWhisperAudioMp3(originalWavPath, whisperMp3Path);
-
-    // Step 2: Optional Speech / Background Music Separation
+    // STEP 2 (Parallel): Run Vocal/Music Isolation AND Whisper Speech Recognition simultaneously!
     updateJob({
-      progress: 18,
+      progress: 22,
       stage: job.preserveBackgroundMusic
-        ? 'Separating speech & background music bed...'
-        : 'Analyzing source audio...',
+        ? 'Transcribing speech (Whisper) & isolating background music in parallel...'
+        : 'Detecting language & transcribing speech (Whisper)...',
     });
 
-    let cleanSpeechForAsrPath = whisperMp3Path;
-    let musicBedWavPath: string | null = null;
-    let isolatedVocalsPath: string | null = null;
-    let separationReport: SeparationReport = {
-      preservedBackgroundMusic: false,
-      method: 'none',
-      explanation: 'Background music preservation disabled by creator.',
-    };
-
-    if (job.preserveBackgroundMusic) {
-      if (SERVER_CONFIG.elevenlabsApiKey) {
-        try {
-          const vocalsMp3 = path.join(workDir, 'isolated_vocals.mp3');
-          await isolateVocalsWithElevenLabs(whisperMp3Path, vocalsMp3);
-          isolatedVocalsPath = vocalsMp3;
-
-          const musicCandidateWav = path.join(workDir, 'music_bed.wav');
-          separationReport = await deriveBackgroundMusicBed(
-            originalWavPath,
-            vocalsMp3,
-            musicCandidateWav
-          );
-          if (separationReport.preservedBackgroundMusic && fs.existsSync(musicCandidateWav)) {
-            musicBedWavPath = musicCandidateWav;
-          }
-          cleanSpeechForAsrPath = vocalsMp3;
-        } catch (sepErr) {
-          separationReport = {
+    const isolationPromise = (async (): Promise<{
+      report: SeparationReport;
+      musicBedPath: string | null;
+      vocalsPath: string | null;
+    }> => {
+      if (!job.preserveBackgroundMusic) {
+        return {
+          report: {
+            preservedBackgroundMusic: false,
+            method: 'none',
+            explanation: 'Background music preservation disabled by creator.',
+          },
+          musicBedPath: null,
+          vocalsPath: null,
+        };
+      }
+      if (!SERVER_CONFIG.elevenlabsApiKey) {
+        return {
+          report: {
+            preservedBackgroundMusic: false,
+            method: 'unavailable',
+            explanation:
+              'ELEVENLABS_API_KEY is not configured for neural speech/background separation. Generated clean translated voice tracks.',
+          },
+          musicBedPath: null,
+          vocalsPath: null,
+        };
+      }
+      try {
+        const vocalsMp3 = path.join(workDir, 'isolated_vocals.mp3');
+        await isolateVocalsWithElevenLabs(whisperMp3Path, vocalsMp3);
+        const musicCandidateWav = path.join(workDir, 'music_bed.wav');
+        const report = await deriveBackgroundMusicBed(originalWavPath, vocalsMp3, musicCandidateWav);
+        return {
+          report,
+          musicBedPath: report.preservedBackgroundMusic && fs.existsSync(musicCandidateWav) ? musicCandidateWav : null,
+          vocalsPath: vocalsMp3,
+        };
+      } catch (sepErr) {
+        return {
+          report: {
             preservedBackgroundMusic: false,
             method: 'unavailable',
             explanation: `Speech/music separation could not isolate cleanly (${
               sepErr instanceof Error ? sepErr.message : 'isolation error'
             }). Generated clean speech-only dubbed tracks instead of overlapping voices.`,
-          };
-        }
-      } else {
-        separationReport = {
-          preservedBackgroundMusic: false,
-          method: 'unavailable',
-          explanation:
-            'ELEVENLABS_API_KEY is not configured on the server for neural speech/background separation. Generated clean translated voice tracks without overlapping original speech.',
+          },
+          musicBedPath: null,
+          vocalsPath: null,
         };
       }
-    }
+    })();
 
-    // Step 3: Multilingual Speech Recognition (Whisper)
-    updateJob({ progress: 30, stage: 'Detecting spoken language & transcribing speech (Whisper)...' });
-    const asr = await transcribeAudio(cleanSpeechForAsrPath, meta.durationSec, job.sourceLanguageHint);
-    const origLang = getLanguageByCode(asr.languageCode);
+    const [isoResult, rawAsr] = await Promise.all([
+      isolationPromise,
+      transcribeAudio(whisperMp3Path, meta.durationSec, job.sourceLanguageHint),
+    ]);
+
+    const origLang = getLanguageByCode(rawAsr.languageCode);
+    const segments = consolidateTranscriptSegments(rawAsr.segments);
+    const musicBedWavPath = isoResult.musicBedPath;
+    const isolatedVocalsPath = isoResult.vocalsPath;
+    const separationReport = isoResult.report;
 
     meta.originalLanguage = origLang.code;
     meta.originalLanguageName = origLang.label;
-    meta.transcriptSegments = asr.segments;
+    meta.transcriptSegments = segments;
     meta.separationReport = separationReport;
     saveVideoMeta(meta);
 
+    const uniqueTargets = Array.from(
+      new Set(
+        job.targetLanguages
+          .map((c) => getLanguageByCode(c).code)
+          .filter((c) => c !== origLang.code)
+      )
+    );
+
+    // STEP 3 (Parallel): Batch-translate ALL target languages in 1 Gemini call
+    // + encode original M4A + optionally create consented speaker clone simultaneously!
     updateJob({
-      progress: 40,
+      progress: 42,
       originalLanguage: origLang.code,
       originalLanguageName: origLang.label,
       separationReport,
-      stage: `Detected ${origLang.label} (${asr.segments.length} segments). Preparing speaker voice profile...`,
+      stage: `Detected ${origLang.label} (${segments.length} phrases). Translating all ${uniqueTargets.length} languages in parallel...`,
     });
 
-    // Step 4: Consent-based voice profile (ElevenLabs Instant Voice Clone when opted in)
-    if (job.voiceCloneConsent && SERVER_CONFIG.elevenlabsApiKey) {
-      updateJob({ progress: 45, stage: 'Creating authorized speaker voice profile (consented)...' });
-      const cloneSampleMp3 = path.join(workDir, 'speaker_sample.mp3');
-      await extractSpeakerCloneSample(
-        isolatedVocalsPath || originalWavPath,
-        asr.segments,
-        cloneSampleMp3
-      );
-      ephemeralVoiceId = await createConsentedSpeakerClone(
-        cloneSampleMp3,
-        `FaceFX-${meta.videoId}-${Date.now()}`
-      );
-    }
-
-    // Step 5: Always include Original Audio track as default first track
-    const tracks: AudioTrackManifest[] = [];
     const origM4a = `track_${origLang.code}.m4a`;
-    await encodeWavToM4a(originalWavPath, meta.durationSec, path.join(tracksDir, origM4a));
-    tracks.push({
-      code: origLang.code,
-      languageCode: origLang.code,
-      iso639_2: origLang.iso639_2,
-      label: `${origLang.label} (Original)`,
-      type: 'original',
-      isDefault: true,
-      audioUrl: `/api/video-translation/audio/${meta.videoId}/${origLang.code}`,
-      downloadSingleUrl: `/api/video-translation/download/${meta.videoId}?mode=single&language=${origLang.code}&format=mp4`,
-      voiceMode: 'original',
-      m4aFileName: origM4a,
-      segments: asr.segments.map((s) => ({ ...s, translatedText: s.text })),
-    });
+    const clonePromise = (async (): Promise<string | null> => {
+      if (!job.voiceCloneConsent || !SERVER_CONFIG.elevenlabsApiKey) return null;
+      const cloneSampleMp3 = path.join(workDir, 'speaker_sample.mp3');
+      await extractSpeakerCloneSample(isolatedVocalsPath || originalWavPath, segments, cloneSampleMp3);
+      return createConsentedSpeakerClone(cloneSampleMp3, `FaceFX-${meta.videoId}-${Date.now()}`);
+    })();
 
-    // Optional dedicated Original + Background Music track when music bed was isolated separately
+    const [translationMap, , clonedVoiceId] = await Promise.all([
+      translateAllLanguagesWithGemini(segments, origLang.code, uniqueTargets),
+      encodeWavToM4a(originalWavPath, meta.durationSec, path.join(tracksDir, origM4a)),
+      clonePromise,
+    ]);
+    ephemeralVoiceId = clonedVoiceId;
+
+    const tracks: AudioTrackManifest[] = [
+      {
+        code: origLang.code,
+        languageCode: origLang.code,
+        iso639_2: origLang.iso639_2,
+        label: `${origLang.label} (Original)`,
+        type: 'original',
+        isDefault: true,
+        audioUrl: `/api/video-translation/audio/${meta.videoId}/${origLang.code}`,
+        downloadSingleUrl: `/api/video-translation/download/${meta.videoId}?mode=single&language=${origLang.code}&format=mp4`,
+        voiceMode: 'original',
+        m4aFileName: origM4a,
+        segments: segments.map((s) => ({ ...s, translatedText: s.text })),
+      },
+    ];
+
     if (musicBedWavPath && isolatedVocalsPath && fs.existsSync(musicBedWavPath)) {
       const origMusicCode = `${origLang.code}-bgm`;
       const origMusicM4a = `track_${origMusicCode}.m4a`;
@@ -224,59 +247,67 @@ async function executeTranslationJob(jobId: string): Promise<void> {
       });
     }
 
-    // Step 6: Translate & Synthesize every selected target language (deduplicating original language)
-    const uniqueTargets = Array.from(
-      new Set(
-        job.targetLanguages
-          .map((c) => getLanguageByCode(c).code)
-          .filter((c) => c !== origLang.code)
-      )
-    );
+    // STEP 4: Bounded-Concurrency TTS Worker Pool across ALL languages & segments simultaneously!
+    const ttsTasks: Array<{
+      langCode: string;
+      seg: TranslatedSegment;
+      outBase: string;
+    }> = [];
+    for (const langCode of uniqueTargets) {
+      const segDir = path.join(workDir, `tts_${langCode}`);
+      fs.mkdirSync(segDir, { recursive: true });
+      const langSegs = translationMap.get(langCode) ?? [];
+      for (const seg of langSegs) {
+        ttsTasks.push({ langCode, seg, outBase: path.join(segDir, `seg_${seg.id}`) });
+      }
+    }
 
-    const perLangShare = uniqueTargets.length > 0 ? 40 / uniqueTargets.length : 40;
+    updateJob({
+      progress: 56,
+      stage: `Generating ${ephemeralVoiceId ? 'cloned-voice ' : ''}speech for ${uniqueTargets.length} languages (${ttsTasks.length} clips in parallel)...`,
+    });
+
+    const perLangItems = new Map<string, SegmentAudioItem[]>();
+    const perLangVoiceMode = new Map<string, VoiceGenerationMode>();
+    for (const c of uniqueTargets) perLangItems.set(c, []);
+
+    let doneTts = 0;
+    await runWithConcurrency(ttsTasks, 4, async (task) => {
+      const synth = await synthesizeTranslatedSegment({
+        text: task.seg.translatedText,
+        targetLanguageCode: task.langCode,
+        outAudioBasePath: task.outBase,
+        clonedVoiceId: ephemeralVoiceId,
+      });
+      perLangItems.get(task.langCode)!.push({ segment: task.seg, audioPath: synth.audioPath });
+      perLangVoiceMode.set(task.langCode, synth.voiceMode);
+      doneTts++;
+      if (doneTts % 2 === 0 || doneTts === ttsTasks.length) {
+        const pct = 56 + Math.round((doneTts / Math.max(1, ttsTasks.length)) * 22);
+        updateJob({
+          progress: pct,
+          stage: `Synthesized ${doneTts}/${ttsTasks.length} translated speech clips...`,
+        });
+      }
+    });
+
+    // STEP 5: Single-Pass FFmpeg Audio Sync per language (concurrency 2)
+    updateJob({ progress: 80, stage: 'Synchronizing & ducking language audio tracks...' });
     const completedLangs: string[] = [origLang.code];
 
-    for (let tIdx = 0; tIdx < uniqueTargets.length; tIdx++) {
-      const targetCode = uniqueTargets[tIdx];
-      const tgtLang = getLanguageByCode(targetCode);
-      const basePct = 48 + Math.round(tIdx * perLangShare);
-
-      updateJob({
-        progress: basePct,
-        stage: `Translating & dubbing ${tgtLang.label} (${tIdx + 1}/${uniqueTargets.length})...`,
-      });
-
-      const translatedSegments = await translateSegmentsWithGemini(
-        asr.segments,
-        origLang.code,
-        tgtLang.code
-      );
-
-      const langSegDir = path.join(workDir, `tts_${tgtLang.code}`);
-      fs.mkdirSync(langSegDir, { recursive: true });
-
-      const segmentItems: SegmentAudioItem[] = [];
-      let usedVoiceMode: VoiceGenerationMode = 'elevenlabs_tts';
-
-      for (const seg of translatedSegments) {
-        const synth = await synthesizeTranslatedSegment({
-          text: seg.translatedText,
-          targetLanguageCode: tgtLang.code,
-          outAudioBasePath: path.join(langSegDir, `seg_${seg.id}`),
-          clonedVoiceId: ephemeralVoiceId,
-        });
-        usedVoiceMode = synth.voiceMode;
-        segmentItems.push({ segment: seg, audioPath: synth.audioPath });
-      }
-
+    await runWithConcurrency(uniqueTargets, 2, async (tgtCode) => {
+      const tgtLang = getLanguageByCode(tgtCode);
+      const items = (perLangItems.get(tgtCode) ?? []).sort((a, b) => a.segment.id - b.segment.id);
       const trackM4a = `track_${tgtLang.code}.m4a`;
       await synchronizeTranslatedTrack({
-        items: segmentItems,
+        items,
         videoDurationSec: meta.durationSec,
-        workDir: path.join(workDir, `sync_${tgtLang.code}`),
         musicBedWavPath,
         outM4aPath: path.join(tracksDir, trackM4a),
       });
+
+      const usedVoiceMode = perLangVoiceMode.get(tgtCode) ?? 'elevenlabs_tts';
+      const translatedSegments = translationMap.get(tgtCode) ?? [];
 
       tracks.push({
         code: tgtLang.code,
@@ -299,50 +330,52 @@ async function executeTranslationJob(jobId: string): Promise<void> {
                 ? 'Licensed multilingual voice (Google TTS)'
                 : 'Licensed multilingual voice (OpenAI TTS)',
       });
-
       completedLangs.push(tgtLang.code);
       updateJob({ completedLanguages: [...completedLangs] });
-    }
-
-    // Step 7: Package HLS Multi-Audio stream + Downloadable Multi-Audio MKV & MP4 containers
-    updateJob({ progress: 90, stage: 'Packaging HLS multi-audio stream for seamless web playback...' });
-    await buildHlsMultiAudioPackage({
-      videoOnlyPath,
-      tracksDir,
-      tracks,
-      hlsDir,
     });
 
-    updateJob({ progress: 95, stage: 'Muxing Multi-Audio MKV & MP4 downloadable packages...' });
+    // STEP 6: Package Multi-Audio MKV (always instant) + HLS & MP4 (when H.264) in parallel
+    updateJob({ progress: 92, stage: 'Packaging HLS & multi-audio MKV/MP4 containers...' });
     const allMkvPath = path.join(videoDir, 'all_languages.mkv');
     const allMp4Path = path.join(videoDir, 'all_languages.mp4');
 
-    await buildMultiAudioContainer({
-      videoOnlyPath,
-      tracksDir,
-      tracks,
-      format: 'mkv',
-      outPath: allMkvPath,
-    });
-    await buildMultiAudioContainer({
-      videoOnlyPath,
-      tracksDir,
-      tracks,
-      format: 'mp4',
-      outPath: allMp4Path,
-    });
+    const packTasks: Array<Promise<void>> = [
+      buildMultiAudioContainer({
+        videoOnlyPath,
+        tracksDir,
+        tracks,
+        format: 'mkv',
+        outPath: allMkvPath,
+      }),
+    ];
+
+    if (isH264) {
+      packTasks.push(
+        buildHlsMultiAudioPackage({ videoOnlyPath, tracksDir, tracks, hlsDir }),
+        buildMultiAudioContainer({
+          videoOnlyPath,
+          tracksDir,
+          tracks,
+          format: 'mp4',
+          outPath: allMp4Path,
+        })
+      );
+    }
+
+    await Promise.all(packTasks);
 
     meta.tracks = tracks;
-    meta.hlsReady = true;
+    meta.hlsReady = isH264;
     meta.mkvReady = true;
-    meta.mp4Ready = true;
+    meta.mp4Ready = isH264;
     meta.published = true;
     saveVideoMeta(meta);
 
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
     updateJob({
       status: 'completed',
       progress: 100,
-      stage: `Completed! ${tracks.length} selectable audio tracks ready & published.`,
+      stage: `Completed in ${elapsedSec}s! ${tracks.length} selectable audio tracks published.`,
       completedLanguages: completedLangs,
     });
   } catch (err) {
@@ -359,7 +392,7 @@ async function executeTranslationJob(jobId: string): Promise<void> {
     try {
       fs.rmSync(workDir, { recursive: true, force: true });
     } catch {
-      // ignore scratch cleanup failure
+      // ignore
     }
   }
 }

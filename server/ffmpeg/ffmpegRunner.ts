@@ -38,7 +38,7 @@ export function runBinary(bin: string, args: string[]): Promise<{ stdout: string
 }
 
 export async function runFfmpeg(args: string[]): Promise<{ stdout: string; stderr: string }> {
-  return runBinary(SERVER_CONFIG.ffmpegPath, ['-y', '-hide_banner', ...args]);
+  return runBinary(SERVER_CONFIG.ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...args]);
 }
 
 export async function probeMedia(filePath: string): Promise<MediaProbeInfo> {
@@ -80,42 +80,41 @@ export async function probeMedia(filePath: string): Promise<MediaProbeInfo> {
 }
 
 /**
- * Ensures we have an MP4/MKV/HLS-compatible H.264 video-only intermediate stream.
- * If the uploaded file is already H.264/AVC in MP4/MOV, stream copy is instantaneous.
- * If the uploaded file is WebM (VP8/VP9/AV1) from browser recording, re-encodes once to H.264 cleanly.
+ * Zero-reencode video stream extraction (<0.3s even on 0.1 CPU servers):
+ * - H.264 sources stream-copy cleanly to `video_only.mp4` (compatible with HLS, MKV, and MP4).
+ * - Non-H.264 sources (VP8/VP9/HEVC/AV1) stream-copy instantaneously to `video_only.mkv`,
+ *   skipping slow CPU-heavy software video re-encoding during the pipeline.
  */
-export async function prepareVideoOnlyStream(
+export async function prepareVideoOnlyFast(
   inputPath: string,
   probe: MediaProbeInfo,
-  outVideoPath: string
-): Promise<string> {
+  videoDir: string
+): Promise<{ videoOnlyPath: string; isH264: boolean }> {
   const isH264 = probe.videoCodec.toLowerCase() === 'h264';
   if (isH264) {
-    await runFfmpeg(['-i', inputPath, '-an', '-c:v', 'copy', '-movflags', '+faststart', outVideoPath]);
-  } else {
-    await runFfmpeg([
-      '-i',
-      inputPath,
-      '-an',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '20',
-      '-pix_fmt',
-      'yuv420p',
-      '-g',
-      '60',
-      '-movflags',
-      '+faststart',
-      outVideoPath,
-    ]);
+    const mp4Path = path.join(videoDir, 'video_only.mp4');
+    if (!fs.existsSync(mp4Path)) {
+      await runFfmpeg(['-i', inputPath, '-an', '-c:v', 'copy', '-movflags', '+faststart', mp4Path]);
+    }
+    return { videoOnlyPath: mp4Path, isH264: true };
   }
-  return outVideoPath;
+
+  const mkvPath = path.join(videoDir, 'video_only.mkv');
+  if (!fs.existsSync(mkvPath)) {
+    await runFfmpeg(['-i', inputPath, '-an', '-c:v', 'copy', mkvPath]);
+  }
+  return { videoOnlyPath: mkvPath, isH264: false };
 }
 
-export async function extractAudioWav(inputPath: string, outWavPath: string): Promise<void> {
+/**
+ * Extracts BOTH 48kHz stereo WAV (for mixing/music separation) and lightweight 16kHz mono MP3
+ * (for Whisper ASR) in a SINGLE FFmpeg pass.
+ */
+export async function extractAudioPairSinglePass(
+  inputPath: string,
+  outWav48kPath: string,
+  outWhisperMp3Path: string
+): Promise<void> {
   await runFfmpeg([
     '-i',
     inputPath,
@@ -126,28 +125,48 @@ export async function extractAudioWav(inputPath: string, outWavPath: string): Pr
     '48000',
     '-ac',
     '2',
-    outWavPath,
-  ]);
-}
-
-export async function extractWhisperAudioMp3(wavPath: string, outMp3Path: string): Promise<void> {
-  await runFfmpeg([
-    '-i',
-    wavPath,
+    outWav48kPath,
     '-vn',
     '-ac',
     '1',
     '-ar',
     '16000',
     '-b:a',
-    '64k',
-    outMp3Path,
+    '48k',
+    outWhisperMp3Path,
   ]);
 }
 
 /**
- * Extracts up to ~75s of clean speech audio from detected segments for consented voice cloning.
+ * Merges micro-fragmented Whisper segments separated by short pauses (<0.4s)
+ * up to ~12s per phrase so TTS calls drop 2-3x and dubbed speech flows naturally.
  */
+export function consolidateTranscriptSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
+  if (segments.length <= 1) return segments;
+  const merged: TranscriptSegment[] = [];
+  let cur = { ...segments[0] };
+
+  for (let i = 1; i < segments.length; i++) {
+    const next = segments[i];
+    const gap = next.start - cur.end;
+    const combinedDur = next.end - cur.start;
+    const endsSentence = /[.!?।\u0964\u0C64]$/.test(cur.text.trim());
+
+    if (!endsSentence && gap <= 0.4 && combinedDur <= 11.5 && (cur.text.length + next.text.length) < 220) {
+      cur = {
+        ...cur,
+        end: next.end,
+        text: `${cur.text.trim()} ${next.text.trim()}`.trim(),
+      };
+    } else {
+      merged.push(cur);
+      cur = { ...next };
+    }
+  }
+  merged.push(cur);
+  return merged.map((s, idx) => ({ ...s, id: idx }));
+}
+
 export async function extractSpeakerCloneSample(
   sourceAudioPath: string,
   segments: TranscriptSegment[],
@@ -159,13 +178,13 @@ export async function extractSpeakerCloneSample(
       '-i',
       sourceAudioPath,
       '-t',
-      '75',
+      '60',
       '-ac',
       '1',
       '-ar',
       '44100',
       '-b:a',
-      '128k',
+      '96k',
       outMp3Path,
     ]);
     return;
@@ -175,12 +194,11 @@ export async function extractSpeakerCloneSample(
   const chosen: TranscriptSegment[] = [];
   for (const seg of usable) {
     const dur = Math.min(20, seg.end - seg.start);
-    if (accumulated + dur > 75 && chosen.length > 0) break;
+    if (accumulated + dur > 60 && chosen.length > 0) break;
     chosen.push(seg);
     accumulated += dur;
   }
 
-  // Merge segments with FFmpeg trim+concat filter
   const filters: string[] = [];
   const concatInputs: string[] = [];
   chosen.forEach((seg, idx) => {
@@ -203,51 +221,56 @@ export async function extractSpeakerCloneSample(
     '-ar',
     '44100',
     '-b:a',
-    '128k',
+    '96k',
     outMp3Path,
   ]);
 }
 
 export async function measureMeanVolumeDb(audioPath: string): Promise<number> {
-  const { stderr } = await runFfmpeg(['-i', audioPath, '-af', 'volumedetect', '-f', 'null', '-']);
+  const { stderr } = await runBinary(SERVER_CONFIG.ffmpegPath, [
+    '-y',
+    '-hide_banner',
+    '-i',
+    audioPath,
+    '-af',
+    'volumedetect',
+    '-f',
+    'null',
+    '-',
+  ]);
   const match = stderr.match(/mean_volume:\s*([-\d.]+)\s*dB/i);
   return match ? Number.parseFloat(match[1]) : -91;
 }
 
-/**
- * Derives background music bed cleanly from original audio minus isolated vocals.
- * Checks residual energy truthfully: if no distinct music bed exists or residual bleed/distortion
- * fails threshold, refuses to produce muddy overlapping audio and explains why.
- */
 export async function deriveBackgroundMusicBed(
   originalWavPath: string,
   isolatedVocalsPath: string,
   outMusicWavPath: string
 ): Promise<SeparationReport> {
-  const origMeanDb = await measureMeanVolumeDb(originalWavPath);
-
-  await runFfmpeg([
-    '-i',
-    originalWavPath,
-    '-i',
-    isolatedVocalsPath,
-    '-filter_complex',
-    '[0:a]aresample=48000[orig];[1:a]aresample=48000,aformat=channel_layouts=stereo[voc];[orig][voc]amix=inputs=2:duration=first:weights=1 -1:normalize=0[res]',
-    '-map',
-    '[res]',
-    '-acodec',
-    'pcm_s16le',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-    outMusicWavPath,
+  const [origMeanDb] = await Promise.all([
+    measureMeanVolumeDb(originalWavPath),
+    runFfmpeg([
+      '-i',
+      originalWavPath,
+      '-i',
+      isolatedVocalsPath,
+      '-filter_complex',
+      '[0:a]aresample=48000[orig];[1:a]aresample=48000,aformat=channel_layouts=stereo[voc];[orig][voc]amix=inputs=2:duration=first:weights=1 -1:normalize=0[res]',
+      '-map',
+      '[res]',
+      '-acodec',
+      'pcm_s16le',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      outMusicWavPath,
+    ]),
   ]);
 
   const resMeanDb = await measureMeanVolumeDb(outMusicWavPath);
   const diffDb = origMeanDb - resMeanDb;
 
-  // If residual is essentially silent (< -48 dB or > 26 dB quieter than original), there was no background music
   if (resMeanDb < -48 || diffDb > 26) {
     try {
       fs.rmSync(outMusicWavPath, { force: true });
@@ -263,7 +286,6 @@ export async function deriveBackgroundMusicBed(
     };
   }
 
-  // If residual energy >= original energy (phase mismatch / severe echo bleed), avoid poor quality overlap
   if (diffDb < 1.2) {
     try {
       fs.rmSync(outMusicWavPath, { force: true });

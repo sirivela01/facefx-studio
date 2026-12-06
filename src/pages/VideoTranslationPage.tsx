@@ -138,7 +138,7 @@ export const VideoTranslationPage: React.FC = () => {
       } catch {
         // retry next tick
       }
-    }, 1500);
+    }, 750);
     return () => window.clearInterval(timer);
   }, [job, loadVideoById, refreshServerInfo, showToast]);
 
@@ -532,6 +532,19 @@ export const VideoTranslationPage: React.FC = () => {
                 />
               </div>
               <div className="text-zinc-300">{job.stage}</div>
+
+              {job.completedLanguages.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {job.completedLanguages.map((code) => (
+                    <span
+                      key={code}
+                      className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold uppercase"
+                    >
+                      ✓ {code}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {job.status === 'failed' && job.error && (
                 <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/30 text-red-200 space-y-2">
