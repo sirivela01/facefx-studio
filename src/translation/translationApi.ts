@@ -129,7 +129,14 @@ export function getApiBaseUrl(): string {
     // ignore storage errors
   }
   const envUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-  return envUrl ? envUrl.replace(/\/+$/, '') : '';
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'facefx-studio.onrender.com' || host === 'sirivela01.github.io') {
+      return 'https://facefx-studio-api.onrender.com';
+    }
+  }
+  return '';
 }
 
 export function setCustomApiBaseUrl(url: string): void {
