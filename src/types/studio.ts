@@ -14,6 +14,7 @@ export type MaskCategory =
   | 'anime'
   | 'animal'
   | 'robot'
+  | 'demon'
   | 'fantasy'
   | 'horror';
 
@@ -116,7 +117,8 @@ export interface MaskGeometryFeatures {
     | 'royal-venetian'
     | 'golden-warrior-image'
     | 'cyber-ai-image'
-    | 'golden-cyber-ai-image';
+    | 'golden-cyber-ai-image'
+    | 'red-demon-cyber-ai-image';
   textureKind: MaskTextureKind;
   ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
   hasFaceplateSeams?: boolean;

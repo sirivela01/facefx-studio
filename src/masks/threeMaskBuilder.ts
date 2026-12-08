@@ -50,6 +50,19 @@ const GOLDEN_CYBER_EYE_SPAN_NORM = (659.17 - 319.97) / 983; // 0.34507
 const GOLDEN_CYBER_EYE_Y_FROM_TOP = 402 / 1024; // 0.39258
 const GOLDEN_CYBER_MOUTH_V = 1.0 - 730 / 1024; // 0.28711
 
+const RED_DEMON_ASPECT = 1024 / 1024;
+const RED_DEMON_EYE_SPAN_NORM = (702 - 315) / 1024; // 0.37793
+const RED_DEMON_EYE_Y_FROM_TOP = 440 / 1024; // 0.42969
+const RED_DEMON_MOUTH_V = 1.0 - 772 / 1024; // 0.24609
+
+function isCyberRigSilhouette(silhouette: string): boolean {
+  return (
+    silhouette === 'cyber-ai-image' ||
+    silhouette === 'golden-cyber-ai-image' ||
+    silhouette === 'red-demon-cyber-ai-image'
+  );
+}
+
 interface CyberRigSpec {
   aspect: number;
   eyeSpanNorm: number;
@@ -69,6 +82,25 @@ interface CyberRigSpec {
 }
 
 function getCyberRigSpec(silhouette: string): CyberRigSpec {
+  if (silhouette === 'red-demon-cyber-ai-image') {
+    return {
+      aspect: RED_DEMON_ASPECT,
+      eyeSpanNorm: RED_DEMON_EYE_SPAN_NORM,
+      eyeYFromTop: RED_DEMON_EYE_Y_FROM_TOP,
+      mouthV: RED_DEMON_MOUTH_V,
+      eyeRatioW: 260 / 1024,
+      eyeRatioH: 110 / 1024,
+      eyeCenterXOffset: 0.5,
+      shutterYOffset: 0.14,
+      jawRestOffset: 0.04,
+      fitFactor: 1.05,
+      eyeLUrl: './masks/red-demon-cyber-ai-eye-l.png',
+      eyeRUrl: './masks/red-demon-cyber-ai-eye-r.png',
+      upperUrl: './masks/red-demon-cyber-ai-upper.png',
+      jawUrl: './masks/red-demon-cyber-ai-jaw.png',
+      rimColor: '#38bdf8',
+    };
+  }
   if (silhouette === 'golden-cyber-ai-image') {
     return {
       aspect: GOLDEN_CYBER_ASPECT,
@@ -136,6 +168,11 @@ if (typeof window !== 'undefined') {
   getOrLoadMaskTexture('./masks/golden-cyber-ai-jaw.png');
   getOrLoadMaskTexture('./masks/golden-cyber-ai-eye-l.png');
   getOrLoadMaskTexture('./masks/golden-cyber-ai-eye-r.png');
+  getOrLoadMaskTexture('./masks/red-demon-cyber-ai-mask.png');
+  getOrLoadMaskTexture('./masks/red-demon-cyber-ai-upper.png');
+  getOrLoadMaskTexture('./masks/red-demon-cyber-ai-jaw.png');
+  getOrLoadMaskTexture('./masks/red-demon-cyber-ai-eye-l.png');
+  getOrLoadMaskTexture('./masks/red-demon-cyber-ai-eye-r.png');
 }
 
 function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
@@ -279,9 +316,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
   const allMaterials: THREE.Material[] = [];
   const imageMaterials: THREE.MeshBasicMaterial[] = [];
-  const isCyberAi =
-    mask.features.silhouette === 'cyber-ai-image' ||
-    mask.features.silhouette === 'golden-cyber-ai-image';
+  const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
 
   let deformableGeo: THREE.BufferGeometry | undefined;
   let basePositions: Float32Array | undefined;
@@ -482,9 +517,7 @@ export function applyTrackingToThreeMask(
   rig.root.visible = custom.visible;
   if (!custom.visible) return;
 
-  const isCyberAi =
-    mask.features.silhouette === 'cyber-ai-image' ||
-    mask.features.silhouette === 'golden-cyber-ai-image';
+  const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
   const aspect = viewportW / Math.max(1, viewportH);
   const frustumH = 4.0;
   const frustumW = frustumH * aspect;
