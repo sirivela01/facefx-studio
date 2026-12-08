@@ -24,7 +24,6 @@ export interface RiggedMaskInstance {
   basePrimaryColor: THREE.Color;
   baseEyeGlowColor: THREE.Color;
   imageMaterials?: Array<THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial>;
-  eyeGlossMaterials?: THREE.MeshPhysicalMaterial[];
   deformableGeo?: THREE.BufferGeometry;
   basePositions?: Float32Array;
   uvArray?: Float32Array;
@@ -141,6 +140,7 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
 }
 
 const textureCache = new Map<string, THREE.Texture>();
+const borderMaskCache = new Map<string, THREE.DataTexture>();
 
 function getOrLoadMaskTexture(url: string): THREE.Texture {
   const cached = textureCache.get(url);
@@ -155,6 +155,128 @@ function getOrLoadMaskTexture(url: string): THREE.Texture {
   tex.anisotropy = 8;
   textureCache.set(url, tex);
   return tex;
+}
+
+/**
+ * Generates an edge-only distance mask from the mask's OUTER silhouette boundary:
+ * - Outer border (horns, spiky side armor, crown rim, jaw edge) -> 1.0 (glossy shiny clearcoat)
+ * - Middle of the mask (eyes, nose, cheeks, center forehead, lips) -> 0.0 (unchanged original look)
+ */
+function getOrCreateBorderShineMask(fullMaskUrl: string): THREE.DataTexture {
+  const cached = borderMaskCache.get(fullMaskUrl);
+  if (cached) return cached;
+
+  const dataTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+  dataTex.minFilter = THREE.LinearFilter;
+  dataTex.magFilter = THREE.LinearFilter;
+  dataTex.flipY = true;
+  dataTex.needsUpdate = true;
+  borderMaskCache.set(fullMaskUrl, dataTex);
+
+  if (typeof window === 'undefined') return dataTex;
+
+  const populateFromImage = (img: HTMLImageElement) => {
+    const S = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = S;
+    canvas.height = S;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, S, S);
+    const rgba = ctx.getImageData(0, 0, S, S).data;
+
+    // 1. Identify ONLY the exterior transparent background connected to canvas edges
+    //    (ignores interior eye holes so inner eye rims stay untouched)
+    const exterior = new Uint8Array(S * S);
+    const dist = new Int16Array(S * S).fill(-1);
+    const queue = new Int32Array(S * S);
+    let head = 0;
+    let tail = 0;
+
+    const pushIfExt = (x: number, y: number) => {
+      const idx = y * S + x;
+      if (exterior[idx] === 0 && rgba[idx * 4 + 3] <= 28) {
+        exterior[idx] = 1;
+        dist[idx] = 0;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < S; x++) {
+      pushIfExt(x, 0);
+      pushIfExt(x, S - 1);
+    }
+    for (let y = 0; y < S; y++) {
+      pushIfExt(0, y);
+      pushIfExt(S - 1, y);
+    }
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % S;
+      const cy = (cur - cx) / S;
+      if (cx > 0) pushIfExt(cx - 1, cy);
+      if (cx + 1 < S) pushIfExt(cx + 1, cy);
+      if (cy > 0) pushIfExt(cx, cy - 1);
+      if (cy + 1 < S) pushIfExt(cx, cy + 1);
+    }
+
+    // 2. Multi-source BFS inward from exterior boundary up to MAX_DIST pixels
+    const MAX_DIST = 26; // ~10% outer border band
+    const SOLID_RIM = 12; // ~4.7% outer rim at full 1.0 shine
+    head = 0;
+    while (head < tail) {
+      const cur = queue[head++];
+      const d = dist[cur];
+      if (d >= MAX_DIST) continue;
+      const cx = cur % S;
+      const cy = (cur - cx) / S;
+      const neighbors = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < S ? cur + 1 : -1,
+        cy > 0 ? cur - S : -1,
+        cy + 1 < S ? cur + S : -1,
+      ];
+      for (const n of neighbors) {
+        if (n >= 0 && dist[n] === -1) {
+          dist[n] = d + 1;
+          queue[tail++] = n;
+        }
+      }
+    }
+
+    const out = new Uint8Array(S * S * 4);
+    for (let i = 0; i < S * S; i++) {
+      const d = dist[i];
+      let w = 0;
+      if (d > 0 && d <= SOLID_RIM) {
+        w = 1;
+      } else if (d > SOLID_RIM && d < MAX_DIST) {
+        const t = 1 - (d - SOLID_RIM) / (MAX_DIST - SOLID_RIM);
+        w = t * t * (3 - 2 * t); // smooth hermite feather toward middle
+      } else if (d === 0) {
+        w = 1; // outer edge AA pixels keep border shine
+      }
+      const val = Math.round(w * 255);
+      out[i * 4] = val;
+      out[i * 4 + 1] = val;
+      out[i * 4 + 2] = val;
+      out[i * 4 + 3] = 255;
+    }
+
+    dataTex.image = { data: out, width: S, height: S };
+    dataTex.needsUpdate = true;
+  };
+
+  const probeImg = new Image();
+  probeImg.crossOrigin = 'anonymous';
+  probeImg.onload = () => populateFromImage(probeImg);
+  probeImg.src = fullMaskUrl;
+  if (probeImg.complete && probeImg.naturalWidth > 0) {
+    populateFromImage(probeImg);
+  }
+
+  return dataTex;
 }
 
 if (typeof window !== 'undefined') {
@@ -271,40 +393,44 @@ function buildCyberPartGeometry(
   };
 }
 
-function createShinyArmorMaterial(tex: THREE.Texture, mask: MaskDefinition): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+function createBorderShinyArmorMaterial(
+  tex: THREE.Texture,
+  mask: MaskDefinition,
+  borderMaskTex: THREE.DataTexture
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
     map: tex,
     emissiveMap: tex,
     emissive: new THREE.Color('#ffffff'),
-    emissiveIntensity: 0.56,
-    metalness: Math.max(0.58, mask.features.metalness ?? 0.58),
-    roughness: Math.min(0.14, mask.features.roughness ?? 0.14),
+    emissiveIntensity: 0.42,
+    metalness: Math.max(0.62, mask.features.metalness ?? 0.62),
+    roughness: Math.min(0.11, mask.features.roughness ?? 0.11),
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
     reflectivity: 1.0,
-    ior: 1.75,
-    envMapIntensity: 2.75,
+    ior: 1.8,
+    envMapIntensity: 2.9,
     transparent: true,
     alphaTest: 0.03,
     side: THREE.DoubleSide,
     depthWrite: true,
   });
-}
 
-function createShinyEyeMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
-    map: tex,
-    emissiveMap: tex,
-    emissive: new THREE.Color('#ffffff'),
-    emissiveIntensity: 0.92,
-    metalness: 0.15,
-    roughness: 0.05,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 2.2,
-    transparent: true,
-    side: THREE.DoubleSide,
-  });
+  mat.customProgramCacheKey = () => 'facefx-border-only-shine-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBorderMask = { value: borderMaskTex };
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_pars_fragment>',
+        '#include <map_pars_fragment>\nuniform sampler2D uBorderMask;'
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        'float fxBorderWeight = texture2D(uBorderMask, vMapUv).r;\noutgoingLight = mix(diffuseColor.rgb, outgoingLight, fxBorderWeight);\n#include <opaque_fragment>'
+      );
+  };
+
+  return mat;
 }
 
 function createCyberShutterBlade(direction: 'upper' | 'lower', allMats: THREE.Material[]): THREE.Group {
@@ -356,8 +482,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
   const allMaterials: THREE.Material[] = [];
   const imageMaterials: Array<THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial> = [];
-  const eyeGlossMaterials: THREE.MeshPhysicalMaterial[] = [];
   const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
+  const fullMaskUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
+  const borderMaskTex = getOrCreateBorderShineMask(fullMaskUrl);
 
   let deformableGeo: THREE.BufferGeometry | undefined;
   let basePositions: Float32Array | undefined;
@@ -387,11 +514,10 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
     const texEyeL = getOrLoadMaskTexture(spec.eyeLUrl);
     const texEyeR = getOrLoadMaskTexture(spec.eyeRUrl);
-    const matEyeL = createShinyEyeMaterial(texEyeL);
-    const matEyeR = createShinyEyeMaterial(texEyeR);
+    const matEyeL = new THREE.MeshBasicMaterial({ map: texEyeL, transparent: true, side: THREE.DoubleSide });
+    const matEyeR = new THREE.MeshBasicMaterial({ map: texEyeR, transparent: true, side: THREE.DoubleSide });
     allMaterials.push(matEyeL, matEyeR);
     imageMaterials.push(matEyeL, matEyeR);
-    eyeGlossMaterials.push(matEyeL, matEyeR);
 
     cyberLeftEyeCard = new THREE.Mesh(eyeGeo, matEyeL);
     cyberLeftEyeCard.position.set(-spec.eyeCenterXOffset, 0, 0.15);
@@ -448,9 +574,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       headGroup.add(vent);
     }
 
-    // 4. Front Upper Cyber AI Armor (cut eye holes + curved upper lip seam + glossy metallic clearcoat)
+    // 4. Front Upper Cyber AI Armor (outer border shiny metallic clearcoat, normal center)
     const upperTex = getOrLoadMaskTexture(spec.upperUrl);
-    const upperMat = createShinyArmorMaterial(upperTex, mask);
+    const upperMat = createBorderShinyArmorMaterial(upperTex, mask, borderMaskTex);
     allMaterials.push(upperMat);
     imageMaterials.push(upperMat);
 
@@ -460,9 +586,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     uvArray = upperBuilt.uvArray;
     headGroup.add(new THREE.Mesh(upperBuilt.geo, upperMat));
 
-    // 5. Articulated Lower Mechanical Jaw & Chin (drops cleanly when user opens mouth)
+    // 5. Articulated Lower Mechanical Jaw & Chin (outer border shiny, center normal)
     const jawTex = getOrLoadMaskTexture(spec.jawUrl);
-    const jawMat = createShinyArmorMaterial(jawTex, mask);
+    const jawMat = createBorderShinyArmorMaterial(jawTex, mask, borderMaskTex);
     allMaterials.push(jawMat);
     imageMaterials.push(jawMat);
 
@@ -471,9 +597,8 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     jawGroup.add(new THREE.Mesh(jawBuilt.geo, jawMat));
     headGroup.add(jawGroup);
   } else {
-    const textureUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
-    const tex = getOrLoadMaskTexture(textureUrl);
-    const imgMat = createShinyArmorMaterial(tex, mask);
+    const tex = getOrLoadMaskTexture(fullMaskUrl);
+    const imgMat = createBorderShinyArmorMaterial(tex, mask, borderMaskTex);
     allMaterials.push(imgMat);
     imageMaterials.push(imgMat);
 
@@ -510,7 +635,6 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     basePrimaryColor: new THREE.Color('#ffffff'),
     baseEyeGlowColor: new THREE.Color('#38bdf8'),
     imageMaterials,
-    eyeGlossMaterials,
     deformableGeo,
     basePositions,
     uvArray,
@@ -659,13 +783,12 @@ export function applyTrackingToThreeMask(
   if (!isNeutralTint) colorOut.lerp(tint, 0.5);
   colorOut.multiplyScalar(custom.brightness);
 
-  const eyeSet = new Set<THREE.Material>(rig.eyeGlossMaterials ?? []);
   for (const mat of rig.imageMaterials ?? []) {
     mat.opacity = custom.opacity;
     mat.color.copy(colorOut);
     if ('emissiveIntensity' in mat) {
       mat.emissive.copy(colorOut);
-      mat.emissiveIntensity = (eyeSet.has(mat) ? 0.92 : 0.56) * custom.brightness;
+      mat.emissiveIntensity = 0.42 * custom.brightness;
     }
   }
 }
