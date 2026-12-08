@@ -12,6 +12,7 @@ export class ThreeMaskStage {
   private scene: THREE.Scene;
   private camera: THREE.OrthographicCamera;
   private envTex: THREE.Texture;
+  private glintLight: THREE.PointLight;
   private rigs = new Map<string, RiggedMaskInstance[]>();
   private glbLoaded = new Set<string>();
   private width = 960;
@@ -54,16 +55,19 @@ export class ThreeMaskStage {
     this.camera = new THREE.OrthographicCamera(-2 * aspect, 2 * aspect, 2, -2, 0.1, 100);
     this.camera.position.set(0, 0, 10);
 
-    // 3-Point Cinematic Studio Lighting
-    const ambient = new THREE.AmbientLight(0xffffff, 0.65);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    // 3-Point Cinematic Studio Lighting + Dynamic Metallic Specular Sweep Light
+    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.45);
     keyLight.position.set(2.8, 4.2, 6);
-    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
-    fillLight.position.set(-4.5, -1.2, 4.5);
-    const rimLight = new THREE.DirectionalLight(0xc084fc, 1.15);
-    rimLight.position.set(0, 3.5, -5);
+    const fillLight = new THREE.DirectionalLight(0xbae6fd, 1.15);
+    fillLight.position.set(-4.5, -1.0, 5.0);
+    const rimLight = new THREE.DirectionalLight(0xe9d5ff, 1.55);
+    rimLight.position.set(0, 3.8, -4.5);
 
-    this.scene.add(ambient, keyLight, fillLight, rimLight);
+    this.glintLight = new THREE.PointLight(0xffffff, 18, 22, 1.4);
+    this.glintLight.position.set(0.8, 1.6, 5.2);
+
+    this.scene.add(ambient, keyLight, fillLight, rimLight, this.glintLight);
   }
 
   resize(width: number, height: number) {
@@ -140,6 +144,13 @@ export class ThreeMaskStage {
     }
 
     this.resize(width, height);
+
+    // Smooth glossy highlight sweep across curved metallic armor during live video & recording
+    this.glintLight.position.set(
+      Math.sin(timeSec * 1.45) * 3.4,
+      1.35 + Math.cos(timeSec * 0.9) * 1.1,
+      5.2
+    );
 
     for (const pool of this.rigs.values()) {
       for (const r of pool) r.root.visible = false;

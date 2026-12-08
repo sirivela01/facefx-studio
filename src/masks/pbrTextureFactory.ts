@@ -360,27 +360,31 @@ export function createStudioEnvironmentTexture(renderer: THREE.WebGLRenderer): T
   envScene.background = new THREE.Color(0x0d101c);
 
   const panelMat1 = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const panelMat2 = new THREE.MeshBasicMaterial({ color: 0x93c5fd });
-  const panelMat3 = new THREE.MeshBasicMaterial({ color: 0xc084fc });
-  const panelMat4 = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+  const panelMat2 = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
+  const panelMat3 = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const panelMat4 = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-  const overhead = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), panelMat1);
-  overhead.position.set(0, 9, 2);
+  const overhead = new THREE.Mesh(new THREE.PlaneGeometry(16, 14), panelMat1);
+  overhead.position.set(0, 8.5, 3);
   overhead.rotation.x = Math.PI / 2;
 
-  const leftStrip = new THREE.Mesh(new THREE.PlaneGeometry(6, 12), panelMat2);
-  leftStrip.position.set(-9, 2, 3);
-  leftStrip.rotation.y = Math.PI / 2;
+  const leftStrip = new THREE.Mesh(new THREE.PlaneGeometry(5, 13), panelMat2);
+  leftStrip.position.set(-7.5, 2.5, 4.5);
+  leftStrip.rotation.y = Math.PI / 2.4;
 
-  const rightStrip = new THREE.Mesh(new THREE.PlaneGeometry(6, 12), panelMat3);
-  rightStrip.position.set(9, 2, 3);
-  rightStrip.rotation.y = -Math.PI / 2;
+  const rightStrip = new THREE.Mesh(new THREE.PlaneGeometry(5, 13), panelMat3);
+  rightStrip.position.set(7.5, 2.5, 4.5);
+  rightStrip.rotation.y = -Math.PI / 2.4;
 
-  const frontFill = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), panelMat4);
-  frontFill.position.set(0, 3, 9);
+  const frontFill = new THREE.Mesh(new THREE.PlaneGeometry(10, 5), panelMat4);
+  frontFill.position.set(0, 3.8, 8.5);
   frontFill.rotation.y = Math.PI;
 
-  envScene.add(overhead, leftStrip, rightStrip, frontFill);
+  const lowerRim = new THREE.Mesh(new THREE.PlaneGeometry(12, 3), panelMat2);
+  lowerRim.position.set(0, -6.5, 6);
+  lowerRim.rotation.x = -Math.PI / 3;
+
+  envScene.add(overhead, leftStrip, rightStrip, frontFill, lowerRim);
 
   const target = pmrem.fromScene(envScene, 0.04);
   pmrem.dispose();

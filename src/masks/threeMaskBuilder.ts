@@ -23,7 +23,8 @@ export interface RiggedMaskInstance {
   allMaterials: THREE.Material[];
   basePrimaryColor: THREE.Color;
   baseEyeGlowColor: THREE.Color;
-  imageMaterials?: THREE.MeshBasicMaterial[];
+  imageMaterials?: Array<THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial>;
+  eyeGlossMaterials?: THREE.MeshPhysicalMaterial[];
   deformableGeo?: THREE.BufferGeometry;
   basePositions?: Float32Array;
   uvArray?: Float32Array;
@@ -270,11 +271,50 @@ function buildCyberPartGeometry(
   };
 }
 
+function createShinyArmorMaterial(tex: THREE.Texture, mask: MaskDefinition): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    map: tex,
+    emissiveMap: tex,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveIntensity: 0.56,
+    metalness: Math.max(0.58, mask.features.metalness ?? 0.58),
+    roughness: Math.min(0.14, mask.features.roughness ?? 0.14),
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0,
+    ior: 1.75,
+    envMapIntensity: 2.75,
+    transparent: true,
+    alphaTest: 0.03,
+    side: THREE.DoubleSide,
+    depthWrite: true,
+  });
+}
+
+function createShinyEyeMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    map: tex,
+    emissiveMap: tex,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveIntensity: 0.92,
+    metalness: 0.15,
+    roughness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 2.2,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+}
+
 function createCyberShutterBlade(direction: 'upper' | 'lower', allMats: THREE.Material[]): THREE.Group {
   const pivot = new THREE.Group();
 
-  const plateMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#070d1a'),
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#0b1324'),
+    metalness: 0.85,
+    roughness: 0.16,
+    envMapIntensity: 2.4,
     transparent: true,
     opacity: 0.98,
     side: THREE.DoubleSide,
@@ -315,7 +355,8 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   root.add(headGroup);
 
   const allMaterials: THREE.Material[] = [];
-  const imageMaterials: THREE.MeshBasicMaterial[] = [];
+  const imageMaterials: Array<THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial> = [];
+  const eyeGlossMaterials: THREE.MeshPhysicalMaterial[] = [];
   const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
 
   let deformableGeo: THREE.BufferGeometry | undefined;
@@ -346,10 +387,11 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
     const texEyeL = getOrLoadMaskTexture(spec.eyeLUrl);
     const texEyeR = getOrLoadMaskTexture(spec.eyeRUrl);
-    const matEyeL = new THREE.MeshBasicMaterial({ map: texEyeL, transparent: true, side: THREE.DoubleSide });
-    const matEyeR = new THREE.MeshBasicMaterial({ map: texEyeR, transparent: true, side: THREE.DoubleSide });
+    const matEyeL = createShinyEyeMaterial(texEyeL);
+    const matEyeR = createShinyEyeMaterial(texEyeR);
     allMaterials.push(matEyeL, matEyeR);
     imageMaterials.push(matEyeL, matEyeR);
+    eyeGlossMaterials.push(matEyeL, matEyeR);
 
     cyberLeftEyeCard = new THREE.Mesh(eyeGeo, matEyeL);
     cyberLeftEyeCard.position.set(-spec.eyeCenterXOffset, 0, 0.15);
@@ -406,15 +448,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       headGroup.add(vent);
     }
 
-    // 4. Front Upper Cyber AI Armor (cut eye holes + curved upper lip seam)
+    // 4. Front Upper Cyber AI Armor (cut eye holes + curved upper lip seam + glossy metallic clearcoat)
     const upperTex = getOrLoadMaskTexture(spec.upperUrl);
-    const upperMat = new THREE.MeshBasicMaterial({
-      map: upperTex,
-      transparent: true,
-      alphaTest: 0.03,
-      side: THREE.DoubleSide,
-      depthWrite: true,
-    });
+    const upperMat = createShinyArmorMaterial(upperTex, mask);
     allMaterials.push(upperMat);
     imageMaterials.push(upperMat);
 
@@ -426,13 +462,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
 
     // 5. Articulated Lower Mechanical Jaw & Chin (drops cleanly when user opens mouth)
     const jawTex = getOrLoadMaskTexture(spec.jawUrl);
-    const jawMat = new THREE.MeshBasicMaterial({
-      map: jawTex,
-      transparent: true,
-      alphaTest: 0.03,
-      side: THREE.DoubleSide,
-      depthWrite: true,
-    });
+    const jawMat = createShinyArmorMaterial(jawTex, mask);
     allMaterials.push(jawMat);
     imageMaterials.push(jawMat);
 
@@ -443,13 +473,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   } else {
     const textureUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
     const tex = getOrLoadMaskTexture(textureUrl);
-    const imgMat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      alphaTest: 0.03,
-      side: THREE.DoubleSide,
-      depthWrite: true,
-    });
+    const imgMat = createShinyArmorMaterial(tex, mask);
     allMaterials.push(imgMat);
     imageMaterials.push(imgMat);
 
@@ -486,6 +510,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     basePrimaryColor: new THREE.Color('#ffffff'),
     baseEyeGlowColor: new THREE.Color('#38bdf8'),
     imageMaterials,
+    eyeGlossMaterials,
     deformableGeo,
     basePositions,
     uvArray,
@@ -623,18 +648,24 @@ export function applyTrackingToThreeMask(
         posArr[idx + 2] = base[idx + 2];
       }
       posAttr.needsUpdate = true;
+      rig.deformableGeo.computeVertexNormals();
     }
   }
 
-  // Color / Brightness / Opacity customization
+  // Color / Brightness / Opacity & Glossy Emissive Glow customization
   const tint = new THREE.Color(custom.tintColor || '#ffffff');
   const isNeutralTint = custom.tintColor.toLowerCase() === '#ffffff';
   const colorOut = new THREE.Color('#ffffff');
   if (!isNeutralTint) colorOut.lerp(tint, 0.5);
   colorOut.multiplyScalar(custom.brightness);
 
+  const eyeSet = new Set<THREE.Material>(rig.eyeGlossMaterials ?? []);
   for (const mat of rig.imageMaterials ?? []) {
     mat.opacity = custom.opacity;
     mat.color.copy(colorOut);
+    if ('emissiveIntensity' in mat) {
+      mat.emissive.copy(colorOut);
+      mat.emissiveIntensity = (eyeSet.has(mat) ? 0.92 : 0.56) * custom.brightness;
+    }
   }
 }
