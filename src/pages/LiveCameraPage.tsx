@@ -264,12 +264,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               if (needFace && now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45)) {
                 lastDetectMs = now;
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
-                lastRawCount = rawFaces.length;
                 if (rawFaces.length > 0) {
                   cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
+                  lastRawCount = rawFaces.length;
                 } else {
-                  const held = smootherRef.current.getWithOcclusionHold(0, now);
-                  cachedFaces = held ? [held] : [];
+                  const held = smootherRef.current.getAllWithOcclusionHold(now);
+                  cachedFaces = held;
+                  lastRawCount = held.length;
                 }
               } else if (!needFace) {
                 cachedFaces = [];

@@ -149,13 +149,41 @@ export class ExpressionSmoother {
   }
 
   /**
-   * Temporary occlusion hold: keeps last valid smoothed pose briefly (up to 450ms)
-   * if face detection momentarily drops a frame.
+   * Temporary occlusion hold: keeps last valid smoothed pose up to 1400ms
+   * during quick head turns, hand occlusion, or brief MediaPipe stalls while recording.
    */
   getWithOcclusionHold(id = 0, nowMs = performance.now()): SmoothedExpressionState | null {
     const seen = this.lastSeen.get(id);
-    if (!seen || nowMs - seen > 450) return null;
-    return this.states.get(id) ?? null;
+    const prev = this.states.get(id);
+    if (!seen || !prev) return null;
+    const elapsed = nowMs - seen;
+    if (elapsed > 1400) return null;
+    if (elapsed <= 350) return prev;
+
+    // Gently relax active blink/mouth extremes toward neutral while holding head pose steady
+    const relaxT = clamp((elapsed - 350) / 700, 0, 1);
+    return {
+      ...prev,
+      leftEyeOpen: lerp(prev.leftEyeOpen, 1, relaxT * 0.6),
+      rightEyeOpen: lerp(prev.rightEyeOpen, 1, relaxT * 0.6),
+      bothBlinking: false,
+      leftWink: false,
+      rightWink: false,
+      jawOpen: lerp(prev.jawOpen, 0, relaxT * 0.7),
+    };
+  }
+
+  /**
+   * Holds all recently seen tracked faces up to 1400ms so re-indexed or multi-face
+   * locks never flicker off during video capture.
+   */
+  getAllWithOcclusionHold(nowMs = performance.now()): SmoothedExpressionState[] {
+    const held: SmoothedExpressionState[] = [];
+    for (const id of this.states.keys()) {
+      const state = this.getWithOcclusionHold(id, nowMs);
+      if (state) held.push(state);
+    }
+    return held;
   }
 
   reset() {

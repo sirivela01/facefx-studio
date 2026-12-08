@@ -139,21 +139,47 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
   };
 }
 
+const BASE = import.meta.env.BASE_URL || '/';
 const textureCache = new Map<string, THREE.Texture>();
 const borderMaskCache = new Map<string, THREE.DataTexture>();
 
+function resolveMaskAssetUrl(url: string): string {
+  if (!url.startsWith('./masks/')) return url;
+  return `${BASE}${url.slice(2)}`;
+}
+
+export function refreshCachedMaskTextures() {
+  for (const tex of textureCache.values()) {
+    if (tex.image) tex.needsUpdate = true;
+  }
+  for (const maskTex of borderMaskCache.values()) {
+    if (maskTex.image?.data) maskTex.needsUpdate = true;
+  }
+}
+
 function getOrLoadMaskTexture(url: string): THREE.Texture {
-  const cached = textureCache.get(url);
+  const resolved = resolveMaskAssetUrl(url);
+  const cached = textureCache.get(resolved);
   if (cached) return cached;
 
   const loader = new THREE.TextureLoader();
-  const tex = loader.load(url);
+  const tex = loader.load(
+    resolved,
+    (loaded) => {
+      loaded.needsUpdate = true;
+    },
+    undefined,
+    () => {
+      // Allow future retry if a transient network glitch interrupted texture fetch
+      textureCache.delete(resolved);
+    }
+  );
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
-  textureCache.set(url, tex);
+  textureCache.set(resolved, tex);
   return tex;
 }
 
@@ -163,7 +189,8 @@ function getOrLoadMaskTexture(url: string): THREE.Texture {
  * - Middle of the mask (eyes, nose, cheeks, center forehead, lips) -> 0.0 (unchanged original look)
  */
 function getOrCreateBorderShineMask(fullMaskUrl: string): THREE.DataTexture {
-  const cached = borderMaskCache.get(fullMaskUrl);
+  const resolved = resolveMaskAssetUrl(fullMaskUrl);
+  const cached = borderMaskCache.get(resolved);
   if (cached) return cached;
 
   const dataTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
@@ -171,7 +198,7 @@ function getOrCreateBorderShineMask(fullMaskUrl: string): THREE.DataTexture {
   dataTex.magFilter = THREE.LinearFilter;
   dataTex.flipY = true;
   dataTex.needsUpdate = true;
-  borderMaskCache.set(fullMaskUrl, dataTex);
+  borderMaskCache.set(resolved, dataTex);
 
   if (typeof window === 'undefined') return dataTex;
 
@@ -271,7 +298,7 @@ function getOrCreateBorderShineMask(fullMaskUrl: string): THREE.DataTexture {
   const probeImg = new Image();
   probeImg.crossOrigin = 'anonymous';
   probeImg.onload = () => populateFromImage(probeImg);
-  probeImg.src = fullMaskUrl;
+  probeImg.src = resolved;
   if (probeImg.complete && probeImg.naturalWidth > 0) {
     populateFromImage(probeImg);
   }

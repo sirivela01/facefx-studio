@@ -24,6 +24,7 @@ export class CanvasFrameStabilizer {
   private hasValid = false;
   private validWidth = 0;
   private validHeight = 0;
+  private probeCounter = 0;
 
   private ensureSize(
     canvas: HTMLCanvasElement | null,
@@ -116,7 +117,10 @@ export class CanvasFrameStabilizer {
           } else {
             this.rawCtx.drawImage(video, 0, 0, targetW, targetH);
           }
-          const blank = this.hasValid && this.isBlankFrame(this.rawCanvas);
+          // Probe for pure-zero dropped decoder frames at startup and ~2Hz instead of every frame (avoids 60Hz GPU readback stalls)
+          const shouldProbe = !this.hasValid || this.probeCounter < 3 || this.probeCounter % 30 === 0;
+          this.probeCounter += 1;
+          const blank = this.hasValid && shouldProbe && this.isBlankFrame(this.rawCanvas);
           if (!blank) {
             const validPair = this.ensureSize(this.validCanvas, this.validCtx, targetW, targetH);
             this.validCanvas = validPair.canvas;
@@ -186,6 +190,7 @@ export class CanvasFrameStabilizer {
     this.hasValid = false;
     this.validWidth = 0;
     this.validHeight = 0;
+    this.probeCounter = 0;
   }
 }
 

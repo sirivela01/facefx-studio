@@ -156,6 +156,11 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
       disposeObject3D(rig.root);
       envTex.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // ignore if already lost
+      }
     };
   }, [mask]);
 

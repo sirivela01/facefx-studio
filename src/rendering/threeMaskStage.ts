@@ -1,38 +1,53 @@
 import * as THREE from 'three';
 import { MaskCustomization, MaskDefinition } from '@/types/studio';
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
-import { applyTrackingToThreeMask, buildThreeMask, RiggedMaskInstance } from '@/masks/threeMaskBuilder';
+import { applyTrackingToThreeMask, buildThreeMask, refreshCachedMaskTextures, RiggedMaskInstance } from '@/masks/threeMaskBuilder';
 import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
 import { disposeObject3D, loadCachedGlbModel } from '@/masks/glbAssetLoader';
 
 const MAX_CACHED_MASKS = 8;
 
 export class ThreeMaskStage {
-  private renderer: THREE.WebGLRenderer;
+  private renderer!: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.OrthographicCamera;
-  private envTex: THREE.Texture;
+  private envTex!: THREE.Texture;
   private glintLight: THREE.PointLight;
   private rigs = new Map<string, RiggedMaskInstance[]>();
   private glbLoaded = new Set<string>();
   private width = 960;
   private height = 540;
   private contextLost = false;
+  private contextLostAt = 0;
 
   private handleContextLost = (ev: Event) => {
     ev.preventDefault();
     this.contextLost = true;
+    this.contextLostAt = performance.now();
   };
+
+  private clearRigs() {
+    for (const pool of this.rigs.values()) {
+      for (const r of pool) {
+        this.scene.remove(r.root);
+        disposeObject3D(r.root);
+      }
+    }
+    this.rigs.clear();
+  }
 
   private handleContextRestored = () => {
     this.contextLost = false;
+    this.contextLostAt = 0;
     this.renderer.setClearColor(0x000000, 0);
     this.envTex?.dispose();
     this.envTex = createStudioEnvironmentTexture(this.renderer);
     this.scene.environment = this.envTex;
+    this.clearRigs();
+    refreshCachedMaskTextures();
   };
 
-  constructor() {
+  private createRenderer() {
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
@@ -46,10 +61,24 @@ export class ThreeMaskStage {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.setSize(this.width, this.height, false);
-
-    this.scene = new THREE.Scene();
     this.envTex = createStudioEnvironmentTexture(this.renderer);
     this.scene.environment = this.envTex;
+  }
+
+  private rebuildAfterStuckContextLoss() {
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.clearRigs();
+    this.envTex?.dispose();
+    this.renderer.dispose();
+    this.contextLost = false;
+    this.contextLostAt = 0;
+    this.createRenderer();
+    refreshCachedMaskTextures();
+  }
+
+  constructor() {
+    this.scene = new THREE.Scene();
 
     const aspect = this.width / this.height;
     this.camera = new THREE.OrthographicCamera(-2 * aspect, 2 * aspect, 2, -2, 0.1, 100);
@@ -68,6 +97,7 @@ export class ThreeMaskStage {
     this.glintLight.position.set(0.8, 1.6, 5.2);
 
     this.scene.add(ambient, keyLight, fillLight, rimLight, this.glintLight);
+    this.createRenderer();
   }
 
   resize(width: number, height: number) {
@@ -139,8 +169,19 @@ export class ThreeMaskStage {
     mirrored: boolean,
     timeSec: number
   ): HTMLCanvasElement | null {
-    if (this.contextLost || !mask || !customization.visible || faces.length === 0) {
+    if (!mask || !customization.visible || faces.length === 0) {
       return null;
+    }
+    if (this.contextLost) {
+      if (performance.now() - this.contextLostAt > 1200) {
+        try {
+          this.rebuildAfterStuckContextLoss();
+        } catch {
+          return null;
+        }
+      } else {
+        return null;
+      }
     }
 
     this.resize(width, height);

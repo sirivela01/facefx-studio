@@ -27,6 +27,8 @@ export class FaceLandmarkerService {
   private modelPath = CDN_MODEL_PATH;
   private wasmPath = CDN_WASM_PATH;
   private errorStreak = 0;
+  private fallbackPromise: Promise<void> | null = null;
+  private lastFallbackAttemptMs = 0;
 
   async init(onProgress?: (msg: string) => void): Promise<FaceLandmarker> {
     if (this.landmarker) return this.landmarker;
@@ -51,9 +53,9 @@ export class FaceLandmarkerService {
         numFaces: 2,
         outputFaceBlendshapes: true,
         outputFacialTransformationMatrixes: true,
-        minFaceDetectionConfidence: 0.35,
-        minFacePresenceConfidence: 0.35,
-        minTrackingConfidence: 0.35,
+        minFaceDetectionConfidence: 0.26,
+        minFacePresenceConfidence: 0.26,
+        minTrackingConfidence: 0.26,
       };
 
       try {
@@ -79,25 +81,37 @@ export class FaceLandmarkerService {
   }
 
   private async switchToCpuFallback() {
-    if (this.currentDelegate === 'CPU') return;
-    this.currentDelegate = 'CPU';
-    try {
-      this.landmarker?.close();
-      this.landmarker = null;
-      const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
-      this.landmarker = await FaceLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: this.modelPath, delegate: 'CPU' },
-        runningMode: 'VIDEO',
-        numFaces: 2,
-        outputFaceBlendshapes: true,
-        outputFacialTransformationMatrixes: true,
-        minFaceDetectionConfidence: 0.35,
-        minFacePresenceConfidence: 0.35,
-        minTrackingConfidence: 0.35,
-      });
-    } catch {
-      // ignore
-    }
+    if (this.currentDelegate === 'CPU' || this.fallbackPromise) return;
+    const now = performance.now();
+    if (now - this.lastFallbackAttemptMs < 5000) return;
+    this.lastFallbackAttemptMs = now;
+
+    this.fallbackPromise = (async () => {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
+        const cpuLandmarker = await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: this.modelPath, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numFaces: 2,
+          outputFaceBlendshapes: true,
+          outputFacialTransformationMatrixes: true,
+          minFaceDetectionConfidence: 0.26,
+          minFacePresenceConfidence: 0.26,
+          minTrackingConfidence: 0.26,
+        });
+        const old = this.landmarker;
+        this.landmarker = cpuLandmarker;
+        this.currentDelegate = 'CPU';
+        this.lastTimestampMs = -1;
+        old?.close();
+      } catch {
+        // Keep existing landmarker alive if fallback initialization fails
+      } finally {
+        this.fallbackPromise = null;
+      }
+    })();
+
+    await this.fallbackPromise;
   }
 
   detectVideoFrame(
@@ -120,9 +134,9 @@ export class FaceLandmarkerService {
       srcH = source.height;
     }
 
-    // Downscale frame max dimension to 384px for fast, stall-free tracking in landscape & vertical 9:16 feeds
+    // Downscale frame max dimension to 512px for crisp face lock even at distance or under dim light
     const maxDim = Math.max(srcW, srcH);
-    const detScale = Math.min(1, 384 / maxDim);
+    const detScale = Math.min(1, 512 / maxDim);
     const targetW = Math.max(2, Math.round(srcW * detScale));
     const targetH = Math.max(2, Math.round(srcH * detScale));
     if (!this.detCanvas) {
