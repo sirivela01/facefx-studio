@@ -629,6 +629,8 @@ export type MicrophonePositionPreset =
   | 'bottom'
   | 'custom';
 
+export type MicrophoneJointStyle = 'knurled-clamp' | 'studio-yoke' | 'ball-swivel';
+
 export interface MicrophoneConfig {
   enabled: boolean;
   styleId: MicrophoneStyleId;
@@ -641,12 +643,27 @@ export interface MicrophoneConfig {
   rgbSpeed: number; // 0.2..3.0
   lightBrightness: number; // 20..180
   positionPreset: MicrophonePositionPreset;
-  x: number; // 0.06..0.94 normalized canvas X
-  y: number; // 0.10..0.96 normalized canvas Y
-  scale: number; // 0.5..1.8
-  rotation: number; // -65..65 deg
+  x: number; // 0.06..0.94 normalized canvas X of the ARTICULATED JOINT PIVOT
+  y: number; // 0.10..0.96 normalized canvas Y of the ARTICULATED JOINT PIVOT
+  scale: number; // 0.5..3.0 (50% to 300% independent mic head size)
+  rotation: number; // -180..180 deg (independent mic head angle around joint)
+  full360Angle?: boolean; // false = -90..+90 clamped mode, true = -180..+180 full 360 mode
   side: 'left' | 'right';
   followFace: boolean;
+  // Independent Rod / Boom Arm Controls
+  rodAngle: number; // -180..180 deg (0 = up, 90 = right, 180 = down, -90 = left)
+  rodLength: number; // 0.4..2.2
+  rodThickness: number; // 0.5..2.2
+  rodColor: string;
+  rodOffsetX: number; // -0.25..0.25 normalized X shift of rod
+  rodOffsetY: number; // -0.25..0.25 normalized Y shift of rod
+  // Articulated Joint Controls
+  jointColor: string;
+  jointSize: number; // 0.6..1.8
+  jointStyle: MicrophoneJointStyle;
+  allowJointReposition: boolean;
+  locked: boolean;
+  // Hardware Web Audio Controls
   audioMuted: boolean;
   volume: number; // 0..200 (%)
   noiseSuppression: boolean;
@@ -673,12 +690,24 @@ export const DEFAULT_MICROPHONE_CONFIG: MicrophoneConfig = {
   rgbSpeed: 1.0,
   lightBrightness: 100,
   positionPreset: 'podcast',
-  x: 0.26,
-  y: 0.82,
+  x: 0.27,
+  y: 0.84,
   scale: 1.0,
   rotation: 20,
+  full360Angle: false,
   side: 'left',
   followFace: false,
+  rodAngle: -138,
+  rodLength: 1.0,
+  rodThickness: 1.0,
+  rodColor: '#272730',
+  rodOffsetX: 0,
+  rodOffsetY: 0,
+  jointColor: '#52525b',
+  jointSize: 1.0,
+  jointStyle: 'knurled-clamp',
+  allowJointReposition: true,
+  locked: false,
   audioMuted: false,
   volume: 100,
   noiseSuppression: true,

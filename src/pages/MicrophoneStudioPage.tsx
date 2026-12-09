@@ -6,8 +6,11 @@ import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
 import { enumerateMediaDevices } from '@/camera/cameraManager';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
 import {
+  applyArticulatedMicDrag,
   drawMicrophoneOnCanvas,
-  resolveMicrophoneScreenPosition,
+  hitTestMicrophoneGizmo,
+  MicGizmoHit,
+  resolveMicrophoneTransform,
 } from '@/microphone/microphoneRenderer';
 
 export const MicrophoneStudioPage: React.FC = () => {
@@ -26,6 +29,7 @@ export const MicrophoneStudioPage: React.FC = () => {
   const [monitoring, setMonitoring] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const dragModeRef = useRef<MicGizmoHit>(null);
   const levelRef = useRef(0);
 
   useEffect(() => {
@@ -159,35 +163,45 @@ export const MicrophoneStudioPage: React.FC = () => {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || micConfig.locked) return;
     const rect = canvas.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const bounds = resolveMicrophoneScreenPosition(micConfig, canvas.width, canvas.height, null, true);
-    if (Math.hypot(px - bounds.cx, py - bounds.cy) <= bounds.radiusPx * 1.15) {
-      dragOffsetRef.current = { dx: bounds.cx - px, dy: bounds.cy - py };
+    const previewCfg = { ...micConfig, enabled: true };
+    const t = resolveMicrophoneTransform(previewCfg, canvas.width, canvas.height, null, true);
+    const hit = hitTestMicrophoneGizmo(px, py, t, previewCfg);
+    if (hit) {
+      dragModeRef.current = hit;
+      dragOffsetRef.current = { dx: t.jx - px, dy: t.jy - py };
       setDragging(true);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!dragging || !canvasRef.current) return;
+    const mode = dragModeRef.current;
+    if (!dragging || !mode || !canvasRef.current || micConfig.locked) return;
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * canvas.width + dragOffsetRef.current.dx;
-    const py = ((e.clientY - rect.top) / rect.height) * canvas.height + dragOffsetRef.current.dy;
-    const nx = Math.max(0.08, Math.min(0.92, px / canvas.width));
-    const ny = Math.max(0.14, Math.min(0.95, py / canvas.height));
+    const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const previewCfg = { ...micConfig, enabled: true };
+    const t = resolveMicrophoneTransform(previewCfg, canvas.width, canvas.height, null, true);
+    const partial = applyArticulatedMicDrag(
+      mode,
+      px,
+      py,
+      dragOffsetRef.current,
+      canvas.width,
+      canvas.height,
+      previewCfg,
+      t
+    );
     updateProject((p) => ({
       ...p,
       microphoneConfig: {
         ...(p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG),
-        enabled: true,
-        positionPreset: 'custom',
-        followFace: false,
-        x: nx,
-        y: ny,
+        ...partial,
       },
     }));
   };
@@ -219,7 +233,7 @@ export const MicrophoneStudioPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
           <span className="flex items-center gap-1.5 font-medium">
             <Move className="w-3.5 h-3.5 text-cyan-400" />
-            Interactive Studio Stage — drag the microphone anywhere to position it cleanly
+            Drag Mic Body = Rotate Angle • Cyan Corner = Resize (50–300%) • Gold Pivot = Move Joint • Amber = Rod
           </span>
           <span className="font-mono text-[11px] text-zinc-400">
             {micConfig.audioMuted ? (
@@ -238,8 +252,14 @@ export const MicrophoneStudioPage: React.FC = () => {
           height={440}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={() => setDragging(false)}
-          onPointerCancel={() => setDragging(false)}
+          onPointerUp={() => {
+            dragModeRef.current = null;
+            setDragging(false);
+          }}
+          onPointerCancel={() => {
+            dragModeRef.current = null;
+            setDragging(false);
+          }}
           className="w-full aspect-[960/440] rounded-2xl border border-white/10 bg-[#07070d] cursor-grab active:cursor-grabbing"
         />
       </div>

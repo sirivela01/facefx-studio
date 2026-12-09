@@ -187,18 +187,19 @@ export interface MicrophonePositionDefinition {
   x: number;
   y: number;
   rotation: number;
+  rodAngle: number;
   scale: number;
   side: 'left' | 'right';
 }
 
 export const MICROPHONE_POSITION_PRESETS: MicrophonePositionDefinition[] = [
-  { id: 'podcast', label: 'Podcast Position', x: 0.27, y: 0.80, rotation: 22, scale: 1.02, side: 'left' },
-  { id: 'interview', label: 'Interview Position', x: 0.72, y: 0.80, rotation: -22, scale: 0.96, side: 'right' },
-  { id: 'news', label: 'News Presenter', x: 0.50, y: 0.84, rotation: 0, scale: 0.78, side: 'left' },
-  { id: 'left', label: 'Left Side Position', x: 0.16, y: 0.76, rotation: 28, scale: 1.0, side: 'left' },
-  { id: 'right', label: 'Right Side Position', x: 0.84, y: 0.76, rotation: -28, scale: 1.0, side: 'right' },
-  { id: 'bottom', label: 'Bottom Position', x: 0.50, y: 0.90, rotation: 0, scale: 0.95, side: 'left' },
-  { id: 'custom', label: 'Custom Position', x: 0.27, y: 0.80, rotation: 20, scale: 1.0, side: 'left' },
+  { id: 'podcast', label: 'Podcast Position', x: 0.27, y: 0.84, rotation: 22, rodAngle: -138, scale: 1.02, side: 'left' },
+  { id: 'interview', label: 'Interview Position', x: 0.73, y: 0.84, rotation: -22, rodAngle: 138, scale: 0.98, side: 'right' },
+  { id: 'news', label: 'News Presenter', x: 0.50, y: 0.88, rotation: 0, rodAngle: 180, scale: 0.80, side: 'left' },
+  { id: 'left', label: 'Left Side Position', x: 0.17, y: 0.80, rotation: 28, rodAngle: -128, scale: 1.0, side: 'left' },
+  { id: 'right', label: 'Right Side Position', x: 0.83, y: 0.80, rotation: -28, rodAngle: 128, scale: 1.0, side: 'right' },
+  { id: 'bottom', label: 'Bottom Position', x: 0.50, y: 0.92, rotation: 0, rodAngle: 180, scale: 0.95, side: 'left' },
+  { id: 'custom', label: 'Custom Position', x: 0.27, y: 0.84, rotation: 20, rodAngle: -138, scale: 1.0, side: 'left' },
 ];
 
 export function getMicrophonePresetById(id: MicrophoneStyleId): MicrophonePresetDefinition {

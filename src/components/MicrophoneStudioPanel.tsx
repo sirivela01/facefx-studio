@@ -3,21 +3,27 @@ import {
   Bookmark,
   Check,
   Headphones,
+  Lock,
   Mic,
   MicOff,
+  Minus,
   Move,
   Palette,
+  Plus,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Sliders,
   Sparkles,
   Trash2,
+  Unlock,
   Volume2,
 } from 'lucide-react';
 import {
   DEFAULT_MICROPHONE_CONFIG,
   MicrophoneConfig,
   MicrophoneFinishMode,
+  MicrophoneJointStyle,
   SavedMicrophoneLayout,
 } from '@/types/studio';
 import {
@@ -47,6 +53,15 @@ const MicThumbCanvas: React.FC<{
   return <canvas ref={ref} width={140} height={110} className="w-full h-24 object-contain" />;
 };
 
+const ROD_JOINT_SWATCHES = [
+  { label: 'Obsidian', color: '#272730' },
+  { label: 'Silver', color: '#cbd5e1' },
+  { label: 'Gold', color: '#eab308' },
+  { label: 'Rose Gold', color: '#e5989b' },
+  { label: 'Crimson', color: '#dc2626' },
+  { label: 'Royal Blue', color: '#2563eb' },
+];
+
 interface Props {
   config: MicrophoneConfig;
   onChange: (next: MicrophoneConfig) => void;
@@ -54,7 +69,7 @@ interface Props {
   selectedMicId: string;
   onSelectMicDevice: (deviceId: string) => void;
   onRefreshDevices?: () => void;
-  audioLevel: number; // 0..1
+  audioLevel: number;
   micTesting: boolean;
   onToggleMicTest: () => void;
   monitoring: boolean;
@@ -76,7 +91,7 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
   onToggleMonitoring,
   compact = false,
 }) => {
-  const [activeTab, setActiveTab] = useState<'designs' | 'colors' | 'rgb' | 'position' | 'audio'>('designs');
+  const [activeTab, setActiveTab] = useState<'designs' | 'articulation' | 'colors' | 'rgb' | 'audio'>('designs');
   const [savedLayouts, setSavedLayouts] = useState<SavedMicrophoneLayout[]>(() =>
     loadSavedMicrophoneLayouts()
   );
@@ -85,6 +100,18 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
   const patch = (partial: Partial<MicrophoneConfig>) => {
     onChange({ ...config, ...partial });
   };
+
+  const clampAngle = (deg: number) => {
+    if (config.full360Angle) {
+      let a = deg;
+      while (a > 180) a -= 360;
+      while (a < -180) a += 360;
+      return Math.round(a);
+    }
+    return Math.max(-90, Math.min(90, Math.round(deg)));
+  };
+
+  const clampScale = (s: number) => Math.max(0.5, Math.min(3.0, Number(s.toFixed(2))));
 
   const handleSaveLayout = () => {
     const label = layoutName.trim() || `Layout ${savedLayouts.length + 1}`;
@@ -106,7 +133,36 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
     saveMicrophoneLayouts(next);
   };
 
+  const handleResetMicrophone = () => {
+    patch({
+      rotation: DEFAULT_MICROPHONE_CONFIG.rotation,
+      scale: DEFAULT_MICROPHONE_CONFIG.scale,
+      x: DEFAULT_MICROPHONE_CONFIG.x,
+      y: DEFAULT_MICROPHONE_CONFIG.y,
+      bodyColor: DEFAULT_MICROPHONE_CONFIG.bodyColor,
+      grilleColor: DEFAULT_MICROPHONE_CONFIG.grilleColor,
+      finishMode: DEFAULT_MICROPHONE_CONFIG.finishMode,
+      positionPreset: 'podcast',
+    });
+  };
+
+  const handleResetRod = () => {
+    patch({
+      rodAngle: config.side === 'right' ? 138 : DEFAULT_MICROPHONE_CONFIG.rodAngle,
+      rodLength: DEFAULT_MICROPHONE_CONFIG.rodLength,
+      rodThickness: DEFAULT_MICROPHONE_CONFIG.rodThickness,
+      rodColor: DEFAULT_MICROPHONE_CONFIG.rodColor,
+      rodOffsetX: 0,
+      rodOffsetY: 0,
+      jointColor: DEFAULT_MICROPHONE_CONFIG.jointColor,
+      jointSize: DEFAULT_MICROPHONE_CONFIG.jointSize,
+      jointStyle: DEFAULT_MICROPHONE_CONFIG.jointStyle,
+    });
+  };
+
   const vuPct = Math.round(Math.min(1, audioLevel) * 100);
+  const minAngle = config.full360Angle ? -180 : -90;
+  const maxAngle = config.full360Angle ? 180 : 90;
 
   return (
     <div className="glass-panel rounded-2xl p-4 space-y-4 border border-white/10 bg-[#10101a]/95">
@@ -121,13 +177,12 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
               Professional Microphone Studio
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Visual broadcast mic overlay + independent live hardware audio processing
+              Articulated hinge angle, 50%–300% resize, independent rod &amp; hardware Web Audio
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Show On-Camera Microphone Overlay Toggle */}
           <button
             onClick={() => patch({ enabled: !config.enabled })}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
@@ -140,7 +195,19 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
             {config.enabled ? 'On-Camera Mic: ON' : 'On-Camera Mic: OFF'}
           </button>
 
-          {/* Hardware Audio Mute Toggle (independent of visual) */}
+          <button
+            onClick={() => patch({ locked: !config.locked })}
+            title={config.locked ? 'Unlock microphone handles' : 'Lock microphone against accidental drags'}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+              config.locked
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            {config.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            {config.locked ? 'Locked' : 'Unlocked'}
+          </button>
+
           <button
             onClick={() => patch({ audioMuted: !config.audioMuted })}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
@@ -155,11 +222,11 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
 
           <button
             onClick={() => onChange({ ...DEFAULT_MICROPHONE_CONFIG, enabled: config.enabled })}
-            title="Reset Microphone Studio Settings"
+            title="Reset All Microphone & Rod Settings"
             className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-zinc-300 flex items-center gap-1"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Reset
+            Reset All
           </button>
         </div>
       </div>
@@ -203,14 +270,14 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Studio Sub-Navigation Tabs */}
+      {/* Studio Navigation Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {(
           [
             ['designs', 'Microphones (8)', Mic],
+            ['articulation', 'Angle, Size, Joint & Rod', Move],
             ['colors', 'Colors & Grille', Palette],
             ['rgb', 'RGB Lighting', Sparkles],
-            ['position', 'Position & Drag', Move],
             ['audio', 'Audio Input & DSP', Sliders],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -279,7 +346,439 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 2: COLORS & FINISH */}
+      {/* TAB 2: INDEPENDENT ANGLE, 50-300% SIZE, ROD & ARTICULATED JOINT */}
+      {activeTab === 'articulation' && (
+        <div className="space-y-4 text-xs">
+          {/* Row 1: Microphone Body Controls & Independent Rod Controls */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Microphone Controls */}
+            <div className="bg-[#0b0b14] border border-cyan-500/25 rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-cyan-200 flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5" />
+                  Microphone Controls (Rod Stays Stationary)
+                </span>
+                <button
+                  onClick={handleResetMicrophone}
+                  className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" /> Reset Mic
+                </button>
+              </div>
+
+              {/* Independent Mic Angle */}
+              <div className="space-y-2 p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-zinc-200 font-medium">
+                    Microphone Angle: <span className="font-mono text-cyan-300">{Math.round(config.rotation)}°</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 text-[10px] text-zinc-300 cursor-pointer mr-1">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.full360Angle)}
+                        onChange={(e) => patch({ full360Angle: e.target.checked })}
+                        className="accent-cyan-400"
+                      />
+                      360° Mode
+                    </label>
+                    <input
+                      type="number"
+                      aria-label="Microphone angle degrees"
+                      min={minAngle}
+                      max={maxAngle}
+                      value={Math.round(config.rotation)}
+                      onChange={(e) => {
+                        const n = parseFloat(e.target.value);
+                        if (!Number.isNaN(n)) patch({ enabled: true, rotation: clampAngle(n) });
+                      }}
+                      className="w-16 bg-zinc-900 border border-white/15 rounded-lg px-2 py-0.5 font-mono text-cyan-300 text-right outline-none"
+                    />
+                  </div>
+                </div>
+
+                <input
+                  type="range"
+                  aria-label="Microphone angle slider"
+                  min={minAngle}
+                  max={maxAngle}
+                  step={1}
+                  value={Math.max(minAngle, Math.min(maxAngle, Math.round(config.rotation)))}
+                  onChange={(e) => patch({ enabled: true, rotation: clampAngle(parseFloat(e.target.value)) })}
+                  className="w-full h-1.5 rounded-lg bg-white/10 cursor-pointer"
+                />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => patch({ enabled: true, rotation: clampAngle(config.rotation - 5) })}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center gap-1 font-medium"
+                  >
+                    <RotateCcw className="w-3 h-3" /> -5° CCW
+                  </button>
+                  <button
+                    onClick={() => patch({ enabled: true, rotation: clampAngle(config.rotation + 5) })}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center gap-1 font-medium"
+                  >
+                    <RotateCw className="w-3 h-3" /> +5° CW
+                  </button>
+                  <button
+                    onClick={() => patch({ enabled: true, rotation: 0 })}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold"
+                  >
+                    Reset Angle (0°)
+                  </button>
+                  {[-45, 30, 45, 90].map((ang) => (
+                    <button
+                      key={ang}
+                      onClick={() => patch({ enabled: true, rotation: ang })}
+                      className={`px-2 py-1 rounded-lg border text-[11px] font-mono ${
+                        Math.round(config.rotation) === ang
+                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                          : 'border-white/10 bg-white/5 text-zinc-300'
+                      }`}
+                    >
+                      {ang}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Independent Mic Size (50% - 300%) */}
+              <div className="space-y-2 p-2.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-200 font-medium">
+                    Microphone Size: <span className="font-mono text-cyan-300">{Math.round(config.scale * 100)}%</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => patch({ enabled: true, scale: clampScale(config.scale - 0.1) })}
+                      aria-label="Decrease microphone size"
+                      className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => patch({ enabled: true, scale: clampScale(config.scale + 0.1) })}
+                      aria-label="Increase microphone size"
+                      className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    {[1.0, 2.0, 3.0].map((sVal) => (
+                      <button
+                        key={sVal}
+                        onClick={() => patch({ enabled: true, scale: sVal })}
+                        className={`px-2 py-0.5 rounded-lg border text-[11px] font-mono ${
+                          Math.abs(config.scale - sVal) < 0.04
+                            ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                            : 'border-white/10 bg-white/5 text-zinc-300'
+                        }`}
+                      >
+                        {Math.round(sVal * 100)}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Microphone size slider"
+                  min={0.5}
+                  max={3.0}
+                  step={0.02}
+                  value={config.scale}
+                  onChange={(e) => patch({ enabled: true, scale: clampScale(parseFloat(e.target.value)) })}
+                  className="w-full h-1.5 rounded-lg bg-white/10 cursor-pointer"
+                />
+              </div>
+
+              {/* Joint / Microphone Stage Position */}
+              <div className="grid grid-cols-2 gap-3">
+                <SliderField
+                  label="Pivot Horizontal (X)"
+                  value={config.x}
+                  min={0.08}
+                  max={0.92}
+                  step={0.01}
+                  display={`${Math.round(config.x * 100)}%`}
+                  onChange={(v) => patch({ enabled: true, positionPreset: 'custom', followFace: false, x: v })}
+                />
+                <SliderField
+                  label="Pivot Vertical (Y)"
+                  value={config.y}
+                  min={0.14}
+                  max={0.95}
+                  step={0.01}
+                  display={`${Math.round(config.y * 100)}%`}
+                  onChange={(v) => patch({ enabled: true, positionPreset: 'custom', followFace: false, y: v })}
+                />
+              </div>
+            </div>
+
+            {/* Independent Rod Controls + Joint Controls */}
+            <div className="space-y-4">
+              <div className="bg-[#0b0b14] border border-amber-500/25 rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-amber-200 flex items-center gap-1.5">
+                    Rod Controls (Independent of Mic)
+                  </span>
+                  <button
+                    onClick={handleResetRod}
+                    className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Reset Rod
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <SliderField
+                    label="Rod Angle"
+                    value={config.rodAngle ?? -138}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    display={`${Math.round(config.rodAngle ?? -138)}°`}
+                    onChange={(v) => patch({ enabled: true, rodAngle: v })}
+                  />
+                  <SliderField
+                    label="Rod Length"
+                    value={config.rodLength ?? 1.0}
+                    min={0.4}
+                    max={2.2}
+                    step={0.05}
+                    display={`${Math.round((config.rodLength ?? 1.0) * 100)}%`}
+                    onChange={(v) => patch({ enabled: true, rodLength: v })}
+                  />
+                  <SliderField
+                    label="Rod Thickness"
+                    value={config.rodThickness ?? 1.0}
+                    min={0.5}
+                    max={2.2}
+                    step={0.05}
+                    display={`${Math.round((config.rodThickness ?? 1.0) * 100)}%`}
+                    onChange={(v) => patch({ enabled: true, rodThickness: v })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <SliderField
+                    label="Rod Offset X"
+                    value={config.rodOffsetX ?? 0}
+                    min={-0.15}
+                    max={0.15}
+                    step={0.005}
+                    display={(config.rodOffsetX ?? 0).toFixed(3)}
+                    onChange={(v) => patch({ enabled: true, rodOffsetX: v })}
+                  />
+                  <SliderField
+                    label="Rod Offset Y"
+                    value={config.rodOffsetY ?? 0}
+                    min={-0.15}
+                    max={0.15}
+                    step={0.005}
+                    display={(config.rodOffsetY ?? 0).toFixed(3)}
+                    onChange={(v) => patch({ enabled: true, rodOffsetY: v })}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-zinc-400">Rod Color</span>
+                  <div className="flex items-center gap-1.5">
+                    {ROD_JOINT_SWATCHES.map((s) => (
+                      <button
+                        key={s.label}
+                        onClick={() => patch({ enabled: true, rodColor: s.color })}
+                        title={s.label}
+                        className={`w-5 h-5 rounded-full border ${
+                          (config.rodColor ?? '#272730').toLowerCase() === s.color
+                            ? 'border-amber-300 scale-110'
+                            : 'border-white/25'
+                        }`}
+                        style={{ backgroundColor: s.color }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom rod color"
+                      value={config.rodColor ?? '#272730'}
+                      onChange={(e) => patch({ enabled: true, rodColor: e.target.value })}
+                      className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Joint Controls */}
+              <div className="bg-[#0b0b14] border border-violet-500/25 rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-violet-200">Joint / Hinge Controls</span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.allowJointReposition !== false}
+                      onChange={(e) => patch({ allowJointReposition: e.target.checked })}
+                      className="accent-violet-400"
+                    />
+                    Allow Joint Dragging
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <SliderField
+                    label="Joint Size"
+                    value={config.jointSize ?? 1.0}
+                    min={0.6}
+                    max={1.8}
+                    step={0.05}
+                    display={`${Math.round((config.jointSize ?? 1.0) * 100)}%`}
+                    onChange={(v) => patch({ enabled: true, jointSize: v })}
+                  />
+                  <div className="space-y-1">
+                    <div className="text-zinc-300">Joint Appearance</div>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          ['knurled-clamp', 'Clamp'],
+                          ['studio-yoke', 'Yoke'],
+                          ['ball-swivel', 'Swivel'],
+                        ] as [MicrophoneJointStyle, string][]
+                      ).map(([js, label]) => (
+                        <button
+                          key={js}
+                          onClick={() => patch({ enabled: true, jointStyle: js })}
+                          className={`flex-1 py-1 rounded-lg border text-[11px] font-medium ${
+                            (config.jointStyle ?? 'knurled-clamp') === js
+                              ? 'border-violet-400 bg-violet-500/25 text-white'
+                              : 'border-white/10 bg-white/5 text-zinc-400'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-zinc-400">Joint Color</span>
+                  <div className="flex items-center gap-1.5">
+                    {ROD_JOINT_SWATCHES.map((s) => (
+                      <button
+                        key={s.label}
+                        onClick={() => patch({ enabled: true, jointColor: s.color })}
+                        title={s.label}
+                        className={`w-5 h-5 rounded-full border ${
+                          (config.jointColor ?? '#52525b').toLowerCase() === s.color
+                            ? 'border-violet-300 scale-110'
+                            : 'border-white/25'
+                        }`}
+                        style={{ backgroundColor: s.color }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom joint color"
+                      value={config.jointColor ?? '#52525b'}
+                      onChange={(e) => patch({ enabled: true, jointColor: e.target.value })}
+                      className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Position Presets & Saved Layouts */}
+          <div className="bg-[#0b0b14] border border-white/10 rounded-2xl p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {MICROPHONE_POSITION_PRESETS.map((pos) => (
+                <button
+                  key={pos.id}
+                  onClick={() =>
+                    patch({
+                      enabled: true,
+                      positionPreset: pos.id,
+                      followFace: false,
+                      ...(pos.id !== 'custom'
+                        ? {
+                            x: pos.x,
+                            y: pos.y,
+                            rotation: pos.rotation,
+                            rodAngle: pos.rodAngle,
+                            scale: pos.scale,
+                            side: pos.side,
+                          }
+                        : {}),
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-xl border font-medium transition ${
+                    config.positionPreset === pos.id
+                      ? 'border-cyan-400 bg-cyan-500/15 text-white'
+                      : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  {pos.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                onClick={() => patch({ enabled: true, followFace: !config.followFace })}
+                className={`px-2.5 py-1 rounded-lg border transition ${
+                  config.followFace
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/10 bg-white/5 text-zinc-300'
+                }`}
+              >
+                {config.followFace ? 'Follow Face: ON' : 'Follow Face: OFF'}
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={layoutName}
+                  onChange={(e) => setLayoutName(e.target.value)}
+                  placeholder="Layout name..."
+                  className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white outline-none w-32"
+                />
+                <button
+                  onClick={handleSaveLayout}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold flex items-center gap-1"
+                >
+                  <Bookmark className="w-3 h-3" /> Save Layout
+                </button>
+              </div>
+            </div>
+
+            {savedLayouts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-zinc-400">Saved Layouts:</span>
+                {savedLayouts.map((layout) => (
+                  <div
+                    key={layout.id}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/5 border border-white/10 px-2 py-1 text-[11px]"
+                  >
+                    <button
+                      onClick={() => onChange({ ...layout.config, enabled: true })}
+                      className="text-cyan-300 hover:text-white font-medium"
+                    >
+                      {layout.name}
+                    </button>
+                    <button
+                      onClick={() => handleDeleteLayout(layout.id)}
+                      title="Delete saved layout"
+                      className="text-zinc-500 hover:text-red-400 ml-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: COLORS & FINISH */}
       {activeTab === 'colors' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           <div className="bg-[#0b0b14] border border-white/10 rounded-2xl p-3.5 space-y-3">
@@ -381,7 +880,7 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 3: RGB LIGHTING EFFECTS */}
+      {/* TAB 4: RGB LIGHTING EFFECTS */}
       {activeTab === 'rgb' && (
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -442,160 +941,6 @@ export const MicrophoneStudioPanel: React.FC<Props> = ({
               onChange={(v) => patch({ lightBrightness: v })}
             />
           </div>
-        </div>
-      )}
-
-      {/* TAB 4: POSITIONING & LAYOUTS */}
-      {activeTab === 'position' && (
-        <div className="space-y-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {MICROPHONE_POSITION_PRESETS.map((pos) => (
-              <button
-                key={pos.id}
-                onClick={() =>
-                  patch({
-                    enabled: true,
-                    positionPreset: pos.id,
-                    followFace: false,
-                    ...(pos.id !== 'custom'
-                      ? {
-                          x: pos.x,
-                          y: pos.y,
-                          rotation: pos.rotation,
-                          scale: pos.scale,
-                          side: pos.side,
-                        }
-                      : {}),
-                  })
-                }
-                className={`px-3 py-1.5 rounded-xl border font-medium transition ${
-                  config.positionPreset === pos.id
-                    ? 'border-cyan-400 bg-cyan-500/15 text-white'
-                    : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25'
-                }`}
-              >
-                {pos.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#0b0b14] border border-white/10 rounded-2xl p-3.5">
-            <SliderField
-              label="Horizontal (X)"
-              value={config.x}
-              min={0.08}
-              max={0.92}
-              step={0.01}
-              display={`${Math.round(config.x * 100)}%`}
-              onChange={(v) => patch({ enabled: true, positionPreset: 'custom', followFace: false, x: v })}
-            />
-            <SliderField
-              label="Vertical (Y)"
-              value={config.y}
-              min={0.14}
-              max={0.95}
-              step={0.01}
-              display={`${Math.round(config.y * 100)}%`}
-              onChange={(v) => patch({ enabled: true, positionPreset: 'custom', followFace: false, y: v })}
-            />
-            <SliderField
-              label="Mic Size"
-              value={config.scale}
-              min={0.5}
-              max={1.8}
-              step={0.02}
-              display={`${Math.round(config.scale * 100)}%`}
-              onChange={(v) => patch({ enabled: true, scale: v })}
-            />
-            <SliderField
-              label="Rotation Angle"
-              value={config.rotation}
-              min={-65}
-              max={65}
-              step={1}
-              display={`${config.rotation}°`}
-              onChange={(v) => patch({ enabled: true, rotation: v })}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b0b14] border border-white/10 rounded-2xl p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-zinc-400">Mount Side:</span>
-              {(['left', 'right'] as const).map((side) => (
-                <button
-                  key={side}
-                  onClick={() =>
-                    patch({
-                      enabled: true,
-                      side,
-                      x: side === 'left' ? Math.min(config.x, 0.38) : Math.max(config.x, 0.62),
-                      rotation: side === 'left' ? Math.abs(config.rotation) : -Math.abs(config.rotation),
-                    })
-                  }
-                  className={`px-2.5 py-1 rounded-lg capitalize border ${
-                    config.side === side
-                      ? 'border-violet-400 bg-violet-500/20 text-white'
-                      : 'border-white/10 bg-white/5 text-zinc-400'
-                  }`}
-                >
-                  {side} Side
-                </button>
-              ))}
-
-              <button
-                onClick={() => patch({ enabled: true, followFace: !config.followFace })}
-                className={`px-2.5 py-1 rounded-lg border transition ${
-                  config.followFace
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/10 bg-white/5 text-zinc-300'
-                }`}
-              >
-                {config.followFace ? 'Follow Face: ON' : 'Follow Face: OFF'}
-              </button>
-            </div>
-
-            {/* Save / Load Layouts */}
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                value={layoutName}
-                onChange={(e) => setLayoutName(e.target.value)}
-                placeholder="Layout name..."
-                className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white outline-none w-32"
-              />
-              <button
-                onClick={handleSaveLayout}
-                className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold flex items-center gap-1"
-              >
-                <Bookmark className="w-3 h-3" /> Save Layout
-              </button>
-            </div>
-          </div>
-
-          {savedLayouts.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-zinc-400">Saved Layouts:</span>
-              {savedLayouts.map((layout) => (
-                <div
-                  key={layout.id}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/5 border border-white/10 px-2 py-1 text-[11px]"
-                >
-                  <button
-                    onClick={() => onChange({ ...layout.config, enabled: true })}
-                    className="text-cyan-300 hover:text-white font-medium"
-                  >
-                    {layout.name}
-                  </button>
-                  <button
-                    onClick={() => handleDeleteLayout(layout.id)}
-                    title="Delete saved layout"
-                    className="text-zinc-500 hover:text-red-400 ml-1"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

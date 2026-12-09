@@ -41,8 +41,11 @@ import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
 import {
+  applyArticulatedMicDrag,
   drawMicrophoneOnCanvas,
-  resolveMicrophoneScreenPosition,
+  hitTestMicrophoneGizmo,
+  MicGizmoHit,
+  resolveMicrophoneTransform,
 } from '@/microphone/microphoneRenderer';
 import {
   selfieSegmentationService,
@@ -127,6 +130,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
   const micAudioEngineRef = useRef<MicrophoneAudioEngine>(new MicrophoneAudioEngine());
   const micDragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const micDragModeRef = useRef<MicGizmoHit>(null);
   const draggingMicRef = useRef(false);
   const rafRef = useRef<number>(0);
   const loopTokenRef = useRef<number>(0);
@@ -192,6 +196,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   recResolutionRef.current = recResolution;
   const showTrackingDebugRef = useRef(showTrackingDebug);
   showTrackingDebugRef.current = showTrackingDebug;
+  const showMicStudioRef = useRef(showMicStudio);
+  showMicStudioRef.current = showMicStudio;
 
   const stopCamera = useCallback(() => {
     loopTokenRef.current += 1;
@@ -445,7 +451,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   zoomedFaces[0] ?? null,
                   isMirrored,
                   curMicLevel,
-                  draggingMicRef.current && !isRecording
+                  (showMicStudioRef.current || draggingMicRef.current) && !isRecording && !curMic.locked
                 );
               }
 
@@ -851,41 +857,57 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
-    if (!canvas || !curMicCfg.enabled || !isActiveView) return;
+    if (!canvas || !curMicCfg.enabled || curMicCfg.locked || !isActiveView) return;
     const rect = canvas.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const bounds = resolveMicrophoneScreenPosition(
+    const t = resolveMicrophoneTransform(
       curMicCfg,
       canvas.width,
       canvas.height,
       telemetry.faceState,
       mirrored
     );
-    if (Math.hypot(px - bounds.cx, py - bounds.cy) <= bounds.radiusPx * 1.15) {
-      micDragOffsetRef.current = { dx: bounds.cx - px, dy: bounds.cy - py };
+    const hit = hitTestMicrophoneGizmo(px, py, t, curMicCfg);
+    if (hit) {
+      micDragModeRef.current = hit;
+      micDragOffsetRef.current = { dx: t.jx - px, dy: t.jy - py };
       setDraggingMic(true);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!draggingMicRef.current || !canvasRef.current) return;
+    const mode = micDragModeRef.current;
+    if (!draggingMicRef.current || !mode || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * canvas.width + micDragOffsetRef.current.dx;
-    const py = ((e.clientY - rect.top) / rect.height) * canvas.height + micDragOffsetRef.current.dy;
-    const nx = Math.max(0.08, Math.min(0.92, px / canvas.width));
-    const ny = Math.max(0.14, Math.min(0.95, py / canvas.height));
+    const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+    if (curMicCfg.locked) return;
+    const t = resolveMicrophoneTransform(
+      curMicCfg,
+      canvas.width,
+      canvas.height,
+      telemetry.faceState,
+      mirrored
+    );
+    const partial = applyArticulatedMicDrag(
+      mode,
+      px,
+      py,
+      micDragOffsetRef.current,
+      canvas.width,
+      canvas.height,
+      curMicCfg,
+      t
+    );
     updateProject((p) => ({
       ...p,
       microphoneConfig: {
         ...(p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG),
-        enabled: true,
-        positionPreset: 'custom',
-        followFace: false,
-        x: nx,
-        y: ny,
+        ...partial,
       },
     }));
   };
@@ -1145,8 +1167,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               ref={canvasRef}
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
-              onPointerUp={() => setDraggingMic(false)}
-              onPointerCancel={() => setDraggingMic(false)}
+              onPointerUp={() => {
+                micDragModeRef.current = null;
+                setDraggingMic(false);
+              }}
+              onPointerCancel={() => {
+                micDragModeRef.current = null;
+                setDraggingMic(false);
+              }}
               className={`relative z-10 w-full h-full object-contain ${
                 cameraActive ? 'block' : 'hidden'
               } ${activeMicConfig.enabled ? (draggingMic ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
