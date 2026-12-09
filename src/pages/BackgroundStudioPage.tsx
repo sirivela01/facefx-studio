@@ -16,8 +16,13 @@ import {
   Video,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
-import { DEFAULT_VIRTUAL_BACKGROUND, VirtualBackgroundConfig } from '@/types/studio';
+import {
+  DEFAULT_MICROPHONE_CONFIG,
+  DEFAULT_VIRTUAL_BACKGROUND,
+  VirtualBackgroundConfig,
+} from '@/types/studio';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
+import { drawMicrophoneOnCanvas } from '@/microphone/microphoneRenderer';
 import {
   startCameraStream,
   stopMediaStream,
@@ -173,8 +178,7 @@ export const BackgroundStudioPage: React.FC = () => {
                 if (rawFaces.length > 0) {
                   cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
                 } else {
-                  const held = smootherRef.current.getWithOcclusionHold(0, now);
-                  cachedFaces = held ? [held] : [];
+                  cachedFaces = smootherRef.current.getAllWithOcclusionHold(now);
                 }
               } else if (!needFace) {
                 cachedFaces = [];
@@ -227,6 +231,11 @@ export const BackgroundStudioPage: React.FC = () => {
                   timeSec
                 );
                 if (maskCanvas) ctx.drawImage(maskCanvas, 0, 0, w, h);
+              }
+
+              const curMic = curProj.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+              if (curMic.enabled) {
+                drawMicrophoneOnCanvas(ctx, curMic, w, h, timeSec, cachedFaces[0] ?? null, isMirrored, 0.12, false);
               }
 
               renderFilterOverlays(ctx, w, h, effAdj, preset?.specialEffect, timeSec);

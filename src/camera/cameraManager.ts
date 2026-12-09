@@ -22,6 +22,9 @@ export interface CameraStartOptions {
   height?: number;
   fps?: number;
   withAudio?: boolean;
+  noiseSuppression?: boolean;
+  echoCancellation?: boolean;
+  autoGainControl?: boolean;
 }
 
 export async function startCameraStream(opts: CameraStartOptions = {}): Promise<MediaStream> {
@@ -41,12 +44,25 @@ export async function startCameraStream(opts: CameraStartOptions = {}): Promise<
     videoConstraints.facingMode = { ideal: opts.facingMode ?? 'user' };
   }
 
+  const echoCancellation = opts.echoCancellation ?? true;
+  const noiseSuppression = opts.noiseSuppression ?? true;
+  const autoGainControl = opts.autoGainControl ?? true;
+
   const audioConstraints: boolean | MediaTrackConstraints =
     opts.withAudio === false
       ? false
       : opts.micDeviceId
-        ? { deviceId: { exact: opts.micDeviceId }, echoCancellation: true, noiseSuppression: false }
-        : { echoCancellation: true, noiseSuppression: false };
+        ? {
+            deviceId: { exact: opts.micDeviceId },
+            echoCancellation,
+            noiseSuppression,
+            autoGainControl,
+          }
+        : {
+            echoCancellation,
+            noiseSuppression,
+            autoGainControl,
+          };
 
   try {
     return await navigator.mediaDevices.getUserMedia({

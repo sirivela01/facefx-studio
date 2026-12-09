@@ -3,6 +3,7 @@ export type NavSection =
   | 'camera'
   | 'masks'
   | 'backgrounds'
+  | 'mic'
   | 'editor'
   | 'audio'
   | 'translate'
@@ -598,6 +599,93 @@ export const DEFAULT_VIRTUAL_BACKGROUND: VirtualBackgroundConfig = {
   edgeFeather: 65,
 };
 
+export type MicrophoneStyleId =
+  | 'podcast-pro'
+  | 'studio-condenser'
+  | 'broadcast-dynamic'
+  | 'wireless-lavalier'
+  | 'gaming-rgb'
+  | 'premium-silver'
+  | 'classic-black'
+  | 'boom-arm';
+
+export type MicrophoneFinishMode = 'matte' | 'glossy' | 'metallic';
+
+export type MicrophoneRgbMode =
+  | 'none'
+  | 'rgb-cycle'
+  | 'red'
+  | 'blue'
+  | 'purple'
+  | 'green'
+  | 'warm-white';
+
+export type MicrophonePositionPreset =
+  | 'podcast'
+  | 'interview'
+  | 'news'
+  | 'left'
+  | 'right'
+  | 'bottom'
+  | 'custom';
+
+export interface MicrophoneConfig {
+  enabled: boolean;
+  styleId: MicrophoneStyleId;
+  bodyColor: string;
+  grilleColor: string;
+  finishMode: MicrophoneFinishMode;
+  rgbMode: MicrophoneRgbMode;
+  rgbIntensity: number; // 0..100
+  glowStrength: number; // 0..100
+  rgbSpeed: number; // 0.2..3.0
+  lightBrightness: number; // 20..180
+  positionPreset: MicrophonePositionPreset;
+  x: number; // 0.06..0.94 normalized canvas X
+  y: number; // 0.10..0.96 normalized canvas Y
+  scale: number; // 0.5..1.8
+  rotation: number; // -65..65 deg
+  side: 'left' | 'right';
+  followFace: boolean;
+  audioMuted: boolean;
+  volume: number; // 0..200 (%)
+  noiseSuppression: boolean;
+  echoCancellation: boolean;
+  autoGainControl: boolean;
+}
+
+export interface SavedMicrophoneLayout {
+  id: string;
+  name: string;
+  config: MicrophoneConfig;
+  createdAt: number;
+}
+
+export const DEFAULT_MICROPHONE_CONFIG: MicrophoneConfig = {
+  enabled: false,
+  styleId: 'podcast-pro',
+  bodyColor: '#18181f',
+  grilleColor: '#52525b',
+  finishMode: 'matte',
+  rgbMode: 'rgb-cycle',
+  rgbIntensity: 75,
+  glowStrength: 65,
+  rgbSpeed: 1.0,
+  lightBrightness: 100,
+  positionPreset: 'podcast',
+  x: 0.26,
+  y: 0.82,
+  scale: 1.0,
+  rotation: 20,
+  side: 'left',
+  followFace: false,
+  audioMuted: false,
+  volume: 100,
+  noiseSuppression: true,
+  echoCancellation: true,
+  autoGainControl: true,
+};
+
 export interface StudioProject {
   id: string;
   name: string;
@@ -611,6 +699,7 @@ export interface StudioProject {
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
   backgroundConfig?: VirtualBackgroundConfig;
+  microphoneConfig?: MicrophoneConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;

@@ -22,6 +22,9 @@ const AudioStudioPage = lazy(() =>
 const VideoTranslationPage = lazy(() =>
   import('@/pages/VideoTranslationPage').then((m) => ({ default: m.VideoTranslationPage }))
 );
+const MicrophoneStudioPage = lazy(() =>
+  import('@/pages/MicrophoneStudioPage').then((m) => ({ default: m.MicrophoneStudioPage }))
+);
 const ProjectsPage = lazy(() =>
   import('@/pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
 );
@@ -50,6 +53,7 @@ const ActiveWorkspace: React.FC = () => {
           {nav === 'home' && <HomeDashboard />}
           {nav === 'masks' && <MaskGalleryPage />}
           {nav === 'backgrounds' && <BackgroundStudioPage />}
+          {nav === 'mic' && <MicrophoneStudioPage />}
           {nav === 'editor' && <VideoEditorPage />}
           {nav === 'audio' && <AudioStudioPage />}
           {nav === 'translate' && <VideoTranslationPage />}

@@ -10,6 +10,8 @@ import {
   FlipHorizontal2,
   Image as ImageIcon,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Palette,
   Pause,
@@ -27,9 +29,21 @@ import {
 import { useStudio } from '@/hooks/useStudioState';
 import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
-import { AspectRatio, ColorAdjustments, DEFAULT_COLOR_ADJUSTMENTS, DEFAULT_VIRTUAL_BACKGROUND } from '@/types/studio';
+import {
+  AspectRatio,
+  ColorAdjustments,
+  DEFAULT_COLOR_ADJUSTMENTS,
+  DEFAULT_MICROPHONE_CONFIG,
+  DEFAULT_VIRTUAL_BACKGROUND,
+} from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
+import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
+import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
+import {
+  drawMicrophoneOnCanvas,
+  resolveMicrophoneScreenPosition,
+} from '@/microphone/microphoneRenderer';
 import {
   selfieSegmentationService,
   SegmentationMaskFrame,
@@ -111,6 +125,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const segInitTriggeredRef = useRef(false);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
+  const micAudioEngineRef = useRef<MicrophoneAudioEngine>(new MicrophoneAudioEngine());
+  const micDragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const draggingMicRef = useRef(false);
   const rafRef = useRef<number>(0);
   const loopTokenRef = useRef<number>(0);
   const cameraStartingRef = useRef<boolean>(false);
@@ -148,9 +165,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   const [showCustomize, setShowCustomize] = useState(false);
   const [showBgStudio, setShowBgStudio] = useState(false);
+  const [showMicStudio, setShowMicStudio] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [showTrackingDebug, setShowTrackingDebug] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micMonitoring, setMicMonitoring] = useState(false);
+  const [draggingMic, setDraggingMic] = useState(false);
+  draggingMicRef.current = draggingMic;
   const [telemetry, setTelemetry] = useState<{
     faces: number;
     faceState: SmoothedExpressionState | null;
@@ -182,6 +205,10 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     cleanupTrackListenersRef.current = null;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
+    micAudioEngineRef.current.stop();
+    setMicTesting(false);
+    setMicMonitoring(false);
+    setMicLevel(0);
     if (videoRef.current) videoRef.current.srcObject = null;
     frameStabilizerRef.current.reset();
     setCameraActive(false);
@@ -207,8 +234,38 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       streamRef.current = null;
       frameStabilizerRef.current.reset();
       threeStageRef.current?.dispose();
+      micAudioEngineRef.current.dispose();
     };
   }, []);
+
+  // Keep MicrophoneAudioEngine volume/mute/DSP constraints synced live
+  const activeMicConfig = project.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+  useEffect(() => {
+    micAudioEngineRef.current.setVolumeAndMute(activeMicConfig.volume, activeMicConfig.audioMuted);
+  }, [activeMicConfig.volume, activeMicConfig.audioMuted]);
+
+  useEffect(() => {
+    void micAudioEngineRef.current.applyConstraintsToCurrentTrack({
+      deviceId: selectedMicId || undefined,
+      noiseSuppression: activeMicConfig.noiseSuppression,
+      echoCancellation: activeMicConfig.echoCancellation,
+      autoGainControl: activeMicConfig.autoGainControl,
+    });
+  }, [
+    selectedMicId,
+    activeMicConfig.noiseSuppression,
+    activeMicConfig.echoCancellation,
+    activeMicConfig.autoGainControl,
+  ]);
+
+  // Poll mic level even when camera is off during standalone Mic Test
+  useEffect(() => {
+    if (!micTesting || cameraActive) return;
+    const id = setInterval(() => {
+      setMicLevel(micAudioEngineRef.current.getLevel());
+    }, 65);
+    return () => clearInterval(id);
+  }, [micTesting, cameraActive]);
 
   // Recording timer poll
   useEffect(() => {
@@ -343,21 +400,24 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
               // 3. Render 3D AI Face Mask with independent eye sync & customization
               const activeMask = getMaskById(curProj.activeMaskId);
-              if (activeMask && cachedFaces.length > 0) {
-                const zoomedFaces = cachedFaces.map((f) => ({
-                  ...f,
-                  centerX: 0.5 + (f.centerX - 0.5) * curZoom,
-                  centerY: 0.5 + (f.centerY - 0.5) * curZoom,
-                  eyeMidX: 0.5 + (f.eyeMidX - 0.5) * curZoom,
-                  eyeMidY: 0.5 + (f.eyeMidY - 0.5) * curZoom,
-                  eyeSpanX: f.eyeSpanX * curZoom,
-                  eyeSpanY: f.eyeSpanY * curZoom,
-                  faceScale: f.faceScale * curZoom,
-                  faceWidth: f.faceWidth ? f.faceWidth * curZoom : undefined,
-                  faceHeight: f.faceHeight ? f.faceHeight * curZoom : undefined,
-                  eyeToMouthDist: f.eyeToMouthDist ? f.eyeToMouthDist * curZoom : undefined,
-                  eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * curZoom : undefined,
-                }));
+              const zoomedFaces =
+                cachedFaces.length > 0
+                  ? cachedFaces.map((f) => ({
+                      ...f,
+                      centerX: 0.5 + (f.centerX - 0.5) * curZoom,
+                      centerY: 0.5 + (f.centerY - 0.5) * curZoom,
+                      eyeMidX: 0.5 + (f.eyeMidX - 0.5) * curZoom,
+                      eyeMidY: 0.5 + (f.eyeMidY - 0.5) * curZoom,
+                      eyeSpanX: f.eyeSpanX * curZoom,
+                      eyeSpanY: f.eyeSpanY * curZoom,
+                      faceScale: f.faceScale * curZoom,
+                      faceWidth: f.faceWidth ? f.faceWidth * curZoom : undefined,
+                      faceHeight: f.faceHeight ? f.faceHeight * curZoom : undefined,
+                      eyeToMouthDist: f.eyeToMouthDist ? f.eyeToMouthDist * curZoom : undefined,
+                      eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * curZoom : undefined,
+                    }))
+                  : [];
+              if (activeMask && zoomedFaces.length > 0) {
                 const maskCanvas = stage.renderMasks(
                   activeMask,
                   zoomedFaces,
@@ -370,6 +430,23 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 if (maskCanvas) {
                   ctx.drawImage(maskCanvas, 0, 0, w, h);
                 }
+              }
+
+              // 3b. Render On-Camera Broadcast Microphone (composited directly into live & recorded video!)
+              const curMicLevel = micAudioEngineRef.current.getLevel();
+              const curMic = curProj.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+              if (curMic.enabled) {
+                drawMicrophoneOnCanvas(
+                  ctx,
+                  curMic,
+                  w,
+                  h,
+                  timeSec,
+                  zoomedFaces[0] ?? null,
+                  isMirrored,
+                  curMicLevel,
+                  draggingMicRef.current && !isRecording
+                );
               }
 
               if (showTrackingDebugRef.current) {
@@ -395,6 +472,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
               if (now - lastTelemetryPush > 90) {
                 lastTelemetryPush = now;
+                setMicLevel(curMicLevel);
                 setTelemetry({
                   faces: lastRawCount,
                   faceState: cachedFaces[0] ?? null,
@@ -423,6 +501,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setCameraStreamState('starting');
     try {
       const res = RESOLUTION_MAP[recResolution];
+      const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
       const stream = await startCameraStream({
         facingMode: overrideFacing ?? facingMode,
         deviceId: overrideDeviceId ?? (selectedCameraId || undefined),
@@ -431,6 +510,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         height: res.height,
         fps: recFps,
         withAudio: true,
+        noiseSuppression: curMicCfg.noiseSuppression,
+        echoCancellation: curMicCfg.echoCancellation,
+        autoGainControl: curMicCfg.autoGainControl,
       });
 
       // Only stop previous stream AFTER the new stream is successfully acquired
@@ -475,6 +557,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
       const devList = await enumerateMediaDevices();
       setDevices(devList);
+      micAudioEngineRef.current.attachInputStream(stream, false);
+      micAudioEngineRef.current.setVolumeAndMute(curMicCfg.volume, curMicCfg.audioMuted);
+      setMicTesting(false);
       setCameraActive(true);
       setCameraStreamState(isStreamVideoLive(stream) ? 'active' : 'interrupted');
       smootherRef.current.reset();
@@ -593,10 +678,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setLastRecordedClipId(null);
     setSavedToProject(false);
     try {
-      recorderRef.current.start(canvas, streamRef.current, recFps, REC_BITRATE_MAP[recResolution]);
+      const processedAudioStream = micAudioEngineRef.current.getRecordingAudioStream(streamRef.current);
+      recorderRef.current.start(canvas, processedAudioStream, recFps, REC_BITRATE_MAP[recResolution]);
       setRecState('recording');
       setRecElapsed(0);
-      showToast('Recording started with applied mask & effects');
+      showToast('Recording started with applied mask, mic & effects');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to start recording');
     }
@@ -678,6 +764,130 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     } else {
       setNav('editor');
     }
+  };
+
+  const handleSelectMicDevice = async (deviceId: string) => {
+    setSelectedMicId(deviceId);
+    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+    if (cameraActive && streamRef.current && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: deviceId
+            ? {
+                deviceId: { exact: deviceId },
+                echoCancellation: curMicCfg.echoCancellation,
+                noiseSuppression: curMicCfg.noiseSuppression,
+                autoGainControl: curMicCfg.autoGainControl,
+              }
+            : {
+                echoCancellation: curMicCfg.echoCancellation,
+                noiseSuppression: curMicCfg.noiseSuppression,
+                autoGainControl: curMicCfg.autoGainControl,
+              },
+        });
+        const newTrack = audioStream.getAudioTracks()[0];
+        if (newTrack) {
+          streamRef.current.getAudioTracks().forEach((oldT) => {
+            streamRef.current?.removeTrack(oldT);
+            oldT.stop();
+          });
+          streamRef.current.addTrack(newTrack);
+          micAudioEngineRef.current.attachInputStream(streamRef.current, false);
+          showToast('Switched microphone input');
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to switch microphone');
+      }
+    } else if (micTesting) {
+      try {
+        await micAudioEngineRef.current.startStandaloneMicTest({
+          deviceId: deviceId || undefined,
+          noiseSuppression: curMicCfg.noiseSuppression,
+          echoCancellation: curMicCfg.echoCancellation,
+          autoGainControl: curMicCfg.autoGainControl,
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to switch microphone');
+      }
+    }
+  };
+
+  const handleToggleMicTest = async () => {
+    if (cameraActive) {
+      showToast('Live camera microphone input meter is already active');
+      return;
+    }
+    if (micTesting) {
+      micAudioEngineRef.current.stop();
+      setMicTesting(false);
+      setMicMonitoring(false);
+      setMicLevel(0);
+      return;
+    }
+    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+    try {
+      await micAudioEngineRef.current.startStandaloneMicTest({
+        deviceId: selectedMicId || undefined,
+        noiseSuppression: curMicCfg.noiseSuppression,
+        echoCancellation: curMicCfg.echoCancellation,
+        autoGainControl: curMicCfg.autoGainControl,
+      });
+      const devList = await enumerateMediaDevices();
+      setDevices(devList);
+      setMicTesting(true);
+      showToast('Microphone test active');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Microphone access denied');
+    }
+  };
+
+  const handleToggleMicMonitor = () => {
+    const next = !micMonitoring;
+    setMicMonitoring(next);
+    micAudioEngineRef.current.setMonitoring(next);
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+    if (!canvas || !curMicCfg.enabled || !isActiveView) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    const bounds = resolveMicrophoneScreenPosition(
+      curMicCfg,
+      canvas.width,
+      canvas.height,
+      telemetry.faceState,
+      mirrored
+    );
+    if (Math.hypot(px - bounds.cx, py - bounds.cy) <= bounds.radiusPx * 1.15) {
+      micDragOffsetRef.current = { dx: bounds.cx - px, dy: bounds.cy - py };
+      setDraggingMic(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!draggingMicRef.current || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * canvas.width + micDragOffsetRef.current.dx;
+    const py = ((e.clientY - rect.top) / rect.height) * canvas.height + micDragOffsetRef.current.dy;
+    const nx = Math.max(0.08, Math.min(0.92, px / canvas.width));
+    const ny = Math.max(0.14, Math.min(0.95, py / canvas.height));
+    updateProject((p) => ({
+      ...p,
+      microphoneConfig: {
+        ...(p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG),
+        enabled: true,
+        positionPreset: 'custom',
+        followFace: false,
+        x: nx,
+        y: ny,
+      },
+    }));
   };
 
   const handleDownloadRecording = () => {
@@ -771,6 +981,18 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              onClick={() => setShowMicStudio((m) => !m)}
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showMicStudio || activeMicConfig.enabled
+                  ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+              <span className="hidden sm:inline">Mic Studio</span>
+            </button>
+
+            <button
               onClick={() => setShowEffects((e) => !e)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showEffects || project.activeFilterId
@@ -831,7 +1053,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             {devices.microphones.length > 0 && (
               <select
                 value={selectedMicId}
-                onChange={(e) => setSelectedMicId(e.target.value)}
+                onChange={(e) => void handleSelectMicDevice(e.target.value)}
                 className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none max-w-[150px]"
               >
                 <option value="" className="bg-zinc-900">Default Mic</option>
@@ -918,10 +1140,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               }}
             />
 
-            {/* Live Composited AR Canvas (Camera + 3D Mask + Eye Sync + Filter + Frame) */}
+            {/* Live Composited AR Canvas (Camera + 3D Mask + Broadcast Mic + Eye Sync + Filter + Frame) */}
             <canvas
               ref={canvasRef}
-              className={`relative z-10 w-full h-full object-contain ${cameraActive ? 'block' : 'hidden'}`}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={() => setDraggingMic(false)}
+              onPointerCancel={() => setDraggingMic(false)}
+              className={`relative z-10 w-full h-full object-contain ${
+                cameraActive ? 'block' : 'hidden'
+              } ${activeMicConfig.enabled ? (draggingMic ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
             />
 
             {/* Persistent Floating Dock Controls when browsing AI Masks or other tabs */}
@@ -1119,19 +1347,52 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           {/* Camera Capture & Recording Action Bar */}
           {isActiveView && (
             <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-4">
-            {/* Zoom Slider */}
-            <div className="flex items-center gap-2.5 min-w-[180px]">
-              <ZoomIn className="w-4 h-4 text-zinc-400" />
-              <span className="text-xs text-zinc-300 font-medium">Zoom {zoom.toFixed(1)}x</span>
-              <input
-                type="range"
-                min={1}
-                max={2.5}
-                step={0.1}
-                value={zoom}
-                onChange={(e) => handleZoomChange(parseFloat(e.target.value))}
-                className="w-28 h-1.5 bg-white/10 rounded-lg cursor-pointer"
-              />
+            {/* Zoom Slider + Compact Mic Mute/VU */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2.5 min-w-[175px]">
+                <ZoomIn className="w-4 h-4 text-zinc-400" />
+                <span className="text-xs text-zinc-300 font-medium">Zoom {zoom.toFixed(1)}x</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={2.5}
+                  step={0.1}
+                  value={zoom}
+                  onChange={(e) => handleZoomChange(parseFloat(e.target.value))}
+                  className="w-24 h-1.5 bg-white/10 rounded-lg cursor-pointer"
+                />
+              </div>
+
+              <button
+                onClick={() =>
+                  updateProject((p) => ({
+                    ...p,
+                    microphoneConfig: {
+                      ...(p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG),
+                      audioMuted: !(p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG).audioMuted,
+                    },
+                  }))
+                }
+                title="Mute / Unmute Recording Microphone"
+                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition ${
+                  activeMicConfig.audioMuted
+                    ? 'bg-red-500/20 border-red-400/50 text-red-200'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-200'
+                }`}
+              >
+                {activeMicConfig.audioMuted ? (
+                  <MicOff className="w-3.5 h-3.5 text-red-400" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>{activeMicConfig.audioMuted ? 'Muted' : 'Mic On'}</span>
+                <span className="w-12 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <span
+                    className="block h-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${activeMicConfig.audioMuted ? 0 : Math.round(micLevel * 100)}%` }}
+                  />
+                </span>
+              </button>
             </div>
 
             {/* Record / Pause / Photo Buttons */}
@@ -1350,6 +1611,38 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           })}
         </div>
       </div>
+      )}
+
+      {/* Inline AI Microphone Studio Drawer */}
+      {isActiveView && showMicStudio && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-sm font-display font-bold text-white flex items-center gap-2">
+              <Mic className="w-4 h-4 text-cyan-400" />
+              AI Microphone Studio (Live Preview &amp; Export Integrated)
+            </span>
+            <button
+              onClick={() => setShowMicStudio(false)}
+              className="text-xs text-zinc-400 hover:text-white"
+            >
+              Hide Panel
+            </button>
+          </div>
+          <MicrophoneStudioPanel
+            compact
+            config={activeMicConfig}
+            onChange={(next) => updateProject((p) => ({ ...p, microphoneConfig: next }))}
+            microphones={devices.microphones}
+            selectedMicId={selectedMicId}
+            onSelectMicDevice={(id) => void handleSelectMicDevice(id)}
+            onRefreshDevices={() => void enumerateMediaDevices().then((d) => setDevices(d))}
+            audioLevel={micLevel}
+            micTesting={micTesting}
+            onToggleMicTest={() => void handleToggleMicTest()}
+            monitoring={micMonitoring}
+            onToggleMonitoring={handleToggleMicMonitor}
+          />
+        </div>
       )}
 
       {/* Inline AI Virtual Background Studio Drawer */}

@@ -5,6 +5,7 @@ import {
   Home,
   Image as ImageIcon,
   Languages,
+  Mic,
   Palette,
   Redo2,
   Save,
@@ -23,6 +24,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'camera', label: 'Live Camera', icon: Camera },
   { id: 'masks', label: 'AI Masks', icon: Sparkles },
   { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
+  { id: 'mic', label: 'Mic Studio', icon: Mic },
   { id: 'editor', label: 'Video Editor', icon: Video },
   { id: 'audio', label: 'Audio Studio', icon: Volume2 },
   { id: 'translate', label: 'AI Dubbing', icon: Languages },
@@ -196,7 +198,9 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? 'Masks'
                 : item.id === 'camera'
                   ? 'Camera'
-                  : item.id === 'editor'
+                  : item.id === 'mic'
+                    ? 'Mic'
+                    : item.id === 'editor'
                     ? 'Editor'
                     : item.id === 'audio'
                       ? 'Audio'
