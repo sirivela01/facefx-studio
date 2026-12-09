@@ -10,7 +10,7 @@ const MAX_CACHED_MASKS = 8;
 export class ThreeMaskStage {
   private renderer!: THREE.WebGLRenderer;
   private scene: THREE.Scene;
-  private camera: THREE.OrthographicCamera;
+  private camera: THREE.PerspectiveCamera;
   private envTex!: THREE.Texture;
   private glintLight: THREE.PointLight;
   private rigs = new Map<string, RiggedMaskInstance[]>();
@@ -81,7 +81,7 @@ export class ThreeMaskStage {
     this.scene = new THREE.Scene();
 
     const aspect = this.width / this.height;
-    this.camera = new THREE.OrthographicCamera(-2 * aspect, 2 * aspect, 2, -2, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 100);
     this.camera.position.set(0, 0, 10);
 
     // 3-Point Cinematic Studio Lighting + Dynamic Metallic Specular Sweep Light
@@ -110,11 +110,7 @@ export class ThreeMaskStage {
     this.width = rw;
     this.height = rh;
     this.renderer.setSize(rw, rh, false);
-    const aspect = rw / rh;
-    this.camera.left = -2 * aspect;
-    this.camera.right = 2 * aspect;
-    this.camera.top = 2;
-    this.camera.bottom = -2;
+    this.camera.aspect = rw / rh;
     this.camera.updateProjectionMatrix();
   }
 

@@ -329,6 +329,7 @@ function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
   const W = 1.0 / WARRIOR_EYE_SPAN_NORM;
   const H = W / WARRIOR_ASPECT;
   const shiftY = (WARRIOR_EYE_Y_FROM_TOP - 0.5) * H;
+  const Z_PIVOT = -0.32;
 
   const geo = new THREE.PlaneGeometry(W, H, 64, 56);
   const pos = geo.attributes.position;
@@ -341,14 +342,14 @@ function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
     const v = uv.getY(i);
     const ux = (u - 0.5) * 2.0;
 
-    let z = 0.34 - 0.54 * (ux * ux);
+    let z = 0.34 - 0.54 * (ux * ux) + Z_PIVOT;
     if (v > 0.62) {
       const topT = (v - 0.62) / 0.38;
       z -= 0.14 * topT * topT;
     }
     const noseV = 1.0 - 0.537;
     const noseRidge = Math.exp(-Math.pow((u - 0.5) / 0.085, 2) - Math.pow((v - noseV) / 0.14, 2));
-    z += noseRidge * 0.15;
+    z += noseRidge * 0.16;
 
     const cheekWave =
       Math.exp(-Math.pow((Math.abs(u - 0.5) - 0.28) / 0.14, 2) - Math.pow((v - 0.24) / 0.18, 2));
@@ -363,7 +364,8 @@ function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
 
 function displaceCyberFaceVertex(u: number, v: number, mouthV = CYBER_MOUTH_V): number {
   const ux = (u - 0.5) * 2.0;
-  let z = 0.36 - 0.56 * (ux * ux);
+  // Center the eye plane near z = 0 so head pitch/yaw pivots directly around the facial surface
+  let z = 0.36 - 0.56 * (ux * ux) - 0.32;
 
   if (v > 0.66) {
     const topT = (v - 0.66) / 0.34;
@@ -375,7 +377,7 @@ function displaceCyberFaceVertex(u: number, v: number, mouthV = CYBER_MOUTH_V): 
   }
 
   const noseRelief = Math.exp(-Math.pow((u - 0.5) / 0.08, 2) - Math.pow((v - 0.44) / 0.13, 2));
-  z += noseRelief * 0.18;
+  z += noseRelief * 0.19;
 
   const lipRelief = Math.exp(-Math.pow((u - 0.5) / 0.12, 2) - Math.pow((v - mouthV) / 0.06, 2));
   z += lipRelief * 0.08;
@@ -505,6 +507,7 @@ function createCyberShutterBlade(direction: 'upper' | 'lower', allMats: THREE.Ma
 export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const root = new THREE.Group();
   const headGroup = new THREE.Group();
+  headGroup.rotation.order = 'YXZ';
   root.add(headGroup);
 
   const allMaterials: THREE.Material[] = [];
@@ -512,6 +515,20 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
   const fullMaskUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
   const borderMaskTex = getOrCreateBorderShineMask(fullMaskUrl);
+
+  // Depth-only cranial occlusion shell: prevents back-edge / far-horn floating when head turns sharply
+  const occluderMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: true,
+    side: THREE.FrontSide,
+  });
+  allMaterials.push(occluderMat);
+  const occluderGeo = new THREE.SphereGeometry(1, 24, 18);
+  const occluderMesh = new THREE.Mesh(occluderGeo, occluderMat);
+  occluderMesh.position.set(0, -0.34, -0.96);
+  occluderMesh.scale.set(0.95, 1.32, 0.70);
+  occluderMesh.renderOrder = 0;
+  headGroup.add(occluderMesh);
 
   let deformableGeo: THREE.BufferGeometry | undefined;
   let basePositions: Float32Array | undefined;
@@ -547,30 +564,36 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     imageMaterials.push(matEyeL, matEyeR);
 
     cyberLeftEyeCard = new THREE.Mesh(eyeGeo, matEyeL);
-    cyberLeftEyeCard.position.set(-spec.eyeCenterXOffset, 0, 0.15);
+    cyberLeftEyeCard.position.set(-spec.eyeCenterXOffset, 0, -0.17);
     cyberLeftEyeCard.rotation.y = -0.22;
+    cyberLeftEyeCard.renderOrder = 1;
 
     cyberRightEyeCard = new THREE.Mesh(eyeGeo, matEyeR);
-    cyberRightEyeCard.position.set(spec.eyeCenterXOffset, 0, 0.15);
+    cyberRightEyeCard.position.set(spec.eyeCenterXOffset, 0, -0.17);
     cyberRightEyeCard.rotation.y = 0.22;
+    cyberRightEyeCard.renderOrder = 1;
     headGroup.add(cyberLeftEyeCard, cyberRightEyeCard);
 
-    // 2. Curved metallic cyber eyelids at z = 0.215 (between z=0.15 eyeball and z=0.27..0.30 front cyan eye rim)
+    // 2. Curved metallic cyber eyelids (between eye card -0.17 and front rim -0.04)
     cyberLeftUpperShutter = createCyberShutterBlade('upper', allMaterials);
-    cyberLeftUpperShutter.position.set(-spec.eyeCenterXOffset, spec.shutterYOffset, 0.215);
+    cyberLeftUpperShutter.position.set(-spec.eyeCenterXOffset, spec.shutterYOffset, -0.105);
     cyberLeftUpperShutter.rotation.y = -0.22;
+    cyberLeftUpperShutter.renderOrder = 2;
 
     cyberLeftLowerShutter = createCyberShutterBlade('lower', allMaterials);
-    cyberLeftLowerShutter.position.set(-spec.eyeCenterXOffset, -spec.shutterYOffset, 0.215);
+    cyberLeftLowerShutter.position.set(-spec.eyeCenterXOffset, -spec.shutterYOffset, -0.105);
     cyberLeftLowerShutter.rotation.y = -0.22;
+    cyberLeftLowerShutter.renderOrder = 2;
 
     cyberRightUpperShutter = createCyberShutterBlade('upper', allMaterials);
-    cyberRightUpperShutter.position.set(spec.eyeCenterXOffset, spec.shutterYOffset, 0.215);
+    cyberRightUpperShutter.position.set(spec.eyeCenterXOffset, spec.shutterYOffset, -0.105);
     cyberRightUpperShutter.rotation.y = 0.22;
+    cyberRightUpperShutter.renderOrder = 2;
 
     cyberRightLowerShutter = createCyberShutterBlade('lower', allMaterials);
-    cyberRightLowerShutter.position.set(spec.eyeCenterXOffset, -spec.shutterYOffset, 0.215);
+    cyberRightLowerShutter.position.set(spec.eyeCenterXOffset, -spec.shutterYOffset, -0.105);
     cyberRightLowerShutter.rotation.y = 0.22;
+    cyberRightLowerShutter.renderOrder = 2;
 
     headGroup.add(
       cyberLeftUpperShutter,
@@ -579,11 +602,11 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       cyberRightLowerShutter
     );
 
-    // 3. Dark cyan mechanical inner mouth cavity & grille behind lip seam (z = 0.16..0.17)
+    // 3. Tapered elliptical mechanical inner mouth cavity & grille behind lip seam (fits inside V-shaped jaw)
     const innerMouthMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#040b18'),
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.98,
     });
     const grilleMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(spec.rimColor),
@@ -591,13 +614,16 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       opacity: 0.55,
     });
     allMaterials.push(innerMouthMat, grilleMat);
-    const innerMouth = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.48), innerMouthMat);
-    innerMouth.position.set(0, mouthLocalY - 0.08, 0.16);
+    const innerMouth = new THREE.Mesh(new THREE.CircleGeometry(0.46, 28), innerMouthMat);
+    innerMouth.position.set(0, mouthLocalY - 0.05, -0.16);
+    innerMouth.scale.set(1.02, 0.54, 1);
+    innerMouth.renderOrder = 1;
     headGroup.add(innerMouth);
 
     for (let g = -3; g <= 3; g++) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.26, 0.01), grilleMat);
-      vent.position.set(g * 0.095, mouthLocalY - 0.08, 0.17);
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.24, 0.01), grilleMat);
+      vent.position.set(g * 0.09, mouthLocalY - 0.05, -0.15);
+      vent.renderOrder = 1;
       headGroup.add(vent);
     }
 
@@ -611,7 +637,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     deformableGeo = upperBuilt.geo;
     basePositions = upperBuilt.basePositions;
     uvArray = upperBuilt.uvArray;
-    headGroup.add(new THREE.Mesh(upperBuilt.geo, upperMat));
+    const upperMesh = new THREE.Mesh(upperBuilt.geo, upperMat);
+    upperMesh.renderOrder = 3;
+    headGroup.add(upperMesh);
 
     // 5. Articulated Lower Mechanical Jaw & Chin (outer border shiny, center normal)
     const jawTex = getOrLoadMaskTexture(spec.jawUrl);
@@ -620,8 +648,10 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     imageMaterials.push(jawMat);
 
     const jawBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, jawRestY);
+    const jawMesh = new THREE.Mesh(jawBuilt.geo, jawMat);
+    jawMesh.renderOrder = 3;
     jawGroup.position.set(0, jawRestY, 0);
-    jawGroup.add(new THREE.Mesh(jawBuilt.geo, jawMat));
+    jawGroup.add(jawMesh);
     headGroup.add(jawGroup);
   } else {
     const tex = getOrLoadMaskTexture(fullMaskUrl);
@@ -630,7 +660,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     imageMaterials.push(imgMat);
 
     const geo = buildGoldenWarriorCurvedGeometry();
-    headGroup.add(new THREE.Mesh(geo, imgMat));
+    const warriorMesh = new THREE.Mesh(geo, imgMat);
+    warriorMesh.renderOrder = 3;
+    headGroup.add(warriorMesh);
   }
 
   const emptyPivotL = new THREE.Group();
@@ -695,7 +727,12 @@ export function applyTrackingToThreeMask(
 
   const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
   const aspect = viewportW / Math.max(1, viewportH);
-  const frustumH = 4.0;
+  const align = mask.alignment;
+
+  // PerspectiveCamera(42deg, aspect) at z=10: project eye midpoint accurately at face depth Z
+  const worldZ = align.offsetZ + (custom.depthOffset ?? 0) * 1.4;
+  const cameraDist = Math.max(2.0, 10.0 - worldZ);
+  const frustumH = 2.0 * cameraDist * Math.tan((42 * Math.PI) / 360);
   const frustumW = frustumH * aspect;
 
   const anchorX = face.eyeMidX ?? face.centerX;
@@ -703,27 +740,62 @@ export function applyTrackingToThreeMask(
   const normX = mirrored ? 1 - anchorX : anchorX;
   const normY = anchorY;
 
-  const align = mask.alignment;
   const worldX = (normX - 0.5) * frustumW + (custom.offsetX + align.offsetX) * frustumW * 0.4;
-  const worldY = (0.5 - normY) * frustumH - (custom.offsetY - align.offsetY) * frustumH * 0.4;
+  const worldY =
+    (0.5 - normY) * frustumH -
+    (custom.offsetY - align.offsetY - (custom.eyeAlignY ?? 0) * 0.35) * frustumH * 0.4;
 
-  rig.root.position.set(worldX, worldY, align.offsetZ);
+  rig.root.position.set(worldX, worldY, worldZ);
 
   const worldEyeDx = (face.eyeSpanX ?? face.faceScale) * frustumW;
   const worldEyeDy = (face.eyeSpanY ?? 0) * frustumH;
   const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
-  const trueEyeDist = projEyeDist / Math.max(0.72, Math.cos(face.yaw));
+  const cosYaw = Math.max(0.65, Math.cos(face.yaw));
+  const trueEyeDist = projEyeDist / cosYaw;
 
   const fitFactor = isCyberAi ? getCyberRigSpec(mask.features.silhouette).fitFactor : 1.04;
-  const baseScale = Math.max(0.28, trueEyeDist * fitFactor * align.scaleMultiplier) * custom.size;
-  rig.root.scale.setScalar(baseScale);
+  const anchorProfile = align.anchorProfile;
 
-  const yawSign = mirrored ? 1 : -1;
-  const rollSign = mirrored ? 1 : -1;
+  // Anatomical proportion fitting: adapt X to cheek width & Y to eye-to-mouth distance
+  let propScaleX = trueEyeDist;
+  let propScaleY = trueEyeDist;
+
+  if (anchorProfile) {
+    const maskEyeSpan = Math.max(0.15, anchorProfile.eyeRightU - anchorProfile.eyeLeftU);
+    if (face.faceWidth && face.faceWidth > 0.05) {
+      const userCheekWorld = (face.faceWidth * frustumH) / cosYaw;
+      const cheekRatioScale = userCheekWorld * (maskEyeSpan / anchorProfile.faceWidthNorm);
+      const clampedCheek = Math.max(trueEyeDist * 0.88, Math.min(trueEyeDist * 1.18, cheekRatioScale));
+      propScaleX = trueEyeDist * 0.72 + clampedCheek * 0.28;
+    }
+
+    if (face.eyeToMouthDist && face.eyeToMouthDist > 0.03) {
+      const cosPitch = Math.max(0.68, Math.cos(face.pitch));
+      const userEyeToMouthWorld = (face.eyeToMouthDist * frustumH) / cosPitch;
+      const eyeMidV = (anchorProfile.eyeLeftVFromTop + anchorProfile.eyeRightVFromTop) * 0.5;
+      const maskEyeToMouthRatio = (anchorProfile.mouthVFromTop - eyeMidV) / (maskEyeSpan * anchorProfile.aspect);
+      const desiredY = userEyeToMouthWorld / Math.max(0.4, maskEyeToMouthRatio);
+      const blendedY = propScaleX * 0.35 + desiredY * 0.65;
+      propScaleY = Math.max(propScaleX * 0.84, Math.min(propScaleX * 1.24, blendedY));
+    } else {
+      propScaleY = propScaleX;
+    }
+  }
+
+  const mult = fitFactor * align.scaleMultiplier * custom.size;
+  const scaleX = Math.max(0.28, propScaleX * mult);
+  const scaleY = Math.max(0.28, propScaleY * mult);
+  const scaleZ = (scaleX + scaleY) * 0.5;
+  rig.root.scale.set(scaleX, scaleY, scaleZ);
+
+  // Camera-space Euler('YXZ'): horizontal mirror reflects yaw & roll while keeping pitch sign
+  const yawSign = mirrored ? -1 : 1;
+  const rollSign = mirrored ? -1 : 1;
   const customRollRad = (custom.rotation * Math.PI) / 180;
+  rig.headGroup.rotation.order = 'YXZ';
   rig.headGroup.rotation.set(
-    face.pitch * 0.85,
-    face.yaw * 0.92 * yawSign,
+    face.pitch,
+    face.yaw * yawSign,
     face.roll * rollSign + customRollRad
   );
 

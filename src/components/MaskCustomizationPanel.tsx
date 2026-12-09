@@ -50,6 +50,8 @@ export const MaskCustomizationPanel: React.FC<Props> = ({ value, onChange }) => 
         <SliderRow label="Rotation" value={value.rotation} min={-45} max={45} step={1} display={`${value.rotation}°`} onChange={(v) => set('rotation', v)} />
         <SliderRow label="Horizontal Pos" value={value.offsetX} min={-0.5} max={0.5} step={0.01} display={value.offsetX.toFixed(2)} onChange={(v) => set('offsetX', v)} />
         <SliderRow label="Vertical Pos" value={value.offsetY} min={-0.5} max={0.5} step={0.01} display={value.offsetY.toFixed(2)} onChange={(v) => set('offsetY', v)} />
+        <SliderRow label="Depth (Z)" value={value.depthOffset ?? 0} min={-0.5} max={0.5} step={0.01} display={(value.depthOffset ?? 0).toFixed(2)} onChange={(v) => set('depthOffset', v)} />
+        <SliderRow label="Eye Align (Y)" value={value.eyeAlignY ?? 0} min={-0.25} max={0.25} step={0.005} display={(value.eyeAlignY ?? 0).toFixed(3)} onChange={(v) => set('eyeAlignY', v)} />
         <SliderRow label="Opacity" value={value.opacity} min={0.1} max={1.0} step={0.02} display={`${Math.round(value.opacity * 100)}%`} onChange={(v) => set('opacity', v)} />
         <SliderRow label="Brightness" value={value.brightness} min={0.4} max={1.8} step={0.05} display={`${Math.round(value.brightness * 100)}%`} onChange={(v) => set('brightness', v)} />
         <SliderRow label="Eye Anim Intensity" value={value.eyeIntensity} min={0} max={2.0} step={0.05} display={`${Math.round(value.eyeIntensity * 100)}%`} onChange={(v) => set('eyeIntensity', v)} />

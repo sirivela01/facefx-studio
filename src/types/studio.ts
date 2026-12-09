@@ -38,6 +38,22 @@ export type MaskTextureKind =
   | 'porcelain-gloss'
   | 'divine-blue';
 
+export interface MaskAnchorProfile {
+  aspect: number;
+  eyeLeftU: number;
+  eyeLeftVFromTop: number;
+  eyeRightU: number;
+  eyeRightVFromTop: number;
+  noseTipU: number;
+  noseTipVFromTop: number;
+  mouthU: number;
+  mouthVFromTop: number;
+  chinU: number;
+  chinVFromTop: number;
+  foreheadVFromTop: number;
+  faceWidthNorm: number;
+}
+
 export interface MaskAlignmentConfig {
   offsetX: number;
   offsetY: number;
@@ -46,6 +62,7 @@ export interface MaskAlignmentConfig {
   eyeSpacing: number;
   eyeY: number;
   jawPivotY: number;
+  anchorProfile?: MaskAnchorProfile;
 }
 
 export interface MaskEyeAnimConfig {
@@ -167,6 +184,8 @@ export interface MaskCustomization {
   offsetX: number; // -0.5 to 0.5
   offsetY: number; // -0.5 to 0.5
   rotation: number; // -45 to 45 deg
+  depthOffset?: number; // -0.5 to 0.5
+  eyeAlignY?: number; // -0.25 to 0.25
   opacity: number; // 0.1 to 1.0
   brightness: number; // 0.4 to 1.8
   tintColor: string; // '#ffffff' for neutral
@@ -181,6 +200,8 @@ export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   offsetX: 0,
   offsetY: 0,
   rotation: 0,
+  depthOffset: 0,
+  eyeAlignY: 0,
   opacity: 1.0,
   brightness: 1.0,
   tintColor: '#ffffff',
@@ -190,6 +211,12 @@ export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   visible: true,
 };
 
+export interface TrackedLandmarkPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface TrackedFaceState {
   id: number;
   confidence: number;
@@ -198,7 +225,13 @@ export interface TrackedFaceState {
   centerY: number;
   // Inter-ocular distance normalized to frame width
   faceScale: number;
-  // Head Euler angles in radians
+  // Anatomical facial proportions (normalized to frame)
+  faceWidth: number;
+  faceHeight: number;
+  eyeToMouthDist: number;
+  eyeToNoseDist: number;
+  translationZ: number;
+  // Head Euler angles in radians (camera-space verified)
   pitch: number;
   yaw: number;
   roll: number;
@@ -220,11 +253,21 @@ export interface TrackedFaceState {
   cheekPuff: number;
   // Raw key landmarks (normalized 0..1) for alignment & overlay diagnostics
   noseTip: { x: number; y: number; z: number };
+  noseBridge: { x: number; y: number; z: number };
+  leftNostril: { x: number; y: number };
+  rightNostril: { x: number; y: number };
   leftEyeCenter: { x: number; y: number };
   rightEyeCenter: { x: number; y: number };
   mouthCenter: { x: number; y: number };
+  mouthLeft: { x: number; y: number };
+  mouthRight: { x: number; y: number };
+  leftCheek: { x: number; y: number };
+  rightCheek: { x: number; y: number };
   foreheadCenter: { x: number; y: number };
   chin: { x: number; y: number };
+  jawline?: { x: number; y: number }[];
+  landmarks?: TrackedLandmarkPoint[];
+  transformMatrix?: number[];
 }
 
 export type FilterCategory =

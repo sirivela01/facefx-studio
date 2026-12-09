@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
+  Crosshair,
   Download,
   ExternalLink,
   Eye,
@@ -46,6 +47,7 @@ import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
+import { drawTrackingDebugOverlay } from '@/rendering/trackingDebugOverlay';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
 import {
   FILTER_PRESETS,
@@ -113,6 +115,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const loopTokenRef = useRef<number>(0);
   const cameraStartingRef = useRef<boolean>(false);
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null);
+  const debugMockRafRef = useRef<number>(0);
+  const debugMockObjectUrlRef = useRef<string | null>(null);
+  const debugPoseRef = useRef<{ rollDeg: number; scale: number; shiftX: number; shiftY: number }>({
+    rollDeg: 0,
+    scale: 1,
+    shiftX: 0,
+    shiftY: 0,
+  });
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
@@ -140,6 +150,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [showBgStudio, setShowBgStudio] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
+  const [showTrackingDebug, setShowTrackingDebug] = useState(false);
   const [telemetry, setTelemetry] = useState<{
     faces: number;
     faceState: SmoothedExpressionState | null;
@@ -156,10 +167,17 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   recStateRef.current = recState;
   const recResolutionRef = useRef(recResolution);
   recResolutionRef.current = recResolution;
+  const showTrackingDebugRef = useRef(showTrackingDebug);
+  showTrackingDebugRef.current = showTrackingDebug;
 
   const stopCamera = useCallback(() => {
     loopTokenRef.current += 1;
     cancelAnimationFrame(rafRef.current);
+    cancelAnimationFrame(debugMockRafRef.current);
+    if (debugMockObjectUrlRef.current) {
+      URL.revokeObjectURL(debugMockObjectUrlRef.current);
+      debugMockObjectUrlRef.current = null;
+    }
     cleanupTrackListenersRef.current?.();
     cleanupTrackListenersRef.current = null;
     stopMediaStream(streamRef.current);
@@ -178,6 +196,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
+      cancelAnimationFrame(debugMockRafRef.current);
+      if (debugMockObjectUrlRef.current) {
+        URL.revokeObjectURL(debugMockObjectUrlRef.current);
+        debugMockObjectUrlRef.current = null;
+      }
       cleanupTrackListenersRef.current?.();
       cleanupTrackListenersRef.current = null;
       stopMediaStream(streamRef.current);
@@ -206,9 +229,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     let lastRawCount = 0;
     let lastReportedResKey = '';
     let resumeAttemptAt = 0;
+    let prevTickMs = performance.now();
+    let smoothFps = 30;
 
     const tick = (now: number) => {
       if (loopTokenRef.current !== myToken) return;
+      const dtMs = Math.max(1, now - prevTickMs);
+      prevTickMs = now;
+      smoothFps = smoothFps * 0.9 + Math.min(120, 1000 / dtMs) * 0.1;
 
       try {
         const video = videoRef.current;
@@ -325,6 +353,10 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   eyeSpanX: f.eyeSpanX * curZoom,
                   eyeSpanY: f.eyeSpanY * curZoom,
                   faceScale: f.faceScale * curZoom,
+                  faceWidth: f.faceWidth ? f.faceWidth * curZoom : undefined,
+                  faceHeight: f.faceHeight ? f.faceHeight * curZoom : undefined,
+                  eyeToMouthDist: f.eyeToMouthDist ? f.eyeToMouthDist * curZoom : undefined,
+                  eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * curZoom : undefined,
                 }));
                 const maskCanvas = stage.renderMasks(
                   activeMask,
@@ -338,6 +370,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 if (maskCanvas) {
                   ctx.drawImage(maskCanvas, 0, 0, w, h);
                 }
+              }
+
+              if (showTrackingDebugRef.current) {
+                drawTrackingDebugOverlay(
+                  ctx,
+                  cachedFaces,
+                  w,
+                  h,
+                  isMirrored,
+                  curZoom,
+                  smoothFps,
+                  activeMask,
+                  curProj.maskCustomization
+                );
               }
 
               // 4. Filter overlays & Frame borders
@@ -455,6 +501,67 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       cameraStartingRef.current = false;
       setCameraLoading(false);
     }
+  };
+
+  const handleStartDebugPhotoFeed = async (file: File) => {
+    cancelAnimationFrame(debugMockRafRef.current);
+    if (debugMockObjectUrlRef.current) {
+      URL.revokeObjectURL(debugMockObjectUrlRef.current);
+      debugMockObjectUrlRef.current = null;
+    }
+    const url = URL.createObjectURL(file);
+    debugMockObjectUrlRef.current = url;
+    const img = new Image();
+    img.src = url;
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to load test face photo'));
+    });
+
+    const mockCanvas = document.createElement('canvas');
+    mockCanvas.width = 1280;
+    mockCanvas.height = 720;
+    const mCtx = mockCanvas.getContext('2d');
+    if (!mCtx) return;
+
+    const drawMockFrame = () => {
+      const { rollDeg, scale, shiftX, shiftY } = debugPoseRef.current;
+      mCtx.fillStyle = '#18181b';
+      mCtx.fillRect(0, 0, mockCanvas.width, mockCanvas.height);
+      mCtx.save();
+      mCtx.translate(mockCanvas.width / 2 + shiftX, mockCanvas.height / 2 + shiftY);
+      mCtx.rotate((rollDeg * Math.PI) / 180);
+      mCtx.scale(scale, scale);
+      const srcAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const dstAspect = mockCanvas.width / mockCanvas.height;
+      let dw = mockCanvas.width;
+      let dh = mockCanvas.height;
+      if (srcAspect > dstAspect) dw = dh * srcAspect;
+      else dh = dw / srcAspect;
+      mCtx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      mCtx.restore();
+      debugMockRafRef.current = requestAnimationFrame(drawMockFrame);
+    };
+    drawMockFrame();
+
+    const mockStream = mockCanvas.captureStream(30);
+    cleanupTrackListenersRef.current?.();
+    cleanupTrackListenersRef.current = null;
+    const oldStream = streamRef.current;
+    streamRef.current = mockStream;
+    if (oldStream && oldStream !== mockStream) stopMediaStream(oldStream);
+    frameStabilizerRef.current.reset();
+    if (videoRef.current) {
+      videoRef.current.srcObject = mockStream;
+      await videoRef.current.play();
+    }
+    setCameraActive(true);
+    setCameraStreamState('active');
+    smootherRef.current.reset();
+    startRenderLoop();
+    setTrackerStatus('Initializing AI Face Tracking...');
+    await faceLandmarkerService.init((msg) => setTrackerStatus(msg));
+    setTrackerStatus('Tracking Active');
   };
 
   const handleSwitchFacing = async () => {
@@ -685,6 +792,19 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             >
               <Eye className="w-4 h-4" />
               <span className="hidden md:inline">Eye Sync HUD</span>
+            </button>
+
+            <button
+              onClick={() => setShowTrackingDebug((d) => !d)}
+              title="Toggle Developer 478-Landmark & Pose Debug Mode"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showTrackingDebug
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-zinc-400'
+              }`}
+            >
+              <Crosshair className="w-4 h-4" />
+              <span className="hidden md:inline">Tracking Debug</span>
             </button>
           </div>
 
@@ -1138,6 +1258,49 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Developer Tracking Debug & Test Feed Strip */}
+      {isActiveView && showTrackingDebug && (
+        <div className="glass-panel rounded-2xl p-3 border border-emerald-500/35 bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-emerald-300 font-semibold">Developer Debug Controls:</span>
+            <label className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-100 font-semibold cursor-pointer">
+              Load Test Face Photo
+              <input
+                type="file"
+                accept="image/*"
+                data-testid="debug-face-photo-input"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleStartDebugPhotoFeed(f);
+                }}
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['Straight', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0 }],
+                ['Tilt +14°', { rollDeg: 14, scale: 1.05, shiftX: 45, shiftY: -20 }],
+                ['Tilt -14°', { rollDeg: -14, scale: 1.05, shiftX: -45, shiftY: 15 }],
+                ['Closer 1.3x', { rollDeg: 0, scale: 1.32, shiftX: 0, shiftY: 18 }],
+                ['Farther 0.72x', { rollDeg: 0, scale: 0.72, shiftX: -65, shiftY: 10 }],
+              ] as const
+            ).map(([label, pose]) => (
+              <button
+                key={label}
+                onClick={() => {
+                  debugPoseRef.current = { ...pose };
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 font-medium"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Active AR Mask Selector */}
       {isActiveView && (
