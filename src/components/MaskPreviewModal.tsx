@@ -28,7 +28,7 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
   const [zoomDist, setZoomDist] = useState(4.2);
-  const [testAction, setTestAction] = useState<'idle' | 'yaw-left' | 'yaw-right' | 'blink' | 'mouth'>('idle');
+  const [testAction, setTestAction] = useState<'idle' | 'yaw-left' | 'yaw-right' | 'blink' | 'mouth' | 'upper-lip' | 'speech'>('idle');
   const testActionRef = useRef(testAction);
   testActionRef.current = testAction;
 
@@ -93,7 +93,35 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
         act === 'yaw-left' ? -0.45 : act === 'yaw-right' ? 0.45 : Math.sin(t * 0.8) * 0.14;
       const autoBlink = Math.sin(t * 2.2) > 0.96 ? 0.1 : 1.0;
       const eyeOpen = act === 'blink' ? 0.05 : autoBlink;
-      const jawOpen = act === 'mouth' ? 0.55 + Math.sin(t * 5) * 0.38 : 0;
+      const speechWave = 0.5 + 0.5 * Math.sin(t * 7.2);
+      const upperLiftWave = 0.5 + 0.5 * Math.sin(t * 3.8);
+      const speechCycle = act === 'speech' ? Math.floor(t * 1.4) % 4 : -1;
+      const jawOpen =
+        act === 'mouth'
+          ? 0.55 + Math.sin(t * 5) * 0.38
+          : act === 'speech'
+            ? speechCycle === 3
+              ? 0.04
+              : 0.28 + speechWave * 0.45
+            : 0;
+      const upperRaise =
+        act === 'upper-lip'
+          ? 0.85 * upperLiftWave + 0.15
+          : act === 'mouth'
+            ? 0.35 + Math.sin(t * 5) * 0.25
+            : act === 'speech'
+              ? speechCycle === 0
+                ? 0.72
+                : speechCycle === 1
+                  ? 0.48
+                  : speechCycle === 2
+                    ? 0.55
+                    : 0.08
+              : 0;
+      const puckerVal = act === 'speech' && speechCycle === 2 ? 0.78 : 0;
+      const funnelVal = act === 'speech' && speechCycle === 2 ? 0.68 : 0;
+      const smileVal = act === 'mouth' ? 0.4 : act === 'speech' && speechCycle === 1 ? 0.65 : 0;
+      const compressVal = act === 'speech' && speechCycle === 3 ? 0.75 : 0;
 
       applyTrackingToThreeMask(
         rig,
@@ -117,10 +145,43 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
           pupilX: 0,
           pupilY: 0,
           jawOpen,
-          smile: act === 'mouth' ? 0.4 : 0,
-          browRaiseLeft: act === 'mouth' ? 0.45 : 0,
-          browRaiseRight: act === 'mouth' ? 0.45 : 0,
+          smile: smileVal,
+          browRaiseLeft: act === 'mouth' || act === 'speech' ? 0.35 : 0,
+          browRaiseRight: act === 'mouth' || act === 'speech' ? 0.35 : 0,
           browFurrow: act === 'blink' ? 0.45 : 0,
+          mouth: {
+            upperLipUpLeft: upperRaise,
+            upperLipUpRight: upperRaise,
+            upperLipRaise: upperRaise,
+            upperLipShrug: compressVal * 0.4,
+            lowerLipDownLeft: jawOpen * 0.9,
+            lowerLipDownRight: jawOpen * 0.9,
+            lowerLipDrop: jawOpen * 0.9,
+            lowerLipTuck: act === 'speech' && speechCycle === 3 ? 0.45 : 0,
+            mouthOpen: jawOpen,
+            mouthWidth: puckerVal > 0.2 ? 0.72 : smileVal > 0.2 ? 1.18 : 1.0,
+            mouthHeight: jawOpen * 0.4,
+            lipCurvature: smileVal * 0.8,
+            smileLeft: smileVal,
+            smileRight: smileVal,
+            stretchLeft: smileVal * 0.7,
+            stretchRight: smileVal * 0.7,
+            pucker: puckerVal,
+            funnel: funnelVal,
+            lipCompress: compressVal,
+            viseme:
+              act === 'speech'
+                ? (['A', 'E/I', 'O', 'M/B/P'] as const)[speechCycle]
+                : act === 'upper-lip'
+                  ? 'F/V'
+                  : act === 'mouth'
+                    ? 'A'
+                    : 'rest',
+            upperLipOuter: { x: 0.5, y: 0.6 },
+            upperLipInner: { x: 0.5, y: 0.62 },
+            lowerLipInner: { x: 0.5, y: 0.66 },
+            lowerLipOuter: { x: 0.5, y: 0.69 },
+          },
         },
         { ...DEFAULT_MASK_CUSTOMIZATION, size: 1.05 },
         width,
@@ -253,12 +314,17 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
                     ['yaw-right', 'Turn Right'],
                     ['blink', 'Blink Eyes'],
                     ['mouth', 'Open Mouth'],
+                    ['upper-lip', 'Upper Lip Lift'],
+                    ['speech', 'Speech A·E·O·M'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setTestAction(id)}
-                    disabled={(id === 'blink' && !mask.supportsEyeSync) || (id === 'mouth' && !mask.supportsMouthSync)}
+                    disabled={
+                      (id === 'blink' && !mask.supportsEyeSync) ||
+                      ((id === 'mouth' || id === 'upper-lip' || id === 'speech') && !mask.supportsMouthSync)
+                    }
                     className={`py-2 px-2.5 rounded-xl border font-medium transition disabled:opacity-35 ${
                       testAction === id
                         ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'

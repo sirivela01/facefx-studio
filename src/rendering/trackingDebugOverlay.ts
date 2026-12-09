@@ -115,6 +115,25 @@ export function drawTrackingDebugOverlay(
       const [x, y] = toScreen(face.mouthCenter.x, face.mouthCenter.y, width, height, mirrored, zoom);
       drawCrosshair(ctx, x, y, '#34d399', 'Mouth');
     }
+    if (face.mouthLeft && face.mouthRight && face.mouth) {
+      const [lx, ly] = toScreen(face.mouthLeft.x, face.mouthLeft.y, width, height, mirrored, zoom);
+      const [rx, ry] = toScreen(face.mouthRight.x, face.mouthRight.y, width, height, mirrored, zoom);
+      const [ux, uy] = toScreen(face.mouth.upperLipOuter.x, face.mouth.upperLipOuter.y, width, height, mirrored, zoom);
+      const [bx, by] = toScreen(face.mouth.lowerLipOuter.x, face.mouth.lowerLipOuter.y, width, height, mirrored, zoom);
+      drawCrosshair(ctx, lx, ly, '#f472b6', 'Corner-L', 3);
+      drawCrosshair(ctx, rx, ry, '#f472b6', 'Corner-R', 3);
+      drawCrosshair(ctx, ux, uy, '#fb7185', 'UpperLip', 3);
+      drawCrosshair(ctx, bx, by, '#38bdf8', 'LowerLip', 3);
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.7)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(ux, uy);
+      ctx.lineTo(rx, ry);
+      ctx.lineTo(bx, by);
+      ctx.closePath();
+      ctx.stroke();
+    }
     if (face.leftCheek && face.rightCheek) {
       const [lx, ly] = toScreen(face.leftCheek.x, face.leftCheek.y, width, height, mirrored, zoom);
       const [rx, ry] = toScreen(face.rightCheek.x, face.rightCheek.y, width, height, mirrored, zoom);
@@ -163,6 +182,9 @@ export function drawTrackingDebugOverlay(
     face0
       ? `W: ${(face0.faceWidth ?? 0).toFixed(3)} H: ${(face0.faceHeight ?? 0).toFixed(3)} Z: ${(face0.translationZ ?? 0).toFixed(2)}`
       : 'Proportions: --',
+    face0?.mouth
+      ? `U-Lip: ${Math.round(face0.mouth.upperLipRaise * 100)}% | L-Lip: ${Math.round(face0.mouth.lowerLipDrop * 100)}% | Shape: ${face0.mouth.viseme}`
+      : 'Lips: --',
     `Mask: ${activeMask ? activeMask.name : 'None'}`,
   ];
 

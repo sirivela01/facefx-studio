@@ -41,6 +41,15 @@ async function assetExists(url: string): Promise<boolean> {
   }
 }
 
+interface MouthBaseline {
+  philtrum: number;
+  philtrumL: number;
+  philtrumR: number;
+  width: number;
+  upperThickness: number;
+  lowerToChin: number;
+}
+
 export class FaceLandmarkerService {
   private landmarker: FaceLandmarker | null = null;
   private loadingPromise: Promise<FaceLandmarker> | null = null;
@@ -53,6 +62,7 @@ export class FaceLandmarkerService {
   private errorStreak = 0;
   private fallbackPromise: Promise<void> | null = null;
   private lastFallbackAttemptMs = 0;
+  private mouthBaselines = new Map<number, MouthBaseline>();
 
   async init(onProgress?: (msg: string) => void): Promise<FaceLandmarker> {
     if (this.landmarker) return this.landmarker;
@@ -214,6 +224,7 @@ export class FaceLandmarkerService {
 
       // Key anatomical landmarks (full 468-478 landmark model)
       const noseTipLm = lm[1];
+      const noseBaseLm = lm[2];
       const noseBridgeLm = lm[6];
       const leftNostrilLm = lm[98];
       const rightNostrilLm = lm[327];
@@ -232,8 +243,12 @@ export class FaceLandmarkerService {
       const rightCheekLm = lm[454];
       const forehead = lm[10];
       const chin = lm[152];
+      const upperLipOuterLm = lm[0];
       const mouthTop = lm[13];
+      const upperLipLeftLm = lm[37];
+      const upperLipRightLm = lm[267];
       const mouthBottom = lm[14];
+      const lowerLipOuterLm = lm[17];
       const mouthLeftLm = lm[61];
       const mouthRightLm = lm[291];
 
@@ -374,12 +389,173 @@ export class FaceLandmarkerService {
         pupilY = clamp(relY, -1, 1);
       }
 
-      // Jaw & Smile
+      // Independent Upper Lip, Lower Lip, Speech Shape & Jaw Tracking
+      // Project vectors onto the head's own vertical axis so tilt/roll never corrupts lip measurements
+      const faceAxisDx = (chin.x - noseBridgeLm.x) * aspect;
+      const faceAxisDy = chin.y - noseBridgeLm.y;
+      const faceAxisLen = Math.max(0.01, Math.hypot(faceAxisDx, faceAxisDy));
+      const fdx = faceAxisDx / faceAxisLen;
+      const fdy = faceAxisDy / faceAxisLen;
+      const projDown = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+        (b.x - a.x) * aspect * fdx + (b.y - a.y) * fdy;
+
+      const curPhiltrum = projDown(noseBaseLm, mouthTop) / interOcularIso;
+      const curPhiltrumL = projDown(leftNostrilLm, upperLipLeftLm) / interOcularIso;
+      const curPhiltrumR = projDown(rightNostrilLm, upperLipRightLm) / interOcularIso;
+      const curMouthWidth =
+        Math.hypot((mouthRightLm.x - mouthLeftLm.x) * aspect, mouthRightLm.y - mouthLeftLm.y) / interOcularIso;
+      const curUpperThickness = Math.max(0.01, projDown(upperLipOuterLm, mouthTop) / interOcularIso);
+      const curLowerToChin = Math.max(0.01, projDown(mouthBottom, chin) / interOcularIso);
+      const outerHeightNorm =
+        Math.hypot((lowerLipOuterLm.x - upperLipOuterLm.x) * aspect, lowerLipOuterLm.y - upperLipOuterLm.y) /
+        interOcularIso;
+
       const mouthGapIso = Math.hypot((mouthTop.x - mouthBottom.x) * aspect, mouthTop.y - mouthBottom.y);
-      const bsJaw = Math.min(1, bs('jawOpen') * 1.5);
-      const geomJaw = clamp((mouthGapIso / interOcularIso - 0.03) / 0.28, 0, 1);
-      const jawOpen = hasBlendshapes ? Math.max(bsJaw, geomJaw) : geomJaw;
-      const smile = hasBlendshapes ? (bs('mouthSmileLeft') + bs('mouthSmileRight')) * 0.5 : 0;
+      const geomOpen = clamp((mouthGapIso / interOcularIso - 0.025) / 0.28, 0, 1);
+
+      const bsJaw = Math.min(1, bs('jawOpen') * 1.45);
+      const bsUpperL = bs('mouthUpperUpLeft');
+      const bsUpperR = bs('mouthUpperUpRight');
+      const bsLowerL = bs('mouthLowerDownLeft');
+      const bsLowerR = bs('mouthLowerDownRight');
+      const bsSmileL = bs('mouthSmileLeft');
+      const bsSmileR = bs('mouthSmileRight');
+      const bsFrownL = bs('mouthFrownLeft');
+      const bsFrownR = bs('mouthFrownRight');
+      const bsStretchL = bs('mouthStretchLeft');
+      const bsStretchR = bs('mouthStretchRight');
+      const bsPucker = bs('mouthPucker');
+      const bsFunnel = bs('mouthFunnel');
+      const bsPress = (bs('mouthPressLeft') + bs('mouthPressRight')) * 0.5;
+      const bsClose = bs('mouthClose');
+      const bsRollUpper = bs('mouthRollUpper');
+      const bsRollLower = bs('mouthRollLower');
+      const bsShrugUpper = bs('mouthShrugUpper');
+      const bsShrugLower = bs('mouthShrugLower');
+
+      let base = this.mouthBaselines.get(i);
+      if (!base) {
+        base = {
+          philtrum: clamp(curPhiltrum, 0.18, 0.42),
+          philtrumL: clamp(curPhiltrumL, 0.14, 0.38),
+          philtrumR: clamp(curPhiltrumR, 0.14, 0.38),
+          width: clamp(curMouthWidth, 0.62, 1.05),
+          upperThickness: clamp(curUpperThickness, 0.05, 0.18),
+          lowerToChin: clamp(curLowerToChin, 0.32, 0.72),
+        };
+        this.mouthBaselines.set(i, base);
+      } else if (
+        geomOpen < 0.06 &&
+        bsJaw < 0.08 &&
+        bsPucker < 0.14 &&
+        bsFunnel < 0.14 &&
+        (bsSmileL + bsSmileR) * 0.5 < 0.18
+      ) {
+        base.philtrum = base.philtrum * 0.94 + clamp(curPhiltrum, 0.18, 0.42) * 0.06;
+        base.philtrumL = base.philtrumL * 0.94 + clamp(curPhiltrumL, 0.14, 0.38) * 0.06;
+        base.philtrumR = base.philtrumR * 0.94 + clamp(curPhiltrumR, 0.14, 0.38) * 0.06;
+        base.width = base.width * 0.94 + clamp(curMouthWidth, 0.62, 1.05) * 0.06;
+        base.upperThickness = base.upperThickness * 0.94 + clamp(curUpperThickness, 0.05, 0.18) * 0.06;
+        base.lowerToChin = base.lowerToChin * 0.94 + clamp(curLowerToChin, 0.32, 0.72) * 0.06;
+      }
+
+      const geomUpperLiftC = clamp((base.philtrum - curPhiltrum) / 0.11, 0, 1.25);
+      const geomUpperLiftL = clamp((base.philtrumL - curPhiltrumL) / 0.10, 0, 1.25);
+      const geomUpperLiftR = clamp((base.philtrumR - curPhiltrumR) / 0.10, 0, 1.25);
+      const geomWidthRel = clamp(curMouthWidth / Math.max(0.4, base.width), 0.55, 1.42);
+      const geomPucker = clamp((0.92 - geomWidthRel) / 0.28, 0, 1);
+      const geomStretch = clamp((geomWidthRel - 1.04) / 0.24, 0, 1);
+      const geomLowerDrop = clamp((base.lowerToChin - curLowerToChin) / 0.14, 0, 1.2);
+      const geomUpperCompress = clamp((base.upperThickness - curUpperThickness) / Math.max(0.03, base.upperThickness * 0.65), 0, 1);
+
+      const cornerMid = {
+        x: (mouthLeftLm.x + mouthRightLm.x) * 0.5,
+        y: (mouthLeftLm.y + mouthRightLm.y) * 0.5,
+      };
+      // Positive curvature when mouth corners pull above the upper-lip-corner baseline (smile), negative on frown
+      const cornerCurvGeom = clamp((-projDown(upperLipOuterLm, cornerMid) / interOcularIso + 0.06) * 4.5, -1, 1);
+
+      const pucker = clamp(hasBlendshapes ? Math.max(bsPucker * 1.35, geomPucker * 0.95) : geomPucker, 0, 1.15);
+      const funnel = clamp(hasBlendshapes ? Math.max(bsFunnel * 1.35, geomOpen * geomPucker * 0.85) : geomOpen * geomPucker, 0, 1.15);
+      const lipCompress = clamp(
+        hasBlendshapes
+          ? Math.max(bsPress * 1.5, bsClose * 0.35, (bsRollUpper + bsRollLower) * 0.55, geomUpperCompress * 0.7) *
+              clamp(1 - geomOpen * 3.8, 0, 1)
+          : geomUpperCompress * clamp(1 - geomOpen * 3.8, 0, 1),
+        0,
+        1.1
+      );
+      const upperLipShrug = clamp(hasBlendshapes ? Math.max(bsShrugUpper, bsRollUpper) : geomUpperCompress * 0.7, 0, 1.1);
+      const lowerLipTuck = clamp(
+        hasBlendshapes ? Math.max(bsRollLower * 1.55, bsShrugLower * 0.95) * (1 - bsJaw * 0.45) : 0,
+        0,
+        1.1
+      );
+
+      const upperLipUpLeft = clamp(
+        hasBlendshapes
+          ? Math.max(bsUpperL * 2.15, geomUpperLiftL * 1.2, geomUpperLiftC * 0.95) + funnel * 0.34 + bsSmileL * 0.25
+          : Math.max(geomUpperLiftL * 1.2, geomUpperLiftC * 0.95),
+        0,
+        1.35
+      );
+      const upperLipUpRight = clamp(
+        hasBlendshapes
+          ? Math.max(bsUpperR * 2.15, geomUpperLiftR * 1.2, geomUpperLiftC * 0.95) + funnel * 0.34 + bsSmileR * 0.25
+          : Math.max(geomUpperLiftR * 1.2, geomUpperLiftC * 0.95),
+        0,
+        1.35
+      );
+      const upperLipRaise = clamp(
+        Math.max((upperLipUpLeft + upperLipUpRight) * 0.5, geomUpperLiftC * 1.25),
+        0,
+        1.35
+      );
+
+      const jawOpen = hasBlendshapes ? Math.max(bsJaw, geomOpen) : geomOpen;
+      const lowerLipDownLeft = clamp(
+        hasBlendshapes ? Math.max(bsLowerL * 1.75, geomLowerDrop * 1.05, jawOpen * 0.85) : Math.max(geomLowerDrop, geomOpen * 0.9),
+        0,
+        1.35
+      );
+      const lowerLipDownRight = clamp(
+        hasBlendshapes ? Math.max(bsLowerR * 1.75, geomLowerDrop * 1.05, jawOpen * 0.85) : Math.max(geomLowerDrop, geomOpen * 0.9),
+        0,
+        1.35
+      );
+      const lowerLipDrop = (lowerLipDownLeft + lowerLipDownRight) * 0.5;
+
+      const smileLeft = clamp(hasBlendshapes ? bsSmileL : Math.max(0, cornerCurvGeom * 0.7), 0, 1.1);
+      const smileRight = clamp(hasBlendshapes ? bsSmileR : Math.max(0, cornerCurvGeom * 0.7), 0, 1.1);
+      const smile = (smileLeft + smileRight) * 0.5;
+      const stretchLeft = clamp(hasBlendshapes ? Math.max(bsStretchL * 1.25, geomStretch * 0.85) : geomStretch, 0, 1.1);
+      const stretchRight = clamp(hasBlendshapes ? Math.max(bsStretchR * 1.25, geomStretch * 0.85) : geomStretch, 0, 1.1);
+      const lipCurvature = clamp(
+        cornerCurvGeom * 0.45 + smile * 0.65 - (hasBlendshapes ? (bsFrownL + bsFrownR) * 0.55 : 0),
+        -1,
+        1
+      );
+
+      const avgStretch = (stretchLeft + stretchRight) * 0.5;
+      let viseme: TrackedFaceState['mouth'] extends infer T
+        ? T extends { viseme: infer V }
+          ? V
+          : never
+        : never = 'rest';
+      if (geomOpen < 0.08 && lipCompress > 0.44) {
+        viseme = 'M/B/P';
+      } else if (geomOpen < 0.28 && (lowerLipTuck > 0.24 || (upperLipRaise > 0.24 && bsRollLower > 0.14))) {
+        viseme = 'F/V';
+      } else if (pucker > 0.32 && geomOpen < 0.34 && geomWidthRel < 0.94) {
+        viseme = 'U';
+      } else if ((funnel > 0.26 || pucker > 0.24) && geomOpen >= 0.2) {
+        viseme = 'O';
+      } else if (avgStretch > 0.26 || (geomWidthRel > 1.06 && geomOpen >= 0.07 && smile > 0.16)) {
+        viseme = 'E/I';
+      } else if (jawOpen >= 0.22 || upperLipRaise >= 0.28) {
+        viseme = 'A';
+      }
+
       const browRaiseLeft = hasBlendshapes ? Math.min(1, (bs('browOuterUpLeft') + bs('browInnerUp')) * 0.7) : 0;
       const browRaiseRight = hasBlendshapes ? Math.min(1, (bs('browOuterUpRight') + bs('browInnerUp')) * 0.7) : 0;
       const browFurrow = hasBlendshapes ? (bs('browDownLeft') + bs('browDownRight')) * 0.5 : 0;
@@ -423,6 +599,32 @@ export class FaceLandmarkerService {
         browRaiseRight,
         browFurrow,
         cheekPuff: bs('cheekPuff'),
+        mouth: {
+          upperLipUpLeft,
+          upperLipUpRight,
+          upperLipRaise,
+          upperLipShrug,
+          lowerLipDownLeft,
+          lowerLipDownRight,
+          lowerLipDrop,
+          lowerLipTuck,
+          mouthOpen: geomOpen,
+          mouthWidth: geomWidthRel,
+          mouthHeight: outerHeightNorm,
+          lipCurvature,
+          smileLeft,
+          smileRight,
+          stretchLeft,
+          stretchRight,
+          pucker,
+          funnel,
+          lipCompress,
+          viseme,
+          upperLipOuter: { x: upperLipOuterLm.x, y: upperLipOuterLm.y },
+          upperLipInner: { x: mouthTop.x, y: mouthTop.y },
+          lowerLipInner: { x: mouthBottom.x, y: mouthBottom.y },
+          lowerLipOuter: { x: lowerLipOuterLm.x, y: lowerLipOuterLm.y },
+        },
         noseTip: { x: noseTipLm.x, y: noseTipLm.y, z: noseTipLm.z },
         noseBridge: { x: noseBridgeLm.x, y: noseBridgeLm.y, z: noseBridgeLm.z },
         leftNostril: { x: leftNostrilLm.x, y: leftNostrilLm.y },
@@ -449,6 +651,7 @@ export class FaceLandmarkerService {
     this.landmarker?.close();
     this.landmarker = null;
     this.loadingPromise = null;
+    this.mouthBaselines.clear();
   }
 }
 

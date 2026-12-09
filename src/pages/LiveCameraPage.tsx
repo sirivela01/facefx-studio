@@ -1354,10 +1354,17 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   <span>R Eye: {Math.round(telemetry.faceState.rightEyeOpen * 100)}%</span>
                   <span>Gaze X: {telemetry.faceState.pupilX.toFixed(2)}</span>
                   <span>Gaze Y: {telemetry.faceState.pupilY.toFixed(2)}</span>
+                  <span>U-Lip: {Math.round((telemetry.faceState.mouth?.upperLipRaise ?? 0) * 100)}%</span>
+                  <span>L-Lip: {Math.round((telemetry.faceState.mouth?.lowerLipDrop ?? telemetry.faceState.jawOpen) * 100)}%</span>
                   <span>Mouth: {Math.round(telemetry.faceState.jawOpen * 100)}%</span>
                   <span>Smile: {Math.round(telemetry.faceState.smile * 100)}%</span>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-0.5">
+                  {telemetry.faceState.mouth && telemetry.faceState.mouth.viseme !== 'rest' && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-200">
+                      SPEECH: {telemetry.faceState.mouth.viseme}
+                    </span>
+                  )}
                   {telemetry.faceState.bothBlinking && (
                     <span className="px-1.5 py-0.5 rounded bg-violet-500/30 text-violet-200">BLINKING</span>
                   )}

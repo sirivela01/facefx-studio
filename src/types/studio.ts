@@ -218,6 +218,39 @@ export interface TrackedLandmarkPoint {
   z: number;
 }
 
+export type SpeechViseme = 'rest' | 'A' | 'E/I' | 'O' | 'U' | 'M/B/P' | 'F/V';
+
+export interface TrackedMouthState {
+  // Independent Upper Lip (0..1+)
+  upperLipUpLeft: number;
+  upperLipUpRight: number;
+  upperLipRaise: number;
+  upperLipShrug: number;
+  // Independent Lower Lip (0..1+)
+  lowerLipDownLeft: number;
+  lowerLipDownRight: number;
+  lowerLipDrop: number;
+  lowerLipTuck: number;
+  // Aperture, Dimensions, Curvature, Expression & Compression
+  mouthOpen: number;
+  mouthWidth: number;
+  mouthHeight: number;
+  lipCurvature: number;
+  smileLeft: number;
+  smileRight: number;
+  stretchLeft: number;
+  stretchRight: number;
+  pucker: number;
+  funnel: number;
+  lipCompress: number;
+  viseme: SpeechViseme;
+  // Anatomical lip landmarks (normalized 0..1)
+  upperLipOuter: { x: number; y: number };
+  upperLipInner: { x: number; y: number };
+  lowerLipInner: { x: number; y: number };
+  lowerLipOuter: { x: number; y: number };
+}
+
 export interface TrackedFaceState {
   id: number;
   confidence: number;
@@ -252,6 +285,8 @@ export interface TrackedFaceState {
   browRaiseRight: number;
   browFurrow: number;
   cheekPuff: number;
+  // Full Upper & Lower Lip + Speech Articulation Model
+  mouth?: TrackedMouthState;
   // Raw key landmarks (normalized 0..1) for alignment & overlay diagnostics
   noseTip: { x: number; y: number; z: number };
   noseBridge: { x: number; y: number; z: number };

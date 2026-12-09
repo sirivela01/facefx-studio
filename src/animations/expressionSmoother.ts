@@ -1,4 +1,4 @@
-import { TrackedFaceState, TrackedLandmarkPoint } from '@/types/studio';
+import { SpeechViseme, TrackedFaceState, TrackedLandmarkPoint, TrackedMouthState } from '@/types/studio';
 import { OneEuroFilter } from '@/animations/oneEuroFilter';
 
 export interface SmoothedExpressionState {
@@ -30,6 +30,7 @@ export interface SmoothedExpressionState {
   browRaiseLeft: number;
   browRaiseRight: number;
   browFurrow: number;
+  mouth?: TrackedMouthState;
   leftEyeCenter?: { x: number; y: number };
   rightEyeCenter?: { x: number; y: number };
   noseBridge?: { x: number; y: number; z: number };
@@ -71,6 +72,14 @@ interface FilterBank {
   noseTipY: OneEuroFilter;
   mouthX: OneEuroFilter;
   mouthY: OneEuroFilter;
+  mouthLX: OneEuroFilter;
+  mouthLY: OneEuroFilter;
+  mouthRX: OneEuroFilter;
+  mouthRY: OneEuroFilter;
+  upperOuterY: OneEuroFilter;
+  upperInnerY: OneEuroFilter;
+  lowerInnerY: OneEuroFilter;
+  lowerOuterY: OneEuroFilter;
   cheekLX: OneEuroFilter;
   cheekLY: OneEuroFilter;
   cheekRX: OneEuroFilter;
@@ -88,14 +97,35 @@ interface FilterBank {
   browRaiseLeft: OneEuroFilter;
   browRaiseRight: OneEuroFilter;
   browFurrow: OneEuroFilter;
+  upperLipUpLeft: OneEuroFilter;
+  upperLipUpRight: OneEuroFilter;
+  upperLipRaise: OneEuroFilter;
+  upperLipShrug: OneEuroFilter;
+  lowerLipDownLeft: OneEuroFilter;
+  lowerLipDownRight: OneEuroFilter;
+  lowerLipDrop: OneEuroFilter;
+  lowerLipTuck: OneEuroFilter;
+  mouthOpen: OneEuroFilter;
+  mouthWidth: OneEuroFilter;
+  mouthHeight: OneEuroFilter;
+  lipCurvature: OneEuroFilter;
+  smileLeft: OneEuroFilter;
+  smileRight: OneEuroFilter;
+  stretchLeft: OneEuroFilter;
+  stretchRight: OneEuroFilter;
+  pucker: OneEuroFilter;
+  funnel: OneEuroFilter;
+  lipCompress: OneEuroFilter;
 }
 
 function createFilterBank(): FilterBank {
-  // Position & orientation: ultra-steady at rest (minCutoff 1.4-1.8) + instant high-speed response (beta 0.12-0.2)
+  // Position & orientation: ultra-steady at rest + crisp response on head turns
   const pose = () => new OneEuroFilter(1.6, 0.18, 1.0);
   const rot = () => new OneEuroFilter(1.5, 0.14, 1.0);
   const prop = () => new OneEuroFilter(1.1, 0.08, 1.0);
-  const expr = () => new OneEuroFilter(2.4, 0.12, 1.0);
+  const expr = () => new OneEuroFilter(2.6, 0.16, 1.0);
+  // Speech lip articulation: low-latency response for rapid speech syllables without rest jitter
+  const speech = () => new OneEuroFilter(3.8, 0.34, 1.0);
   const eye = () => new OneEuroFilter(4.5, 0.25, 1.0);
   return {
     centerX: pose(),
@@ -123,6 +153,14 @@ function createFilterBank(): FilterBank {
     noseTipY: pose(),
     mouthX: pose(),
     mouthY: pose(),
+    mouthLX: speech(),
+    mouthLY: speech(),
+    mouthRX: speech(),
+    mouthRY: speech(),
+    upperOuterY: speech(),
+    upperInnerY: speech(),
+    lowerInnerY: speech(),
+    lowerOuterY: speech(),
     cheekLX: prop(),
     cheekLY: prop(),
     cheekRX: prop(),
@@ -135,11 +173,30 @@ function createFilterBank(): FilterBank {
     rightEyeOpen: eye(),
     pupilX: expr(),
     pupilY: expr(),
-    jawOpen: expr(),
-    smile: expr(),
+    jawOpen: speech(),
+    smile: speech(),
     browRaiseLeft: expr(),
     browRaiseRight: expr(),
     browFurrow: expr(),
+    upperLipUpLeft: speech(),
+    upperLipUpRight: speech(),
+    upperLipRaise: speech(),
+    upperLipShrug: speech(),
+    lowerLipDownLeft: speech(),
+    lowerLipDownRight: speech(),
+    lowerLipDrop: speech(),
+    lowerLipTuck: speech(),
+    mouthOpen: speech(),
+    mouthWidth: speech(),
+    mouthHeight: speech(),
+    lipCurvature: speech(),
+    smileLeft: speech(),
+    smileRight: speech(),
+    stretchLeft: speech(),
+    stretchRight: speech(),
+    pucker: speech(),
+    funnel: speech(),
+    lipCompress: speech(),
   };
 }
 
@@ -219,6 +276,46 @@ export class ExpressionSmoother {
       browRaiseLeft: clamp(bank.browRaiseLeft.filter(raw.browRaiseLeft, nowMs), 0, 1),
       browRaiseRight: clamp(bank.browRaiseRight.filter(raw.browRaiseRight, nowMs), 0, 1),
       browFurrow: clamp(bank.browFurrow.filter(raw.browFurrow, nowMs), 0, 1),
+      mouth: raw.mouth
+        ? {
+            upperLipUpLeft: clamp(bank.upperLipUpLeft.filter(raw.mouth.upperLipUpLeft, nowMs), 0, 1.35),
+            upperLipUpRight: clamp(bank.upperLipUpRight.filter(raw.mouth.upperLipUpRight, nowMs), 0, 1.35),
+            upperLipRaise: clamp(bank.upperLipRaise.filter(raw.mouth.upperLipRaise, nowMs), 0, 1.35),
+            upperLipShrug: clamp(bank.upperLipShrug.filter(raw.mouth.upperLipShrug, nowMs), 0, 1.1),
+            lowerLipDownLeft: clamp(bank.lowerLipDownLeft.filter(raw.mouth.lowerLipDownLeft, nowMs), 0, 1.35),
+            lowerLipDownRight: clamp(bank.lowerLipDownRight.filter(raw.mouth.lowerLipDownRight, nowMs), 0, 1.35),
+            lowerLipDrop: clamp(bank.lowerLipDrop.filter(raw.mouth.lowerLipDrop, nowMs), 0, 1.35),
+            lowerLipTuck: clamp(bank.lowerLipTuck.filter(raw.mouth.lowerLipTuck, nowMs), 0, 1.1),
+            mouthOpen: clamp(bank.mouthOpen.filter(raw.mouth.mouthOpen, nowMs), 0, 1.1),
+            mouthWidth: clamp(bank.mouthWidth.filter(raw.mouth.mouthWidth, nowMs), 0.55, 1.42),
+            mouthHeight: clamp(bank.mouthHeight.filter(raw.mouth.mouthHeight, nowMs), 0, 1.2),
+            lipCurvature: clamp(bank.lipCurvature.filter(raw.mouth.lipCurvature, nowMs), -1, 1),
+            smileLeft: clamp(bank.smileLeft.filter(raw.mouth.smileLeft, nowMs), 0, 1.1),
+            smileRight: clamp(bank.smileRight.filter(raw.mouth.smileRight, nowMs), 0, 1.1),
+            stretchLeft: clamp(bank.stretchLeft.filter(raw.mouth.stretchLeft, nowMs), 0, 1.1),
+            stretchRight: clamp(bank.stretchRight.filter(raw.mouth.stretchRight, nowMs), 0, 1.1),
+            pucker: clamp(bank.pucker.filter(raw.mouth.pucker, nowMs), 0, 1.15),
+            funnel: clamp(bank.funnel.filter(raw.mouth.funnel, nowMs), 0, 1.15),
+            lipCompress: clamp(bank.lipCompress.filter(raw.mouth.lipCompress, nowMs), 0, 1.1),
+            viseme: raw.mouth.viseme as SpeechViseme,
+            upperLipOuter: {
+              x: bank.mouthX.filter(raw.mouth.upperLipOuter.x, nowMs),
+              y: bank.upperOuterY.filter(raw.mouth.upperLipOuter.y, nowMs),
+            },
+            upperLipInner: {
+              x: raw.mouth.upperLipInner.x,
+              y: bank.upperInnerY.filter(raw.mouth.upperLipInner.y, nowMs),
+            },
+            lowerLipInner: {
+              x: raw.mouth.lowerLipInner.x,
+              y: bank.lowerInnerY.filter(raw.mouth.lowerLipInner.y, nowMs),
+            },
+            lowerLipOuter: {
+              x: raw.mouth.lowerLipOuter.x,
+              y: bank.lowerOuterY.filter(raw.mouth.lowerLipOuter.y, nowMs),
+            },
+          }
+        : undefined,
       leftEyeCenter: {
         x: bank.leftEyeX.filter(raw.leftEyeCenter.x, nowMs),
         y: bank.leftEyeY.filter(raw.leftEyeCenter.y, nowMs),
@@ -241,8 +338,14 @@ export class ExpressionSmoother {
         x: bank.mouthX.filter(raw.mouthCenter.x, nowMs),
         y: bank.mouthY.filter(raw.mouthCenter.y, nowMs),
       },
-      mouthLeft: raw.mouthLeft,
-      mouthRight: raw.mouthRight,
+      mouthLeft: {
+        x: bank.mouthLX.filter(raw.mouthLeft.x, nowMs),
+        y: bank.mouthLY.filter(raw.mouthLeft.y, nowMs),
+      },
+      mouthRight: {
+        x: bank.mouthRX.filter(raw.mouthRight.x, nowMs),
+        y: bank.mouthRY.filter(raw.mouthRight.y, nowMs),
+      },
       leftCheek: {
         x: bank.cheekLX.filter(raw.leftCheek.x, nowMs),
         y: bank.cheekLY.filter(raw.leftCheek.y, nowMs),
@@ -289,6 +392,22 @@ export class ExpressionSmoother {
       leftWink: false,
       rightWink: false,
       jawOpen: lerp(prev.jawOpen, 0, relaxT * 0.7),
+      mouth: prev.mouth
+        ? {
+            ...prev.mouth,
+            upperLipUpLeft: lerp(prev.mouth.upperLipUpLeft, 0, relaxT * 0.7),
+            upperLipUpRight: lerp(prev.mouth.upperLipUpRight, 0, relaxT * 0.7),
+            upperLipRaise: lerp(prev.mouth.upperLipRaise, 0, relaxT * 0.7),
+            lowerLipDownLeft: lerp(prev.mouth.lowerLipDownLeft, 0, relaxT * 0.7),
+            lowerLipDownRight: lerp(prev.mouth.lowerLipDownRight, 0, relaxT * 0.7),
+            lowerLipDrop: lerp(prev.mouth.lowerLipDrop, 0, relaxT * 0.7),
+            mouthOpen: lerp(prev.mouth.mouthOpen, 0, relaxT * 0.7),
+            pucker: lerp(prev.mouth.pucker, 0, relaxT * 0.7),
+            funnel: lerp(prev.mouth.funnel, 0, relaxT * 0.7),
+            lipCompress: lerp(prev.mouth.lipCompress, 0, relaxT * 0.7),
+            viseme: relaxT > 0.5 ? 'rest' : prev.mouth.viseme,
+          }
+        : undefined,
     };
   }
 

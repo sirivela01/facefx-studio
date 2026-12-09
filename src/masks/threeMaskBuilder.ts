@@ -27,13 +27,21 @@ export interface RiggedMaskInstance {
   deformableGeo?: THREE.BufferGeometry;
   basePositions?: Float32Array;
   uvArray?: Float32Array;
+  jawDeformableGeo?: THREE.BufferGeometry;
+  jawBasePositions?: Float32Array;
+  jawUvArray?: Float32Array;
   cyberLeftUpperShutter?: THREE.Group;
   cyberLeftLowerShutter?: THREE.Group;
   cyberRightUpperShutter?: THREE.Group;
   cyberRightLowerShutter?: THREE.Group;
   cyberLeftEyeCard?: THREE.Mesh;
   cyberRightEyeCard?: THREE.Mesh;
+  innerMouthMesh?: THREE.Mesh;
+  mouthVentMeshes?: THREE.Mesh[];
+  mouthLocalY?: number;
+  mouthV?: number;
   jawRestY?: number;
+  isWarriorMask?: boolean;
 }
 
 const WARRIOR_ASPECT = 806 / 875;
@@ -401,7 +409,7 @@ function buildCyberPartGeometry(
   basePositions: Float32Array;
   uvArray: Float32Array;
 } {
-  const geo = new THREE.PlaneGeometry(W, H, 64, 56);
+  const geo = new THREE.PlaneGeometry(W, H, 72, 72);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
 
@@ -533,12 +541,19 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   let deformableGeo: THREE.BufferGeometry | undefined;
   let basePositions: Float32Array | undefined;
   let uvArray: Float32Array | undefined;
+  let jawDeformableGeo: THREE.BufferGeometry | undefined;
+  let jawBasePositions: Float32Array | undefined;
+  let jawUvArray: Float32Array | undefined;
   let cyberLeftUpperShutter: THREE.Group | undefined;
   let cyberLeftLowerShutter: THREE.Group | undefined;
   let cyberRightUpperShutter: THREE.Group | undefined;
   let cyberRightLowerShutter: THREE.Group | undefined;
   let cyberLeftEyeCard: THREE.Mesh | undefined;
   let cyberRightEyeCard: THREE.Mesh | undefined;
+  let innerMouthMesh: THREE.Mesh | undefined;
+  const mouthVentMeshes: THREE.Mesh[] = [];
+  let mouthLocalY = 0;
+  let mouthV: number | undefined;
   let jawRestY = 0;
 
   const jawGroup = new THREE.Group();
@@ -548,7 +563,8 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     const W = 1.0 / spec.eyeSpanNorm;
     const H = W / spec.aspect;
     const shiftY = (spec.eyeYFromTop - 0.5) * H;
-    const mouthLocalY = (spec.mouthV - 0.5) * H + shiftY;
+    mouthV = spec.mouthV;
+    mouthLocalY = (spec.mouthV - 0.5) * H + shiftY;
     jawRestY = mouthLocalY + spec.jawRestOffset;
 
     // 1. Back glowing AI eyeballs (z = 0.15, inside the eye cutout behind z_mask ~0.27)
@@ -614,16 +630,17 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       opacity: 0.55,
     });
     allMaterials.push(innerMouthMat, grilleMat);
-    const innerMouth = new THREE.Mesh(new THREE.CircleGeometry(0.46, 28), innerMouthMat);
-    innerMouth.position.set(0, mouthLocalY - 0.05, -0.16);
-    innerMouth.scale.set(1.02, 0.54, 1);
-    innerMouth.renderOrder = 1;
-    headGroup.add(innerMouth);
+    innerMouthMesh = new THREE.Mesh(new THREE.CircleGeometry(0.34, 28), innerMouthMat);
+    innerMouthMesh.position.set(0, mouthLocalY - 0.03, -0.16);
+    innerMouthMesh.scale.set(0.92, 0.36, 1);
+    innerMouthMesh.renderOrder = 1;
+    headGroup.add(innerMouthMesh);
 
-    for (let g = -3; g <= 3; g++) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.24, 0.01), grilleMat);
-      vent.position.set(g * 0.09, mouthLocalY - 0.05, -0.15);
+    for (let g = -2; g <= 2; g++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.18, 0.01), grilleMat);
+      vent.position.set(g * 0.075, mouthLocalY - 0.03, -0.15);
       vent.renderOrder = 1;
+      mouthVentMeshes.push(vent);
       headGroup.add(vent);
     }
 
@@ -648,6 +665,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     imageMaterials.push(jawMat);
 
     const jawBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, jawRestY);
+    jawDeformableGeo = jawBuilt.geo;
+    jawBasePositions = jawBuilt.basePositions;
+    jawUvArray = jawBuilt.uvArray;
     const jawMesh = new THREE.Mesh(jawBuilt.geo, jawMat);
     jawMesh.renderOrder = 3;
     jawGroup.position.set(0, jawRestY, 0);
@@ -660,6 +680,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     imageMaterials.push(imgMat);
 
     const geo = buildGoldenWarriorCurvedGeometry();
+    deformableGeo = geo;
+    basePositions = new Float32Array(geo.attributes.position.array as Float32Array);
+    uvArray = new Float32Array(geo.attributes.uv.array as Float32Array);
     const warriorMesh = new THREE.Mesh(geo, imgMat);
     warriorMesh.renderOrder = 3;
     headGroup.add(warriorMesh);
@@ -697,13 +720,21 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     deformableGeo,
     basePositions,
     uvArray,
+    jawDeformableGeo,
+    jawBasePositions,
+    jawUvArray,
     cyberLeftUpperShutter,
     cyberLeftLowerShutter,
     cyberRightUpperShutter,
     cyberRightLowerShutter,
     cyberLeftEyeCard,
     cyberRightEyeCard,
+    innerMouthMesh,
+    mouthVentMeshes,
+    mouthLocalY,
+    mouthV,
     jawRestY,
+    isWarriorMask: !isCyberAi,
   };
 }
 
@@ -836,14 +867,72 @@ export function applyTrackingToThreeMask(
       rig.cyberRightEyeCard.position.y = gy;
     }
 
-    // 3. Articulated Mechanical Jaw Opening + Upper Lip/Cheek Smile Lift
-    const jawAmt = Math.min(1.15, face.jawOpen * custom.mouthIntensity);
-    const restY = rig.jawRestY ?? -0.78;
-    rig.jawGroup.position.y = restY - jawAmt * 0.28;
-    rig.jawGroup.position.z = -jawAmt * 0.04;
-    rig.jawGroup.rotation.x = jawAmt * 0.22;
+    const mouthIntensity = custom.mouthIntensity;
+    const m = face.mouth;
+    const upperL = Math.min(
+      1.3,
+      (m ? (mirrored ? m.upperLipUpRight : m.upperLipUpLeft) : face.smile * 0.35 + face.jawOpen * 0.25) *
+        mouthIntensity
+    );
+    const upperR = Math.min(
+      1.3,
+      (m ? (mirrored ? m.upperLipUpLeft : m.upperLipUpRight) : face.smile * 0.35 + face.jawOpen * 0.25) *
+        mouthIntensity
+    );
+    const upperC = (upperL + upperR) * 0.5;
+    const lowerL = Math.min(
+      1.3,
+      (m ? (mirrored ? m.lowerLipDownRight : m.lowerLipDownLeft) : face.jawOpen * 0.85) * mouthIntensity
+    );
+    const lowerR = Math.min(
+      1.3,
+      (m ? (mirrored ? m.lowerLipDownLeft : m.lowerLipDownRight) : face.jawOpen * 0.85) * mouthIntensity
+    );
+    const lowerC = (lowerL + lowerR) * 0.5;
+    const smileL = Math.min(1.1, (m ? (mirrored ? m.smileRight : m.smileLeft) : face.smile) * mouthIntensity);
+    const smileR = Math.min(1.1, (m ? (mirrored ? m.smileLeft : m.smileRight) : face.smile) * mouthIntensity);
+    const stretchL = Math.min(1.1, (m ? (mirrored ? m.stretchRight : m.stretchLeft) : 0) * mouthIntensity);
+    const stretchR = Math.min(1.1, (m ? (mirrored ? m.stretchLeft : m.stretchRight) : 0) * mouthIntensity);
+    const stretchAvg = (stretchL + stretchR) * 0.5;
+    const pucker = Math.min(1.15, (m?.pucker ?? 0) * mouthIntensity);
+    const funnel = Math.min(1.15, (m?.funnel ?? 0) * mouthIntensity);
+    const lipCompress = Math.min(1.1, (m?.lipCompress ?? 0) * mouthIntensity);
+    const upperShrug = Math.min(1.1, (m?.upperLipShrug ?? 0) * mouthIntensity);
+    const lowerTuck = Math.min(1.1, (m?.lowerLipTuck ?? 0) * mouthIntensity);
+    const frownAmt = Math.min(1.0, Math.max(0, -(m?.lipCurvature ?? 0)) * mouthIntensity);
 
-    // 4. Forehead Eyebrow Wave Flex on Upper Armor Mesh
+    // 3. Articulated Mechanical Jaw Opening + Dynamic Interior Mouth Cavity
+    const jawAmt = Math.min(1.2, face.jawOpen * mouthIntensity);
+    const restY = rig.jawRestY ?? -0.78;
+    rig.jawGroup.position.y = restY - jawAmt * 0.135 - lowerC * 0.025 + lipCompress * 0.025;
+    rig.jawGroup.position.z = -jawAmt * 0.025 + pucker * 0.03 + funnel * 0.015 - lowerTuck * 0.03;
+    rig.jawGroup.rotation.x = Math.max(0, jawAmt * 0.16 + lowerC * 0.025 - lipCompress * 0.035);
+
+    if (rig.innerMouthMesh && rig.mouthLocalY !== undefined) {
+      const openSpan = Math.max(jawAmt, upperC * 0.72 + lowerC * 0.45);
+      const cavCenterY = rig.mouthLocalY - 0.025 + upperC * 0.065 - jawAmt * 0.095;
+      const cavScaleX = Math.max(0.55, 0.92 + stretchAvg * 0.16 - pucker * 0.26);
+      const cavScaleY = Math.max(0.16, 0.20 + openSpan * 0.62);
+      rig.innerMouthMesh.position.y = cavCenterY;
+      rig.innerMouthMesh.scale.set(cavScaleX, cavScaleY, 1);
+      if (rig.mouthVentMeshes) {
+        const ventSpacing = 0.075 * Math.max(0.68, cavScaleX / 0.92);
+        rig.mouthVentMeshes.forEach((vMesh, vIdx) => {
+          const offsetIdx = vIdx - Math.floor(rig.mouthVentMeshes!.length / 2);
+          vMesh.position.x = offsetIdx * ventSpacing;
+          vMesh.position.y = cavCenterY;
+          vMesh.scale.y = Math.max(0.4, 0.55 + openSpan * 0.85);
+        });
+      }
+    }
+
+    const smooth01 = (t: number) => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+    const mV = rig.mouthV ?? CYBER_MOUTH_V;
+
+    // 4. Independent Upper Lip, Mouth Corners & Eyebrow Deformation on Upper Armor Mesh
     if (rig.deformableGeo && rig.basePositions && rig.uvArray) {
       const posAttr = rig.deformableGeo.attributes.position;
       const posArr = posAttr.array as Float32Array;
@@ -861,18 +950,175 @@ export function applyTrackingToThreeMask(
         const u = uvs[i * 2];
         const v = uvs[i * 2 + 1];
 
+        let bx = base[idx];
         let by = base[idx + 1];
+        let bz = base[idx + 2];
+
+        // Forehead / eyebrow wave flex
         if (v > 0.62 && v < 0.85) {
           const bWeight = Math.sin(((v - 0.62) / 0.23) * Math.PI);
           by += (u < 0.5 ? browL : browR) * bWeight;
         }
-        posArr[idx] = base[idx];
+
+        // Independent Upper Lip & Mouth Corner deformation (tapers cleanly below nostrils)
+        const du = u - 0.5;
+        const absDu = Math.abs(du);
+        if (absDu < 0.215 && v > mV - 0.055 && v < mV + 0.105) {
+          const hW = smooth01(1 - absDu / 0.215);
+          const upFade = smooth01(1 - Math.max(0, v - (mV + 0.008)) / 0.095);
+          const botFade = v < mV ? smooth01(1 - (mV - v) / 0.055) : 1;
+          const lipW = hW * upFade * botFade;
+
+          if (lipW > 0.001) {
+            const centerArch = smooth01(1 - absDu / 0.15);
+            const cornerW = smooth01(absDu / 0.145) * smooth01(1 - Math.max(0, absDu - 0.145) / 0.075);
+            const sideMix = smooth01(du / 0.06 + 0.5);
+
+            const upSide = upperL * (1 - sideMix) + upperR * sideMix;
+            const smileSide = smileL * (1 - sideMix) + smileR * sideMix;
+            const stretchSide = stretchL * (1 - sideMix) + stretchR * sideMix;
+
+            bx +=
+              lipW *
+              (Math.sign(du) * (smileSide * 0.065 + stretchSide * 0.08) * cornerW -
+                du * (pucker * 0.42 + funnel * 0.22));
+            by +=
+              lipW *
+              (upSide * (0.155 + 0.065 * centerArch) +
+                smileSide * 0.095 * cornerW -
+                frownAmt * 0.065 * cornerW +
+                (pucker * 0.03 + funnel * 0.075) * centerArch -
+                lipCompress * 0.048 * centerArch -
+                upperShrug * 0.025 * centerArch);
+            bz +=
+              lipW *
+              (upSide * 0.032 * centerArch +
+                (pucker * 0.11 + funnel * 0.06) * centerArch -
+                smileSide * 0.022 * cornerW -
+                lipCompress * 0.028 * centerArch);
+          }
+        }
+
+        posArr[idx] = bx;
         posArr[idx + 1] = by;
-        posArr[idx + 2] = base[idx + 2];
+        posArr[idx + 2] = bz;
       }
       posAttr.needsUpdate = true;
       rig.deformableGeo.computeVertexNormals();
     }
+
+    // 5. Independent Lower Lip, Pucker, Stretch, Compression & Hinge Seam Compensation on Lower Jaw Mesh
+    if (rig.jawDeformableGeo && rig.jawBasePositions && rig.jawUvArray) {
+      const posAttr = rig.jawDeformableGeo.attributes.position;
+      const posArr = posAttr.array as Float32Array;
+      const base = rig.jawBasePositions;
+      const uvs = rig.jawUvArray;
+      const count = posAttr.count;
+      const jawDropTotal = jawAmt * 0.135 + lowerC * 0.025 - lipCompress * 0.025;
+
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const u = uvs[i * 2];
+        const v = uvs[i * 2 + 1];
+
+        let bx = base[idx];
+        let by = base[idx + 1];
+        let bz = base[idx + 2];
+
+        const du = u - 0.5;
+        const absDu = Math.abs(du);
+
+        // Seal outer cheek-jaw wings to TMJ condyle seam so wide mouth opening never creates horizontal side slits
+        if (absDu > 0.16 && v < mV + 0.04) {
+          const wingHinge = smooth01((absDu - 0.16) / 0.11);
+          const wingVertFade = smooth01(1 - Math.max(0, mV - 0.03 - v) / 0.14);
+          by += jawDropTotal * 0.92 * wingHinge * wingVertFade;
+        }
+
+        // Smooth center lower chin follow-through
+        if (absDu < 0.17 && v <= mV - 0.04) {
+          const chinW = smooth01(1 - absDu / 0.17) * smooth01((mV - 0.04 - v) / 0.08);
+          by -= jawAmt * 0.06 * chinW;
+        }
+
+        if (absDu < 0.195 && v > mV - 0.095 && v < mV + 0.035) {
+          const hW = smooth01(1 - absDu / 0.195);
+          const rimTop = v > mV ? smooth01(1 - (v - mV) / 0.035) : 1;
+          const rimBot = v < mV - 0.012 ? smooth01(1 - ((mV - 0.012) - v) / 0.082) : 1;
+          const lowW = hW * rimTop * rimBot;
+
+          if (lowW > 0.001) {
+            const centerArch = smooth01(1 - absDu / 0.145);
+            const cornerW = smooth01(absDu / 0.14) * smooth01(1 - Math.max(0, absDu - 0.14) / 0.06);
+            const sideMix = smooth01(du / 0.06 + 0.5);
+
+            const lowSide = lowerL * (1 - sideMix) + lowerR * sideMix;
+            const smileSide = smileL * (1 - sideMix) + smileR * sideMix;
+            const stretchSide = stretchL * (1 - sideMix) + stretchR * sideMix;
+
+            bx +=
+              lowW *
+              (Math.sign(du) * (smileSide * 0.065 + stretchSide * 0.08) * cornerW -
+                du * (pucker * 0.42 + funnel * 0.22));
+            by +=
+              lowW *
+              (-lowSide * 0.145 * centerArch -
+                jawAmt * 0.055 * centerArch +
+                smileSide * 0.085 * cornerW -
+                frownAmt * 0.055 * cornerW -
+                funnel * 0.045 * centerArch +
+                lipCompress * 0.052 * centerArch +
+                lowerTuck * 0.048 * centerArch);
+            bz +=
+              lowW *
+              (lowSide * 0.025 * centerArch +
+                (pucker * 0.105 + funnel * 0.055) * centerArch -
+                lowerTuck * 0.095 * centerArch -
+                smileSide * 0.02 * cornerW -
+                lipCompress * 0.022 * centerArch);
+          }
+        }
+
+        posArr[idx] = bx;
+        posArr[idx + 1] = by;
+        posArr[idx + 2] = bz;
+      }
+      posAttr.needsUpdate = true;
+      rig.jawDeformableGeo.computeVertexNormals();
+    }
+  } else if (rig.isWarriorMask && rig.deformableGeo && rig.basePositions && rig.uvArray) {
+    // Open-lower-face Golden Warrior: subtle zygomatic cheek-corner flex synced with smile/speech
+    const posAttr = rig.deformableGeo.attributes.position;
+    const posArr = posAttr.array as Float32Array;
+    const base = rig.basePositions;
+    const uvs = rig.uvArray;
+    const m = face.mouth;
+    const mouthIntensity = custom.mouthIntensity;
+    const smileL = Math.min(1.1, (m ? (mirrored ? m.smileRight : m.smileLeft) : face.smile) * mouthIntensity);
+    const smileR = Math.min(1.1, (m ? (mirrored ? m.smileLeft : m.smileRight) : face.smile) * mouthIntensity);
+    const stretchAvg = Math.min(1.1, ((m ? (m.stretchLeft + m.stretchRight) * 0.5 : 0)) * mouthIntensity);
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const idx = i * 3;
+      const u = uvs[i * 2];
+      const v = uvs[i * 2 + 1];
+      let bx = base[idx];
+      let by = base[idx + 1];
+      const absDu = Math.abs(u - 0.5);
+      if (v > 0.14 && v < 0.39 && absDu > 0.12 && absDu < 0.4) {
+        const vw = Math.sin(((v - 0.14) / 0.25) * Math.PI);
+        const uw = Math.sin(((absDu - 0.12) / 0.28) * Math.PI);
+        const w = vw * uw;
+        const s = u < 0.5 ? smileL : smileR;
+        bx += Math.sign(u - 0.5) * (s * 0.024 + stretchAvg * 0.022) * w;
+        by += s * 0.048 * w;
+      }
+      posArr[idx] = bx;
+      posArr[idx + 1] = by;
+      posArr[idx + 2] = base[idx + 2];
+    }
+    posAttr.needsUpdate = true;
+    rig.deformableGeo.computeVertexNormals();
   }
 
   // Color / Brightness / Opacity & Glossy Emissive Glow customization
