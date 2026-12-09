@@ -3,12 +3,15 @@ import {
   AspectRatio,
   AudioTrack,
   ColorAdjustments,
+  CoverDesignConfig,
   DEFAULT_COLOR_ADJUSTMENTS,
   EditorOverlay,
   ExportSettings,
   FrameConfig,
   MaskCustomization,
   NoiseRemovalConfig,
+  SubtitleConfig,
+  SubtitleCue,
   VideoClip,
   VisualEffectsState,
 } from '@/types/studio';
@@ -20,6 +23,8 @@ import {
 } from '@/filters/filterPresets';
 import { renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
+import { renderSubtitlesOnCanvas } from '@/subtitles/subtitleRenderer';
+import { loadCoverImageAsync, renderCoverDesignToCanvas } from '@/cover/coverRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
   getActiveMainClipAtTime,
@@ -46,6 +51,9 @@ export interface ExportJobInput {
   frameConfig: FrameConfig;
   visualEffects: VisualEffectsState;
   overlays: EditorOverlay[];
+  subtitles?: SubtitleConfig;
+  subtitleCues?: SubtitleCue[];
+  coverDesign?: CoverDesignConfig;
   noiseRemoval: NoiseRemovalConfig;
   cleanedAudioUrl: string | null;
   muteOriginalVideoAudio: boolean;
@@ -127,7 +135,8 @@ async function exportForwardClipContinuous(
   videoEncoder: VideoEncoder,
   getEncoderError: () => Error | null,
   abortSignal: AbortSignal,
-  onProgress: (percent: number, stage: string) => void
+  onProgress: (percent: number, stage: string) => void,
+  introDur = 0
 ): Promise<SmoothedExpressionState[]> {
   const frameDurationUs = Math.round(1_000_000 / fps);
   const clipDur = Math.max(0.1, clipEndTimeline - clipStartTimeline);
@@ -183,7 +192,8 @@ async function exportForwardClipContinuous(
       maskStage,
       smoother,
       smoothedFaces,
-      shouldDetect
+      shouldDetect,
+      introDur
     );
     if (shouldDetect) {
       emptyFaceStreak = smoothedFaces.length === 0 ? emptyFaceStreak + 1 : 0;
@@ -338,7 +348,8 @@ async function exportForwardClipContinuous(
 async function renderOfflineAudioMix(
   input: ExportJobInput,
   totalDuration: number,
-  sampleRate = 48000
+  sampleRate = 48000,
+  introOffsetSec = 0
 ): Promise<AudioBuffer | null> {
   const { settings, clips, audioTracks } = input;
   const wantAnyAudio =
@@ -425,12 +436,12 @@ async function renderOfflineAudioMix(
       g.gain.value =
         (input.noiseRemoval.voiceVolume / 100) * (input.noiseRemoval.originalAudioVolume / 100);
       src.connect(g).connect(offline.destination);
-      src.start(0);
+      src.start(introOffsetSec);
       if (input.noiseRemoval.autoDuckMusic !== false) {
-        computeDuckFromBuffer(cleanedBuf, 0, totalDuration, 0);
+        computeDuckFromBuffer(cleanedBuf, 0, totalDuration, introOffsetSec);
       }
     } else if (needVoice && !useCleaned && clipAudioMap.size > 0) {
-      let cursor = 0;
+      let cursor = introOffsetSec;
       for (const clip of mainClips) {
         const effDur = getClipEffectiveDuration(clip);
         if (!clip.muted) {
@@ -470,7 +481,7 @@ async function renderOfflineAudioMix(
         track.kind === 'music'
           ? track.volume * (input.noiseRemoval.musicVolume / 100)
           : track.volume;
-      const startAt = Math.max(0, track.startTime);
+      const startAt = Math.max(0, track.startTime) + (track.kind === 'music' ? 0 : introOffsetSec);
       const clipTrimDur = Math.max(0.1, track.trimEnd - track.trimStart);
       const shouldLoop = track.kind === 'music' && track.loop !== false;
       const playDur = shouldLoop
@@ -644,10 +655,17 @@ function renderTimelineFrameToCanvas(
   maskStage: ThreeMaskStage | null,
   smoother: ExpressionSmoother | null,
   lastSmoothedFaces: SmoothedExpressionState[],
-  allowDetect = true
+  allowDetect = true,
+  introDur = 0
 ): SmoothedExpressionState[] {
   const { settings } = input;
   let nextFaces = lastSmoothedFaces;
+
+  if (introDur > 0 && timelineSec < introDur && input.coverDesign) {
+    renderCoverDesignToCanvas(offCtx, width, height, input.coverDesign, false);
+    return nextFaces;
+  }
+  const contentTimeSec = Math.max(0, timelineSec - introDur);
 
   offCtx.save();
   offCtx.fillStyle = '#000000';
@@ -761,7 +779,10 @@ function renderTimelineFrameToCanvas(
       ov.kind === 'text' || ov.kind === 'subtitle' || ov.kind === 'timestamp' || ov.kind === 'watermark';
     return isTextKind ? settings.includeText : settings.includeStickers;
   });
-  renderOverlaysOnCanvas(offCtx, width, height, filteredOverlays, timelineSec);
+  renderOverlaysOnCanvas(offCtx, width, height, filteredOverlays, contentTimeSec);
+  if (settings.includeSubtitles !== false) {
+    renderSubtitlesOnCanvas(offCtx, width, height, input.subtitleCues, input.subtitles, contentTimeSec);
+  }
 
   offCtx.restore();
   return nextFaces;
@@ -777,10 +798,24 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   const dims = getCanvasDimensionsForAspect(input.aspectRatio, settings.resolution);
   const width = dims.width % 2 === 0 ? dims.width : dims.width + 1;
   const height = dims.height % 2 === 0 ? dims.height : dims.height + 1;
-  const totalDuration = Math.max(0.2, getTotalTimelineDuration(clips));
+  const introDur =
+    settings.includeCoverIntro && input.coverDesign?.openingCardEnabled
+      ? Math.max(0.5, Math.min(5, input.coverDesign.openingCardDurationSec || 2.0))
+      : 0;
+  const baseDuration = Math.max(0.2, getTotalTimelineDuration(clips));
+  const totalDuration = baseDuration + introDur;
   const fps = settings.fps;
 
-  onProgress(4, 'Preparing hardware decoders & offline audio mix...');
+  onProgress(4, 'Preparing hardware decoders, fonts & offline audio mix...');
+  if (typeof document !== 'undefined' && document.fonts) {
+    await document.fonts.ready.catch(() => {});
+  }
+  if (introDur > 0 && input.coverDesign) {
+    await Promise.all([
+      loadCoverImageAsync(input.coverDesign.customBgDataUrl),
+      loadCoverImageAsync(input.coverDesign.subjectFrameDataUrl),
+    ]);
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -819,7 +854,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   const activeMask = settings.includeMasks ? getMaskById(input.activeMaskId) : null;
 
   const [mixedAudioBuffer, maskResources] = await Promise.all([
-    renderOfflineAudioMix(input, totalDuration, 48000),
+    renderOfflineAudioMix(input, totalDuration, 48000, introDur),
     activeMask
       ? (async (): Promise<{ maskStage: ThreeMaskStage | null; smoother: ExpressionSmoother | null }> => {
           try {
@@ -943,8 +978,24 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         const frameDurationUs = Math.round(1_000_000 / fps);
         const targetPlaybackLeadRate = fps <= 30 ? 2.5 : 1.5;
         const mainClips = getMainTrackClips(clips);
-        let cursorSec = 0;
+        let cursorSec = introDur;
         let nextFrameIdx = 0;
+
+        // Prepend optional AI Cover Opening Title Card frames if user explicitly opted in
+        const introFrames = introDur > 0 ? Math.round(introDur * fps) : 0;
+        if (introFrames > 0 && input.coverDesign) {
+          renderCoverDesignToCanvas(offCtx, width, height, input.coverDesign, false);
+          for (let iIdx = 0; iIdx < introFrames; iIdx++) {
+            if (abortSignal.aborted) throw new Error('Export cancelled by user.');
+            const vFrame = new VideoFrame(offscreen, {
+              timestamp: nextFrameIdx * frameDurationUs,
+              duration: frameDurationUs,
+            });
+            videoEncoder.encode(vFrame, { keyFrame: nextFrameIdx % (fps * 2) === 0 });
+            vFrame.close();
+            nextFrameIdx++;
+          }
+        }
 
         for (let ci = 0; ci < mainClips.length; ci++) {
           const clip = mainClips[ci];
@@ -991,7 +1042,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
               videoEncoder,
               () => encoderError,
               abortSignal,
-              onProgress
+              onProgress,
+              introDur
             );
             nextFrameIdx = endFrameIdx + 1;
           } else {
@@ -1000,7 +1052,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
               if (encoderError) throw encoderError;
 
               const timelineSec = Math.min(totalDuration, frameIdx / fps);
-              const active = getActiveMainClipAtTime(clips, timelineSec);
+              const active = getActiveMainClipAtTime(clips, Math.max(0, timelineSec - introDur));
               if (active && video) {
                 await seekVideo(video, active.localTime);
               }
@@ -1021,7 +1073,9 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
                 activeMask,
                 maskStage,
                 smoother,
-                lastSmoothedFaces
+                lastSmoothedFaces,
+                true,
+                introDur
               );
               const vFrame = new VideoFrame(offscreen, {
                 timestamp: frameIdx * frameDurationUs,
@@ -1048,7 +1102,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         while (nextFrameIdx < totalFrames) {
           if (abortSignal.aborted) throw new Error('Export cancelled by user.');
           const timelineSec = Math.min(totalDuration, nextFrameIdx / fps);
-          const active = getActiveMainClipAtTime(clips, timelineSec);
+          const active = getActiveMainClipAtTime(clips, Math.max(0, timelineSec - introDur));
           lastSmoothedFaces = renderTimelineFrameToCanvas(
             offCtx,
             width,
@@ -1067,7 +1121,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
             maskStage,
             smoother,
             lastSmoothedFaces,
-            false
+            false,
+            introDur
           );
           const vFrame = new VideoFrame(offscreen, {
             timestamp: nextFrameIdx * frameDurationUs,
@@ -1169,7 +1224,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         throw new Error('Export cancelled by user.');
       }
 
-      const active = getActiveMainClipAtTime(clips, timelineSec);
+      const contentSec = Math.max(0, timelineSec - introDur);
+      const active = introDur > 0 && timelineSec < introDur ? null : getActiveMainClipAtTime(clips, contentSec);
       if (active) {
         const video = videoMap.get(active.clip.objectUrl);
         if (video) {
@@ -1206,7 +1262,9 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         activeMask,
         maskStage,
         smoother,
-        lastSmoothedFaces
+        lastSmoothedFaces,
+        true,
+        introDur
       );
 
       if (offscreen !== canvas) {

@@ -4,6 +4,7 @@ import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
 import { getCapabilities, SERVER_CONFIG } from './config.js';
 import { videoTranslationRouter } from './routes/videoTranslation.js';
+import { aiStudioRouter } from './routes/aiStudio.js';
 import { cleanupExpiredFiles, initStorage } from './storage/store.js';
 
 initStorage();
@@ -34,6 +35,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/video-translation', videoTranslationRouter);
+app.use('/api/ai-studio', aiStudioRouter);
 
 // Serve Vite production static build from ./dist when present (Render Web Service mode)
 if (fs.existsSync(SERVER_CONFIG.distDir)) {

@@ -54,6 +54,7 @@ import {
 } from '@/filters/filterPresets';
 import { FRAME_TEMPLATES, renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
+import { renderSubtitlesOnCanvas } from '@/subtitles/subtitleRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
   findClipAtTimelineTime,
@@ -600,6 +601,7 @@ export const VideoEditorPage: React.FC = () => {
       renderVisualEffectsOnCanvas(ctx, width, height, curProj.visualEffects, curTime);
       renderFrameOnCanvas(ctx, width, height, curProj.frameConfig, curTime);
       renderOverlaysOnCanvas(ctx, width, height, curProj.overlays, curTime);
+      renderSubtitlesOnCanvas(ctx, width, height, curProj.subtitleCues, curProj.subtitles, curTime);
     }
 
     blitToDisplay();
@@ -1145,6 +1147,22 @@ export const VideoEditorPage: React.FC = () => {
           </div>
 
           <div className="flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setNav('subtitles')}
+                className="py-2 px-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-400/35 text-red-200 font-semibold text-[11px] flex items-center justify-center gap-1.5"
+              >
+                <Languages className="w-3.5 h-3.5" />
+                Telugu Subtitles
+              </button>
+              <button
+                onClick={() => setNav('cover')}
+                className="py-2 px-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 font-semibold text-[11px] flex items-center justify-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                AI Cover Page
+              </button>
+            </div>
             {/* CLIP PROPERTIES TAB */}
             {tab === 'clips' && (
               <>
