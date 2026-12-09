@@ -169,6 +169,9 @@ export const MaskPreviewModal: React.FC<Props> = ({ mask, onClose, onApply }) =>
             pucker: puckerVal,
             funnel: funnelVal,
             lipCompress: compressVal,
+            isMouthOpen: jawOpen > 0.04 || upperRaise > 0.15,
+            normalizedAperture: jawOpen * 0.25,
+            isCalibrated: true,
             viseme:
               act === 'speech'
                 ? (['A', 'E/I', 'O', 'M/B/P'] as const)[speechCycle]

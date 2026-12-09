@@ -193,6 +193,10 @@ export interface MaskCustomization {
   eyeIntensity: number; // 0 to 2.0
   eyeGlow: number; // 0 to 2.0
   mouthIntensity: number; // 0 to 2.0
+  mouthEnabled?: boolean;
+  mouthThreshold?: number; // 0.01 to 0.22 normalized aperture threshold
+  lipSensitivity?: number; // 0 to 2.0
+  jawSensitivity?: number; // 0 to 2.0
   visible: boolean;
 }
 
@@ -209,6 +213,10 @@ export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   eyeIntensity: 1.0,
   eyeGlow: 0.7,
   mouthIntensity: 1.0,
+  mouthEnabled: true,
+  mouthThreshold: 0.06,
+  lipSensitivity: 1.0,
+  jawSensitivity: 1.0,
   visible: true,
 };
 
@@ -243,6 +251,9 @@ export interface TrackedMouthState {
   pucker: number;
   funnel: number;
   lipCompress: number;
+  isMouthOpen: boolean;
+  normalizedAperture: number;
+  isCalibrated: boolean;
   viseme: SpeechViseme;
   // Anatomical lip landmarks (normalized 0..1)
   upperLipOuter: { x: number; y: number };

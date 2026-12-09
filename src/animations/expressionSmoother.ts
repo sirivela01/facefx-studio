@@ -247,6 +247,9 @@ export class ExpressionSmoother {
     const leftWink = leftClosed && !rightClosed && rightEyeOpen > 0.55;
     const rightWink = rightClosed && !leftClosed && leftEyeOpen > 0.55;
 
+    const rawClosed = raw.mouth ? !raw.mouth.isMouthOpen && raw.jawOpen === 0 : raw.jawOpen < 0.01;
+    const snapZero = (v: number) => (rawClosed && v < 0.02 ? 0 : v);
+
     const next: SmoothedExpressionState = {
       centerX: bank.centerX.filter(raw.centerX, nowMs),
       centerY: bank.centerY.filter(raw.centerY, nowMs),
@@ -271,22 +274,22 @@ export class ExpressionSmoother {
       bothBlinking,
       pupilX: clamp(bank.pupilX.filter(raw.pupilX, nowMs), -1, 1),
       pupilY: clamp(bank.pupilY.filter(raw.pupilY, nowMs), -1, 1),
-      jawOpen: clamp(bank.jawOpen.filter(raw.jawOpen, nowMs), 0, 1),
+      jawOpen: snapZero(clamp(bank.jawOpen.filter(raw.jawOpen, nowMs), 0, 1)),
       smile: clamp(bank.smile.filter(raw.smile, nowMs), 0, 1),
       browRaiseLeft: clamp(bank.browRaiseLeft.filter(raw.browRaiseLeft, nowMs), 0, 1),
       browRaiseRight: clamp(bank.browRaiseRight.filter(raw.browRaiseRight, nowMs), 0, 1),
       browFurrow: clamp(bank.browFurrow.filter(raw.browFurrow, nowMs), 0, 1),
       mouth: raw.mouth
         ? {
-            upperLipUpLeft: clamp(bank.upperLipUpLeft.filter(raw.mouth.upperLipUpLeft, nowMs), 0, 1.35),
-            upperLipUpRight: clamp(bank.upperLipUpRight.filter(raw.mouth.upperLipUpRight, nowMs), 0, 1.35),
-            upperLipRaise: clamp(bank.upperLipRaise.filter(raw.mouth.upperLipRaise, nowMs), 0, 1.35),
+            upperLipUpLeft: snapZero(clamp(bank.upperLipUpLeft.filter(raw.mouth.upperLipUpLeft, nowMs), 0, 1.35)),
+            upperLipUpRight: snapZero(clamp(bank.upperLipUpRight.filter(raw.mouth.upperLipUpRight, nowMs), 0, 1.35)),
+            upperLipRaise: snapZero(clamp(bank.upperLipRaise.filter(raw.mouth.upperLipRaise, nowMs), 0, 1.35)),
             upperLipShrug: clamp(bank.upperLipShrug.filter(raw.mouth.upperLipShrug, nowMs), 0, 1.1),
-            lowerLipDownLeft: clamp(bank.lowerLipDownLeft.filter(raw.mouth.lowerLipDownLeft, nowMs), 0, 1.35),
-            lowerLipDownRight: clamp(bank.lowerLipDownRight.filter(raw.mouth.lowerLipDownRight, nowMs), 0, 1.35),
-            lowerLipDrop: clamp(bank.lowerLipDrop.filter(raw.mouth.lowerLipDrop, nowMs), 0, 1.35),
+            lowerLipDownLeft: snapZero(clamp(bank.lowerLipDownLeft.filter(raw.mouth.lowerLipDownLeft, nowMs), 0, 1.35)),
+            lowerLipDownRight: snapZero(clamp(bank.lowerLipDownRight.filter(raw.mouth.lowerLipDownRight, nowMs), 0, 1.35)),
+            lowerLipDrop: snapZero(clamp(bank.lowerLipDrop.filter(raw.mouth.lowerLipDrop, nowMs), 0, 1.35)),
             lowerLipTuck: clamp(bank.lowerLipTuck.filter(raw.mouth.lowerLipTuck, nowMs), 0, 1.1),
-            mouthOpen: clamp(bank.mouthOpen.filter(raw.mouth.mouthOpen, nowMs), 0, 1.1),
+            mouthOpen: snapZero(clamp(bank.mouthOpen.filter(raw.mouth.mouthOpen, nowMs), 0, 1.1)),
             mouthWidth: clamp(bank.mouthWidth.filter(raw.mouth.mouthWidth, nowMs), 0.55, 1.42),
             mouthHeight: clamp(bank.mouthHeight.filter(raw.mouth.mouthHeight, nowMs), 0, 1.2),
             lipCurvature: clamp(bank.lipCurvature.filter(raw.mouth.lipCurvature, nowMs), -1, 1),
@@ -295,8 +298,11 @@ export class ExpressionSmoother {
             stretchLeft: clamp(bank.stretchLeft.filter(raw.mouth.stretchLeft, nowMs), 0, 1.1),
             stretchRight: clamp(bank.stretchRight.filter(raw.mouth.stretchRight, nowMs), 0, 1.1),
             pucker: clamp(bank.pucker.filter(raw.mouth.pucker, nowMs), 0, 1.15),
-            funnel: clamp(bank.funnel.filter(raw.mouth.funnel, nowMs), 0, 1.15),
+            funnel: snapZero(clamp(bank.funnel.filter(raw.mouth.funnel, nowMs), 0, 1.15)),
             lipCompress: clamp(bank.lipCompress.filter(raw.mouth.lipCompress, nowMs), 0, 1.1),
+            isMouthOpen: raw.mouth.isMouthOpen,
+            normalizedAperture: raw.mouth.normalizedAperture,
+            isCalibrated: raw.mouth.isCalibrated,
             viseme: raw.mouth.viseme as SpeechViseme,
             upperLipOuter: {
               x: bank.mouthX.filter(raw.mouth.upperLipOuter.x, nowMs),
@@ -405,6 +411,7 @@ export class ExpressionSmoother {
             pucker: lerp(prev.mouth.pucker, 0, relaxT * 0.7),
             funnel: lerp(prev.mouth.funnel, 0, relaxT * 0.7),
             lipCompress: lerp(prev.mouth.lipCompress, 0, relaxT * 0.7),
+            isMouthOpen: relaxT > 0.45 ? false : prev.mouth.isMouthOpen,
             viseme: relaxT > 0.5 ? 'rest' : prev.mouth.viseme,
           }
         : undefined,

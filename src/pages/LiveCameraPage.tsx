@@ -61,7 +61,7 @@ import {
   stopMediaStream,
 } from '@/camera/cameraManager';
 import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
-import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
+import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { drawTrackingDebugOverlay } from '@/rendering/trackingDebugOverlay';
@@ -181,7 +181,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [telemetry, setTelemetry] = useState<{
     faces: number;
     faceState: SmoothedExpressionState | null;
-  }>({ faces: 0, faceState: null });
+    mouthCalib: MouthCalibrationStatus;
+  }>({
+    faces: 0,
+    faceState: null,
+    mouthCalib: { active: false, progress: 0, total: 15, calibrated: false },
+  });
+  const wasCalibratingRef = useRef(false);
 
   // Keep latest state in refs for smooth 60fps animation loop without restarting loop
   const projectRef = useRef(project);
@@ -221,7 +227,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setCameraStreamState('inactive');
     setStreamResolution(null);
     setTrackerStatus('Stopped');
-    setTelemetry({ faces: 0, faceState: null });
+    setTelemetry({
+      faces: 0,
+      faceState: null,
+      mouthCalib: faceLandmarkerService.getCalibrationStatus(),
+    });
   }, []);
 
   useEffect(() => {
@@ -354,7 +364,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const needFace = Boolean(curProj.activeMaskId) || needSeg;
               if (needFace && now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45)) {
                 lastDetectMs = now;
-                const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
+                const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now, {
+                  mouthThreshold: curProj.maskCustomization.mouthThreshold,
+                });
                 if (rawFaces.length > 0) {
                   cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
                   lastRawCount = rawFaces.length;
@@ -478,10 +490,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
               if (now - lastTelemetryPush > 90) {
                 lastTelemetryPush = now;
+                const calib = faceLandmarkerService.getCalibrationStatus();
+                if (wasCalibratingRef.current && !calib.active && calib.calibrated) {
+                  wasCalibratingRef.current = false;
+                  showToast('Neutral mouth baseline calibrated!');
+                }
                 setMicLevel(curMicLevel);
                 setTelemetry({
                   faces: lastRawCount,
                   faceState: cachedFaces[0] ?? null,
+                  mouthCalib: calib,
                 });
               }
             }
@@ -854,6 +872,26 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     micAudioEngineRef.current.setMonitoring(next);
   };
 
+  const handleCalibrateNeutralMouth = () => {
+    wasCalibratingRef.current = true;
+    faceLandmarkerService.startNeutralCalibration(15);
+    setTelemetry((prev) => ({
+      ...prev,
+      mouthCalib: faceLandmarkerService.getCalibrationStatus(),
+    }));
+    showToast('Keep your lips naturally closed for 1 second...');
+  };
+
+  const handleResetMouthCalibration = () => {
+    wasCalibratingRef.current = false;
+    faceLandmarkerService.resetNeutralCalibration();
+    setTelemetry((prev) => ({
+      ...prev,
+      mouthCalib: faceLandmarkerService.getCalibrationStatus(),
+    }));
+    showToast('Neutral mouth calibration reset');
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
@@ -1036,6 +1074,26 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             >
               <Eye className="w-4 h-4" />
               <span className="hidden md:inline">Eye Sync HUD</span>
+            </button>
+
+            <button
+              onClick={handleCalibrateNeutralMouth}
+              disabled={!cameraActive}
+              title="Calibrate Neutral Mouth (keep lips naturally closed)"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition disabled:opacity-40 ${
+                telemetry.mouthCalib.active
+                  ? 'bg-violet-500/25 border-violet-400/50 text-violet-100'
+                  : telemetry.mouthCalib.calibrated
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Crosshair className="w-4 h-4" />
+              <span className="hidden lg:inline">
+                {telemetry.mouthCalib.active
+                  ? `Calibrating ${telemetry.mouthCalib.progress}/${telemetry.mouthCalib.total}`
+                  : 'Calibrate Neutral Mouth'}
+              </span>
             </button>
 
             <button
@@ -1360,10 +1418,24 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   <span>Smile: {Math.round(telemetry.faceState.smile * 100)}%</span>
                 </div>
                 <div className="flex flex-wrap gap-1 pt-0.5">
+                  {telemetry.faceState.mouth && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        telemetry.faceState.mouth.isMouthOpen
+                          ? 'bg-amber-500/30 text-amber-200'
+                          : 'bg-emerald-500/30 text-emerald-200'
+                      }`}
+                    >
+                      {telemetry.faceState.mouth.isMouthOpen ? 'MOUTH: OPEN' : 'MOUTH: CLOSED'}
+                    </span>
+                  )}
                   {telemetry.faceState.mouth && telemetry.faceState.mouth.viseme !== 'rest' && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-200">
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/25 text-cyan-200">
                       SPEECH: {telemetry.faceState.mouth.viseme}
                     </span>
+                  )}
+                  {telemetry.faceState.mouth?.isCalibrated && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-zinc-200">Calibrated ✓</span>
                   )}
                   {telemetry.faceState.bothBlinking && (
                     <span className="px-1.5 py-0.5 rounded bg-violet-500/30 text-violet-200">BLINKING</span>
@@ -1549,6 +1621,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               <MaskCustomizationPanel
                 value={project.maskCustomization}
                 onChange={(next) => updateProject((p) => ({ ...p, maskCustomization: next }))}
+                mouthState={
+                  telemetry.faceState?.mouth
+                    ? {
+                        isOpen: telemetry.faceState.mouth.isMouthOpen,
+                        aperture: telemetry.faceState.mouth.normalizedAperture,
+                        calibrated: telemetry.faceState.mouth.isCalibrated || telemetry.mouthCalib.calibrated,
+                        calibrating: telemetry.mouthCalib.active,
+                        calibProgress: telemetry.mouthCalib.progress,
+                        calibTotal: telemetry.mouthCalib.total,
+                      }
+                    : undefined
+                }
+                onCalibrateNeutralMouth={handleCalibrateNeutralMouth}
+                onResetCalibration={handleResetMouthCalibration}
               />
             )}
           </div>

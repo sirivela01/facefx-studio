@@ -183,8 +183,11 @@ export function drawTrackingDebugOverlay(
       ? `W: ${(face0.faceWidth ?? 0).toFixed(3)} H: ${(face0.faceHeight ?? 0).toFixed(3)} Z: ${(face0.translationZ ?? 0).toFixed(2)}`
       : 'Proportions: --',
     face0?.mouth
-      ? `U-Lip: ${Math.round(face0.mouth.upperLipRaise * 100)}% | L-Lip: ${Math.round(face0.mouth.lowerLipDrop * 100)}% | Shape: ${face0.mouth.viseme}`
+      ? `U-Lip: ${Math.round(face0.mouth.upperLipRaise * 100)}% | L-Lip: ${Math.round(face0.mouth.lowerLipDrop * 100)}% | ${face0.mouth.isMouthOpen ? 'OPEN' : 'CLOSED'} (${face0.mouth.viseme})`
       : 'Lips: --',
+    face0?.mouth
+      ? `Aperture: ${face0.mouth.normalizedAperture.toFixed(3)} | Calib: ${face0.mouth.isCalibrated ? 'LOCKED' : 'AUTO'}`
+      : 'Mouth Gate: --',
     `Mask: ${activeMask ? activeMask.name : 'None'}`,
   ];
 

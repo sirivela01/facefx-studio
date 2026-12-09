@@ -867,61 +867,72 @@ export function applyTrackingToThreeMask(
       rig.cyberRightEyeCard.position.y = gy;
     }
 
-    const mouthIntensity = custom.mouthIntensity;
+    const mouthEnabled = custom.mouthEnabled !== false;
+    const mouthIntensity = mouthEnabled ? custom.mouthIntensity : 0;
+    const lipScale = mouthIntensity * (custom.lipSensitivity ?? 1.0);
+    const jawScale = mouthIntensity * (custom.jawSensitivity ?? 1.0);
     const m = face.mouth;
     const upperL = Math.min(
       1.3,
-      (m ? (mirrored ? m.upperLipUpRight : m.upperLipUpLeft) : face.smile * 0.35 + face.jawOpen * 0.25) *
-        mouthIntensity
+      (m ? (mirrored ? m.upperLipUpRight : m.upperLipUpLeft) : face.jawOpen * 0.35) * lipScale
     );
     const upperR = Math.min(
       1.3,
-      (m ? (mirrored ? m.upperLipUpLeft : m.upperLipUpRight) : face.smile * 0.35 + face.jawOpen * 0.25) *
-        mouthIntensity
+      (m ? (mirrored ? m.upperLipUpLeft : m.upperLipUpRight) : face.jawOpen * 0.35) * lipScale
     );
     const upperC = (upperL + upperR) * 0.5;
     const lowerL = Math.min(
       1.3,
-      (m ? (mirrored ? m.lowerLipDownRight : m.lowerLipDownLeft) : face.jawOpen * 0.85) * mouthIntensity
+      (m ? (mirrored ? m.lowerLipDownRight : m.lowerLipDownLeft) : face.jawOpen * 0.85) * lipScale
     );
     const lowerR = Math.min(
       1.3,
-      (m ? (mirrored ? m.lowerLipDownLeft : m.lowerLipDownRight) : face.jawOpen * 0.85) * mouthIntensity
+      (m ? (mirrored ? m.lowerLipDownLeft : m.lowerLipDownRight) : face.jawOpen * 0.85) * lipScale
     );
     const lowerC = (lowerL + lowerR) * 0.5;
-    const smileL = Math.min(1.1, (m ? (mirrored ? m.smileRight : m.smileLeft) : face.smile) * mouthIntensity);
-    const smileR = Math.min(1.1, (m ? (mirrored ? m.smileLeft : m.smileRight) : face.smile) * mouthIntensity);
-    const stretchL = Math.min(1.1, (m ? (mirrored ? m.stretchRight : m.stretchLeft) : 0) * mouthIntensity);
-    const stretchR = Math.min(1.1, (m ? (mirrored ? m.stretchLeft : m.stretchRight) : 0) * mouthIntensity);
+    const smileL = Math.min(1.1, (m ? (mirrored ? m.smileRight : m.smileLeft) : face.smile) * lipScale);
+    const smileR = Math.min(1.1, (m ? (mirrored ? m.smileLeft : m.smileRight) : face.smile) * lipScale);
+    const stretchL = Math.min(1.1, (m ? (mirrored ? m.stretchRight : m.stretchLeft) : 0) * lipScale);
+    const stretchR = Math.min(1.1, (m ? (mirrored ? m.stretchLeft : m.stretchRight) : 0) * lipScale);
     const stretchAvg = (stretchL + stretchR) * 0.5;
-    const pucker = Math.min(1.15, (m?.pucker ?? 0) * mouthIntensity);
-    const funnel = Math.min(1.15, (m?.funnel ?? 0) * mouthIntensity);
-    const lipCompress = Math.min(1.1, (m?.lipCompress ?? 0) * mouthIntensity);
-    const upperShrug = Math.min(1.1, (m?.upperLipShrug ?? 0) * mouthIntensity);
-    const lowerTuck = Math.min(1.1, (m?.lowerLipTuck ?? 0) * mouthIntensity);
-    const frownAmt = Math.min(1.0, Math.max(0, -(m?.lipCurvature ?? 0)) * mouthIntensity);
+    const pucker = Math.min(1.15, (m?.pucker ?? 0) * lipScale);
+    const funnel = Math.min(1.15, (m?.funnel ?? 0) * lipScale);
+    const lipCompress = Math.min(1.1, (m?.lipCompress ?? 0) * lipScale);
+    const upperShrug = Math.min(1.1, (m?.upperLipShrug ?? 0) * lipScale);
+    const lowerTuck = Math.min(1.1, (m?.lowerLipTuck ?? 0) * lipScale);
+    const frownAmt = Math.min(1.0, Math.max(0, -(m?.lipCurvature ?? 0)) * lipScale);
 
-    // 3. Articulated Mechanical Jaw Opening + Dynamic Interior Mouth Cavity
-    const jawAmt = Math.min(1.2, face.jawOpen * mouthIntensity);
+    // 3. Articulated Mechanical Jaw Opening + Gated Interior Mouth Cavity (hidden when closed)
+    const jawAmt = Math.min(1.2, face.jawOpen * jawScale);
     const restY = rig.jawRestY ?? -0.78;
-    rig.jawGroup.position.y = restY - jawAmt * 0.135 - lowerC * 0.025 + lipCompress * 0.025;
-    rig.jawGroup.position.z = -jawAmt * 0.025 + pucker * 0.03 + funnel * 0.015 - lowerTuck * 0.03;
-    rig.jawGroup.rotation.x = Math.max(0, jawAmt * 0.16 + lowerC * 0.025 - lipCompress * 0.035);
+    const mouthClosedSeal = m ? !m.isMouthOpen && jawAmt <= 0.01 && upperC <= 0.02 : jawAmt <= 0.01 && upperC <= 0.02;
+    rig.jawGroup.position.y = mouthClosedSeal
+      ? restY + lipCompress * 0.02
+      : restY - jawAmt * 0.135 - lowerC * 0.025 + lipCompress * 0.025;
+    rig.jawGroup.position.z = mouthClosedSeal
+      ? pucker * 0.025 - lowerTuck * 0.025
+      : -jawAmt * 0.025 + pucker * 0.03 + funnel * 0.015 - lowerTuck * 0.03;
+    rig.jawGroup.rotation.x = mouthClosedSeal
+      ? 0
+      : Math.max(0, jawAmt * 0.16 + lowerC * 0.025 - lipCompress * 0.035);
 
     if (rig.innerMouthMesh && rig.mouthLocalY !== undefined) {
-      const openSpan = Math.max(jawAmt, upperC * 0.72 + lowerC * 0.45);
+      const openSpan = mouthClosedSeal ? 0 : Math.max(jawAmt, upperC * 0.68 + lowerC * 0.45);
+      const showCavity = mouthEnabled && openSpan > 0.055;
+      rig.innerMouthMesh.visible = showCavity;
       const cavCenterY = rig.mouthLocalY - 0.025 + upperC * 0.065 - jawAmt * 0.095;
       const cavScaleX = Math.max(0.55, 0.92 + stretchAvg * 0.16 - pucker * 0.26);
-      const cavScaleY = Math.max(0.16, 0.20 + openSpan * 0.62);
+      const cavScaleY = Math.max(0.14, openSpan * 0.65);
       rig.innerMouthMesh.position.y = cavCenterY;
       rig.innerMouthMesh.scale.set(cavScaleX, cavScaleY, 1);
       if (rig.mouthVentMeshes) {
         const ventSpacing = 0.075 * Math.max(0.68, cavScaleX / 0.92);
         rig.mouthVentMeshes.forEach((vMesh, vIdx) => {
           const offsetIdx = vIdx - Math.floor(rig.mouthVentMeshes!.length / 2);
+          vMesh.visible = showCavity;
           vMesh.position.x = offsetIdx * ventSpacing;
           vMesh.position.y = cavCenterY;
-          vMesh.scale.y = Math.max(0.4, 0.55 + openSpan * 0.85);
+          vMesh.scale.y = Math.max(0.35, 0.45 + openSpan * 0.9);
         });
       }
     }
@@ -1014,7 +1025,7 @@ export function applyTrackingToThreeMask(
       const base = rig.jawBasePositions;
       const uvs = rig.jawUvArray;
       const count = posAttr.count;
-      const jawDropTotal = jawAmt * 0.135 + lowerC * 0.025 - lipCompress * 0.025;
+      const jawDropTotal = mouthClosedSeal ? 0 : Math.max(0, jawAmt * 0.135 + lowerC * 0.025 - lipCompress * 0.025);
 
       for (let i = 0; i < count; i++) {
         const idx = i * 3;
@@ -1064,7 +1075,7 @@ export function applyTrackingToThreeMask(
               lowW *
               (-lowSide * 0.145 * centerArch -
                 jawAmt * 0.055 * centerArch +
-                smileSide * 0.085 * cornerW -
+                smileSide * 0.095 * cornerW -
                 frownAmt * 0.055 * cornerW -
                 funnel * 0.045 * centerArch +
                 lipCompress * 0.052 * centerArch +
