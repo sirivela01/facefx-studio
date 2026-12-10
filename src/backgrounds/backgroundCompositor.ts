@@ -152,6 +152,8 @@ export class VirtualBackgroundCompositor {
 
     // Draw mirrored/zoomed camera frame with active color filter
     pCtx.save();
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'high';
     pCtx.filter = cameraCssFilter;
     pCtx.translate(width / 2, height / 2);
     pCtx.scale(mirrored ? -cameraZoom : cameraZoom, cameraZoom);
@@ -169,7 +171,11 @@ export class VirtualBackgroundCompositor {
     pCtx.restore();
 
     // 4. Composite cut-out person seamlessly over virtual background
+    targetCtx.save();
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.imageSmoothingQuality = 'high';
     targetCtx.drawImage(pCanvas, 0, 0, width, height);
+    targetCtx.restore();
     return true;
   }
 

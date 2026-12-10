@@ -5,26 +5,46 @@ export interface RecordingResult {
   durationSec: number;
 }
 
-export function getBestSupportedRecorderMimeType(preferMp4 = false, hasAudio = true): string {
+export function getBestSupportedRecorderMimeType(preferMp4 = true, hasAudio = true): string {
   const candidates = preferMp4
     ? hasAudio
       ? [
+          'video/mp4;codecs=avc1.640028,mp4a.40.2',
           'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
           'video/mp4',
+          'video/webm;codecs=h264,opus',
           'video/webm;codecs=vp9,opus',
           'video/webm;codecs=vp8,opus',
           'video/webm',
         ]
-      : ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+      : [
+          'video/mp4;codecs=avc1.640028',
+          'video/mp4;codecs=avc1.42E01E',
+          'video/mp4',
+          'video/webm;codecs=h264',
+          'video/webm;codecs=vp9',
+          'video/webm;codecs=vp8',
+          'video/webm',
+        ]
     : hasAudio
       ? [
           'video/webm;codecs=vp9,opus',
-          'video/webm;codecs=vp8,opus',
           'video/webm;codecs=h264,opus',
+          'video/mp4;codecs=avc1.640028,mp4a.40.2',
+          'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+          'video/webm;codecs=vp8,opus',
           'video/webm',
           'video/mp4',
         ]
-      : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      : [
+          'video/webm;codecs=vp9',
+          'video/webm;codecs=h264',
+          'video/mp4;codecs=avc1.640028',
+          'video/mp4;codecs=avc1.42E01E',
+          'video/webm;codecs=vp8',
+          'video/webm',
+          'video/mp4',
+        ];
 
   for (const mime of candidates) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
@@ -61,7 +81,8 @@ export class CompositedVideoRecorder {
     canvas: HTMLCanvasElement,
     audioStream: MediaStream | null,
     fps = 30,
-    videoBitsPerSecond = 8_000_000
+    videoBitsPerSecond = 14_000_000,
+    preferMp4 = true
   ) {
     if (this.recorder && this.recorder.state !== 'inactive') {
       try {
@@ -86,11 +107,12 @@ export class CompositedVideoRecorder {
     }
 
     this.combinedStream = new MediaStream(tracks);
-    this.mimeType = getBestSupportedRecorderMimeType(false, hasAudio);
+    this.mimeType = getBestSupportedRecorderMimeType(preferMp4, hasAudio);
+    const pixelFloorBps = Math.round(canvas.width * canvas.height * fps * 0.22);
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond,
+      videoBitsPerSecond: Math.max(videoBitsPerSecond, pixelFloorBps),
     };
-    if (hasAudio) options.audioBitsPerSecond = 128_000;
+    if (hasAudio) options.audioBitsPerSecond = 192_000;
     if (this.mimeType) options.mimeType = this.mimeType;
 
     try {

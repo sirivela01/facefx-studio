@@ -584,9 +584,29 @@ export interface StudioSettings {
   hardwareAcceleration: boolean;
 }
 
+export interface CameraEnhanceConfig {
+  enabled: boolean;
+  autoBacklight: boolean;
+  blackLevelRestore: number; // 0 to 100 (optical black-pedestal & grey-haze removal)
+  highlightRecovery: number; // 0 to 100 (curtain/window flare compression)
+  strandClarity: number; // 0 to 100 (luminance micro-contrast for crisp hair/eyes)
+  skinBalance: number; // 0 to 100 (natural tone preservation)
+  exposureBias: number; // -2.0 to 2.0 EV (hardware exposureCompensation when supported)
+}
+
+export const DEFAULT_CAMERA_ENHANCE_CONFIG: CameraEnhanceConfig = {
+  enabled: true,
+  autoBacklight: true,
+  blackLevelRestore: 42,
+  highlightRecovery: 52,
+  strandClarity: 44,
+  skinBalance: 35,
+  exposureBias: 0,
+};
+
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   theme: 'obsidian',
-  defaultResolution: '720p',
+  defaultResolution: '1080p',
   defaultFps: 30,
   preferredCameraId: '',
   preferredMicId: '',
@@ -1025,6 +1045,7 @@ export interface StudioProject {
   maskCustomization: MaskCustomization;
   backgroundConfig?: VirtualBackgroundConfig;
   microphoneConfig?: MicrophoneConfig;
+  cameraEnhance?: CameraEnhanceConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;

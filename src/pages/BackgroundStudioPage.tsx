@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
 import {
+  DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
   VirtualBackgroundConfig,
@@ -29,6 +30,7 @@ import {
   captureCanvasPhoto,
 } from '@/camera/cameraManager';
 import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
+import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
@@ -57,6 +59,7 @@ export const BackgroundStudioPage: React.FC = () => {
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
+  const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
   const rafRef = useRef<number>(0);
@@ -101,6 +104,7 @@ export const BackgroundStudioPage: React.FC = () => {
       stopMediaStream(streamRef.current);
       streamRef.current = null;
       frameStabilizerRef.current.reset();
+      cameraEnhancerRef.current.dispose();
       threeStageRef.current?.dispose();
     };
   }, []);
@@ -157,14 +161,18 @@ export const BackgroundStudioPage: React.FC = () => {
             const w = isRecording && canvas.width > 0 ? canvas.width : rawW;
             const h = isRecording && canvas.height > 0 ? canvas.height : rawH;
 
-            const stabilizedVideo = frameStabilizerRef.current.captureVideoFrame(video, w, h);
+            const rawCaptured = frameStabilizerRef.current.captureVideoFrame(video, w, h);
+            const curProj = projectRef.current;
+            const curEnhance = curProj.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
+            const stabilizedVideo = rawCaptured
+              ? cameraEnhancerRef.current.enhanceFrame(rawCaptured, w, h, curEnhance, now)
+              : null;
             const surface = stabilizedVideo
               ? frameStabilizerRef.current.getCompositeSurface(w, h)
               : null;
 
             if (stabilizedVideo && surface) {
               const { ctx } = surface;
-              const curProj = projectRef.current;
               const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
               const isMirrored = mirroredRef.current;
               const timeSec = now / 1000;
@@ -264,8 +272,8 @@ export const BackgroundStudioPage: React.FC = () => {
     try {
       const stream = await startCameraStream({
         facingMode: overrideFacing ?? facingMode,
-        width: 1280,
-        height: 720,
+        width: 1920,
+        height: 1080,
         fps: 30,
         withAudio: true,
       });
@@ -340,7 +348,7 @@ export const BackgroundStudioPage: React.FC = () => {
     setLastRecordedClipId(null);
     setSavedToProject(false);
     try {
-      recorderRef.current.start(canvasRef.current, streamRef.current, 30, 10_000_000);
+      recorderRef.current.start(canvasRef.current, streamRef.current, 30, 15_000_000, true);
       setRecState('recording');
       setRecElapsed(0);
       showToast('Recording started with AI Virtual Background');

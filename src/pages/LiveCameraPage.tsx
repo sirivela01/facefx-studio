@@ -31,7 +31,9 @@ import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
 import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
 import {
   AspectRatio,
+  CameraEnhanceConfig,
   ColorAdjustments,
+  DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_COVER_DESIGN_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
@@ -55,13 +57,17 @@ import {
 import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
 import {
   applyHardwareZoomIfSupported,
+  CameraTrackDiagnostics,
   captureCanvasPhoto,
   enumerateMediaDevices,
+  getCameraTrackDiagnostics,
   MediaDeviceLists,
+  optimizeCameraVideoTrack,
   startCameraStream,
   stopMediaStream,
 } from '@/camera/cameraManager';
 import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
+import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
 import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
@@ -94,10 +100,10 @@ const REC_ASPECT_RATIOS: { id: AspectRatio; label: string }[] = [
 ];
 
 const REC_BITRATE_MAP: Record<'480p' | '720p' | '1080p' | '4k', number> = {
-  '480p': 4_500_000,
-  '720p': 8_000_000,
-  '1080p': 10_000_000,
-  '4k': 16_000_000,
+  '480p': 5_000_000,
+  '720p': 10_000_000,
+  '1080p': 15_000_000,
+  '4k': 26_000_000,
 };
 
 interface LiveCameraPageProps {
@@ -126,6 +132,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
+  const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
   const segInitTriggeredRef = useRef(false);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
@@ -150,6 +157,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraStreamState, setCameraStreamState] = useState<'inactive' | 'starting' | 'active' | 'interrupted'>('inactive');
   const [streamResolution, setStreamResolution] = useState<{ width: number; height: number } | null>(null);
+  const [cameraDiag, setCameraDiag] = useState<CameraTrackDiagnostics | null>(null);
   const [trackerStatus, setTrackerStatus] = useState<string>('Idle');
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -250,6 +258,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       stopMediaStream(streamRef.current);
       streamRef.current = null;
       frameStabilizerRef.current.reset();
+      cameraEnhancerRef.current.dispose();
       threeStageRef.current?.dispose();
       micAudioEngineRef.current.dispose();
     };
@@ -342,7 +351,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             }
 
             // Capture cover-cropped frame matching output aspect (16:9, 9:16, 1:1, 4:5)
-            const stabilizedVideo = frameStabilizerRef.current.captureVideoFrame(video, w, h);
+            const rawCaptured = frameStabilizerRef.current.captureVideoFrame(video, w, h);
+            const curEnhance = curProj.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
+            const stabilizedVideo = rawCaptured
+              ? cameraEnhancerRef.current.enhanceFrame(rawCaptured, w, h, curEnhance, now)
+              : null;
             const surface = stabilizedVideo
               ? frameStabilizerRef.current.getCompositeSurface(w, h)
               : null;
@@ -410,6 +423,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
               if (!renderedBg) {
                 ctx.save();
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
                 ctx.filter = cssFilter;
                 ctx.translate(w / 2, h / 2);
                 ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
@@ -518,15 +533,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     rafRef.current = requestAnimationFrame(tick);
   }, []);
 
-  const handleStartCamera = async (overrideFacing?: 'user' | 'environment', overrideDeviceId?: string) => {
+  const handleStartCamera = async (
+    overrideFacing?: 'user' | 'environment',
+    overrideDeviceId?: string,
+    overrideResolution?: '480p' | '720p' | '1080p' | '4k'
+  ) => {
     if (cameraStartingRef.current) return;
     cameraStartingRef.current = true;
     setCameraError(null);
     setCameraLoading(true);
     setCameraStreamState('starting');
     try {
-      const res = RESOLUTION_MAP[recResolution];
+      const res = RESOLUTION_MAP[overrideResolution ?? recResolution];
       const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+      const curEnhance = projectRef.current.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
       const stream = await startCameraStream({
         facingMode: overrideFacing ?? facingMode,
         deviceId: overrideDeviceId ?? (selectedCameraId || undefined),
@@ -534,6 +554,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         width: res.width,
         height: res.height,
         fps: recFps,
+        exposureBias: curEnhance.exposureBias,
         withAudio: true,
         noiseSuppression: curMicCfg.noiseSuppression,
         echoCancellation: curMicCfg.echoCancellation,
@@ -582,6 +603,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
       const devList = await enumerateMediaDevices();
       setDevices(devList);
+      setCameraDiag(getCameraTrackDiagnostics(stream));
       micAudioEngineRef.current.attachInputStream(stream, false);
       micAudioEngineRef.current.setVolumeAndMute(curMicCfg.volume, curMicCfg.audioMuted);
       setMicTesting(false);
@@ -628,11 +650,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       img.onerror = () => reject(new Error('Failed to load test face photo'));
     });
 
+    const resDims = RESOLUTION_MAP[recResolutionRef.current];
     const mockCanvas = document.createElement('canvas');
-    mockCanvas.width = 1280;
-    mockCanvas.height = 720;
+    mockCanvas.width = resDims.width;
+    mockCanvas.height = resDims.height;
     const mCtx = mockCanvas.getContext('2d');
     if (!mCtx) return;
+    mCtx.imageSmoothingEnabled = true;
+    mCtx.imageSmoothingQuality = 'high';
 
     const drawMockFrame = () => {
       const { rollDeg, scale, shiftX, shiftY } = debugPoseRef.current;
@@ -704,7 +729,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setSavedToProject(false);
     try {
       const processedAudioStream = micAudioEngineRef.current.getRecordingAudioStream(streamRef.current);
-      recorderRef.current.start(canvas, processedAudioStream, recFps, REC_BITRATE_MAP[recResolution]);
+      recorderRef.current.start(canvas, processedAudioStream, recFps, REC_BITRATE_MAP[recResolution], true);
       setRecState('recording');
       setRecElapsed(0);
       showToast('Recording started with applied mask, mic & effects');
@@ -1065,6 +1090,24 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              onClick={() =>
+                updateProject((p) => {
+                  const cur = p.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
+                  return { ...p, cameraEnhance: { ...cur, enabled: !cur.enabled } };
+                })
+              }
+              title="Toggle Pro HD Hair Clarity & Backlight Exposure Optimization"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                (project.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG).enabled
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span className="hidden sm:inline">Pro HD Hair &amp; Light</span>
+            </button>
+
+            <button
               onClick={() => setShowEffects((e) => !e)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showEffects || project.activeFilterId
@@ -1174,7 +1217,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             <select
               value={recResolution}
               disabled={recState !== 'idle'}
-              onChange={(e) => setRecResolution(e.target.value as '480p' | '720p' | '1080p' | '4k')}
+              onChange={(e) => {
+                const nextRes = e.target.value as '480p' | '720p' | '1080p' | '4k';
+                setRecResolution(nextRes);
+                if (cameraActive && !debugMockObjectUrlRef.current) {
+                  void handleStartCamera(facingMode, selectedCameraId || undefined, nextRes);
+                }
+              }}
               className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none disabled:opacity-50"
             >
               <option value="480p" className="bg-zinc-900">480p</option>
@@ -1392,6 +1441,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                     {streamResolution && (
                       <span className="text-zinc-400 font-mono text-[11px]">
                         • {streamResolution.width}×{streamResolution.height}
+                        {cameraDiag && cameraDiag.width > 0 ? ` (Cam ${cameraDiag.width}×${cameraDiag.height}${cameraDiag.focusMode === 'continuous' ? ' · AF' : ''})` : ''}
                       </span>
                     )}
                   </div>
@@ -1845,6 +1895,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                     ...p,
                     activeFilterId: null,
                     colorAdjustments: { ...DEFAULT_COLOR_ADJUSTMENTS },
+                    cameraEnhance: { ...DEFAULT_CAMERA_ENHANCE_CONFIG },
                   }))
                 }
                 className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
@@ -1857,6 +1908,96 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               >
                 Hide Panel
               </button>
+            </div>
+          </div>
+
+          {/* Pro HD Camera Lighting, Natural Black Hair & Sharpness Controls */}
+          <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/25 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Pro HD Camera Quality &amp; Natural Black Hair Preservation
+              </span>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-200">
+                  <input
+                    type="checkbox"
+                    checked={(project.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG).autoBacklight}
+                    onChange={(e) =>
+                      updateProject((p) => ({
+                        ...p,
+                        cameraEnhance: {
+                          ...(p.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG),
+                          autoBacklight: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  Auto Backlight Curtain Guard
+                </label>
+                <button
+                  onClick={() =>
+                    updateProject((p) => {
+                      const cur = p.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
+                      return { ...p, cameraEnhance: { ...cur, enabled: !cur.enabled } };
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                    (project.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG).enabled
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
+                      : 'bg-white/5 border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {(project.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG).enabled ? 'Enabled' : 'Disabled'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              {(
+                [
+                  ['blackLevelRestore', 'Black Hair & Shadow Depth', 0, 100, 1],
+                  ['highlightRecovery', 'Bright Curtain Control', 0, 100, 1],
+                  ['strandClarity', 'Hair Strand Sharpness', 0, 100, 1],
+                  ['skinBalance', 'Natural Skin Balance', 0, 100, 1],
+                  ['exposureBias', 'Camera EV Compensation', -1.5, 1.5, 0.1],
+                ] as [keyof Omit<CameraEnhanceConfig, 'enabled' | 'autoBacklight'>, string, number, number, number][]
+              ).map(([k, label, min, max, step]) => {
+                const curCfg = project.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
+                return (
+                  <label key={k} className="space-y-1 bg-black/30 p-2 rounded-lg border border-white/10">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-zinc-300 truncate">{label}</span>
+                      <span className="font-mono text-emerald-300">
+                        {k === 'exposureBias' ? `${curCfg[k] > 0 ? '+' : ''}${curCfg[k].toFixed(1)}` : curCfg[k]}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={curCfg[k]}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        updateProject((p) => ({
+                          ...p,
+                          cameraEnhance: {
+                            ...(p.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG),
+                            [k]: val,
+                          },
+                        }));
+                        if (k === 'exposureBias' && streamRef.current) {
+                          void optimizeCameraVideoTrack(streamRef.current, { exposureBias: val }).then((diag) => {
+                            if (diag) setCameraDiag(diag);
+                          });
+                        }
+                      }}
+                      className="w-full h-1"
+                    />
+                  </label>
+                );
+              })}
             </div>
           </div>
 

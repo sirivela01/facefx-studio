@@ -33,10 +33,14 @@ export class CanvasFrameStabilizer {
     h: number
   ): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } {
     const c = canvas ?? document.createElement('canvas');
-    const context = ctx ?? c.getContext('2d');
+    const context = ctx ?? c.getContext('2d', { alpha: false });
     if (c.width !== w || c.height !== h) {
       c.width = w;
       c.height = h;
+    }
+    if (context) {
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
     }
     return { canvas: c, ctx: context };
   }
@@ -179,6 +183,8 @@ export class CanvasFrameStabilizer {
     if (displayCanvas.height === 0) displayCanvas.height = ch;
     const dCtx = displayCanvas.getContext('2d');
     if (!dCtx) return;
+    dCtx.imageSmoothingEnabled = true;
+    dCtx.imageSmoothingQuality = 'high';
     dCtx.drawImage(this.compositeCanvas, 0, 0, dstW, dstH);
   }
 

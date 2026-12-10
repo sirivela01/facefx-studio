@@ -221,7 +221,7 @@ export class SelfieSegmentationService {
       srcH = source.height;
     }
 
-    const maxSide = 320;
+    const maxSide = 448;
     const scale = maxSide / Math.max(srcW, srcH);
     const detW = Math.max(2, Math.round(srcW * scale));
     const detH = Math.max(2, Math.round(srcH * scale));
@@ -436,14 +436,25 @@ export class SelfieSegmentationService {
         }
       }
 
-      // Step 2.5: Strict Background Rejection Gate + Morphological Cleanup + Island Removal
+      // Step 2.5: Luminance-Aware Background Rejection Gate + Morphological Cleanup + Island Removal
+      // Preserves wispy dark hair fringes while strictly stripping bright wall/curtain bleed
       const featherNorm = Math.max(0, Math.min(1, edgeFeather / 100));
-      const lowEdge = 0.50 + (1 - featherNorm) * 0.14;
-      const highEdge = Math.min(0.92, lowEdge + 0.14 + featherNorm * 0.14);
-      const fgGate = Math.max(0.46, lowEdge - 0.04);
+      const lowEdge = 0.42 + (1 - featherNorm) * 0.14;
+      const highEdge = Math.min(0.92, lowEdge + 0.16 + featherNorm * 0.14);
+      const fgGate = Math.max(0.38, lowEdge - 0.04);
 
       for (let i = 0; i < total; i++) {
-        if (work[i] < 0.36) work[i] = 0;
+        const conf = work[i];
+        if (conf < 0.24) {
+          work[i] = 0;
+        } else if (conf < 0.38 && rgbData) {
+          const i4 = i * 4;
+          const yPx = 0.2126 * rgbData[i4] + 0.7152 * rgbData[i4 + 1] + 0.0722 * rgbData[i4 + 2];
+          // Bright pixels in weak confidence band belong to curtains/walls; keep dark hair strands intact
+          if (yPx > 102) work[i] = 0;
+        } else if (conf < 0.36) {
+          work[i] = 0;
+        }
       }
 
       const morphBuf = this.morphBuf;
@@ -630,21 +641,36 @@ export class SelfieSegmentationService {
         }
       }
 
-      // Gentle 1px boundary halo trim to strip wall color fringes around shoulders/hair
+      // Luminance-aware boundary defringe: strip bright curtain/wall halos without eroding dark black hair strands
       morphBuf.set(work);
       for (let y = 1; y < mh - 1; y++) {
         const row = y * mw;
         for (let x = 1; x < mw - 1; x++) {
           const cIdx = row + x;
           const v = morphBuf[cIdx];
-          if (v > 0 && v < 0.84) {
+          if (v > 0 && v < 0.86) {
             if (
               morphBuf[cIdx - 1] === 0 ||
               morphBuf[cIdx + 1] === 0 ||
               morphBuf[cIdx - mw] === 0 ||
               morphBuf[cIdx + mw] === 0
             ) {
-              work[cIdx] = v * 0.78;
+              if (rgbData) {
+                const i4 = cIdx * 4;
+                const pxLuma =
+                  0.2126 * rgbData[i4] + 0.7152 * rgbData[i4 + 1] + 0.0722 * rgbData[i4 + 2];
+                if (pxLuma > 138) {
+                  // Bright wall/curtain bleed around silhouette -> crisp trim
+                  work[cIdx] = v * 0.66;
+                } else if (pxLuma < 88) {
+                  // Natural dark hair strand edge -> retain strand opacity
+                  work[cIdx] = Math.min(1.0, v * 1.05);
+                } else {
+                  work[cIdx] = v * 0.88;
+                }
+              } else {
+                work[cIdx] = v * 0.84;
+              }
             }
           }
         }
