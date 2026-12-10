@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
+  CheckCircle2,
   Crosshair,
   Download,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   Film,
   FlipHorizontal2,
   Image as ImageIcon,
+  Loader2,
   Maximize2,
   Mic,
   MicOff,
@@ -16,13 +18,17 @@ import {
   Palette,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Sliders,
   Sparkles,
   Square,
   SwitchCamera,
   Trash2,
+  Upload,
   Video,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -38,6 +44,7 @@ import {
   DEFAULT_COVER_DESIGN_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
+  VideoClip,
 } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
@@ -73,6 +80,7 @@ import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expres
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { drawTrackingDebugOverlay } from '@/rendering/trackingDebugOverlay';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
+import { exportEditedVideo } from '@/export/videoExporter';
 import {
   FILTER_PRESETS,
   buildFilterCssString,
@@ -146,12 +154,41 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null);
   const debugMockRafRef = useRef<number>(0);
   const debugMockObjectUrlRef = useRef<string | null>(null);
+  const uploadVideoInputRef = useRef<HTMLInputElement>(null);
+  const uploadedObjectUrlRef = useRef<string | null>(null);
+  const uploadExportAbortRef = useRef<AbortController | null>(null);
+  const lastTrackedVideoTimeRef = useRef<number>(-1);
   const debugPoseRef = useRef<{ rollDeg: number; scale: number; shiftX: number; shiftY: number }>({
     rollDeg: 0,
     scale: 1,
     shiftX: 0,
     shiftY: 0,
   });
+
+  const [inputMode, setInputMode] = useState<'idle' | 'camera' | 'upload'>('idle');
+  const [uploadedVideo, setUploadedVideo] = useState<{
+    file: File;
+    name: string;
+    sizeText: string;
+    width: number;
+    height: number;
+    duration: number;
+    objectUrl: string;
+  } | null>(null);
+  const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadPlaying, setUploadPlaying] = useState(false);
+  const [uploadCurrentTime, setUploadCurrentTime] = useState(0);
+  const [uploadDuration, setUploadDuration] = useState(0);
+  const [uploadVolume, setUploadVolume] = useState(1);
+  const [uploadMuted, setUploadMuted] = useState(false);
+  const [preserveUploadAspect, setPreserveUploadAspect] = useState(true);
+  const [uploadExportState, setUploadExportState] = useState<{
+    active: boolean;
+    progress: number;
+    stage: string;
+    error: string | null;
+  }>({ active: false, progress: 0, stage: '', error: null });
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
@@ -213,6 +250,48 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   showTrackingDebugRef.current = showTrackingDebug;
   const showMicStudioRef = useRef(showMicStudio);
   showMicStudioRef.current = showMicStudio;
+  const inputModeRef = useRef(inputMode);
+  inputModeRef.current = inputMode;
+  const uploadedVideoRef = useRef(uploadedVideo);
+  uploadedVideoRef.current = uploadedVideo;
+  const preserveUploadAspectRef = useRef(preserveUploadAspect);
+  preserveUploadAspectRef.current = preserveUploadAspect;
+
+  const cleanupUploadedVideo = useCallback((resetMode = true) => {
+    uploadExportAbortRef.current?.abort();
+    uploadExportAbortRef.current = null;
+    if (videoRef.current && inputModeRef.current === 'upload') {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
+    }
+    if (uploadedObjectUrlRef.current) {
+      URL.revokeObjectURL(uploadedObjectUrlRef.current);
+      uploadedObjectUrlRef.current = null;
+    }
+    setUploadedVideo(null);
+    setUploadPlaying(false);
+    setUploadCurrentTime(0);
+    setUploadDuration(0);
+    setUploadError(null);
+    setUploadLoading(false);
+    setUploadExportState({ active: false, progress: 0, stage: '', error: null });
+    lastTrackedVideoTimeRef.current = -1;
+    if (resetMode && inputModeRef.current === 'upload') {
+      loopTokenRef.current += 1;
+      cancelAnimationFrame(rafRef.current);
+      frameStabilizerRef.current.reset();
+      selfieSegmentationService.resetSmoothing();
+      setInputMode('idle');
+      setStreamResolution(null);
+      setTrackerStatus('Idle');
+      setTelemetry({
+        faces: 0,
+        faceState: null,
+        mouthCalib: faceLandmarkerService.getCalibrationStatus(),
+      });
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
     loopTokenRef.current += 1;
@@ -230,10 +309,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setMicTesting(false);
     setMicMonitoring(false);
     setMicLevel(0);
-    if (videoRef.current) videoRef.current.srcObject = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     frameStabilizerRef.current.reset();
     setCameraActive(false);
     setCameraStreamState('inactive');
+    if (inputModeRef.current === 'camera') {
+      setInputMode('idle');
+    }
     setStreamResolution(null);
     setTrackerStatus('Stopped');
     setTelemetry({
@@ -252,6 +336,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       if (debugMockObjectUrlRef.current) {
         URL.revokeObjectURL(debugMockObjectUrlRef.current);
         debugMockObjectUrlRef.current = null;
+      }
+      uploadExportAbortRef.current?.abort();
+      if (uploadedObjectUrlRef.current) {
+        URL.revokeObjectURL(uploadedObjectUrlRef.current);
+        uploadedObjectUrlRef.current = null;
       }
       cleanupTrackListenersRef.current?.();
       cleanupTrackListenersRef.current = null;
@@ -307,6 +396,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     cancelAnimationFrame(rafRef.current);
     let lastTelemetryPush = 0;
     let lastDetectMs = 0;
+    let lastProcessedVideoTime = -1;
     let cachedFaces: SmoothedExpressionState[] = [];
     let cachedSegMask: SegmentationMaskFrame | null = null;
     let lastRawCount = 0;
@@ -325,11 +415,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         const video = videoRef.current;
         const canvas = canvasRef.current;
         const stage = threeStageRef.current;
-        const streamLive = isStreamVideoLive(streamRef.current);
+        const isUploadMode = inputModeRef.current === 'upload';
+        const sourceReady = isUploadMode
+          ? Boolean(video && (video.currentSrc || video.src) && video.readyState >= 2)
+          : isStreamVideoLive(streamRef.current);
 
-        if (video && canvas && stage && streamLive) {
-          // Recover silently if browser paused live stream video element
-          if (video.paused && !video.ended && now - resumeAttemptAt > 500) {
+        if (video && canvas && stage && sourceReady) {
+          // Recover silently ONLY if browser paused live camera stream (never force-play user-paused uploaded video)
+          if (!isUploadMode && video.paused && !video.ended && now - resumeAttemptAt > 500) {
             resumeAttemptAt = now;
             void video.play().catch(() => {});
           }
@@ -338,7 +431,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           const rawH = video.videoHeight;
           if (rawW > 0 && rawH > 0) {
             const curProj = projectRef.current;
-            const targetDims = getCanvasDimensionsForAspect(curProj.aspectRatio, recResolutionRef.current);
+            let targetDims = getCanvasDimensionsForAspect(curProj.aspectRatio, recResolutionRef.current);
+            if (isUploadMode && preserveUploadAspectRef.current) {
+              const targetShort = RESOLUTION_MAP[recResolutionRef.current].height;
+              const minSide = Math.min(rawW, rawH);
+              const scale = Math.min(2.0, targetShort / Math.max(1, minSide));
+              targetDims = {
+                width: Math.max(2, Math.round((rawW * scale) / 2) * 2),
+                height: Math.max(2, Math.round((rawH * scale) / 2) * 2),
+              };
+            }
             // Lock canvas resolution during recording so captureStream never resets frames
             const isRecording = recStateRef.current !== 'idle';
             const w = isRecording && canvas.width > 0 ? canvas.width : targetDims.width;
@@ -350,7 +452,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               setStreamResolution({ width: w, height: h });
             }
 
-            // Capture cover-cropped frame matching output aspect (16:9, 9:16, 1:1, 4:5)
+            // Capture cover-cropped frame matching output aspect (16:9, 9:16, 1:1, 4:5, or original video aspect)
             const rawCaptured = frameStabilizerRef.current.captureVideoFrame(video, w, h);
             const curEnhance = curProj.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG;
             const stabilizedVideo = rawCaptured
@@ -365,7 +467,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const curBg = curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
               const isMirrored = mirroredRef.current;
               const curZoom = zoomRef.current;
-              const timeSec = now / 1000;
+              const timeSec = isUploadMode ? video.currentTime || now / 1000 : now / 1000;
 
               // Lazy-load MediaPipe Selfie Segmentation the moment virtual background is enabled
               if (curBg.enabled && curBg.mode !== 'none' && !segInitTriggeredRef.current) {
@@ -376,8 +478,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               // 1. Synchronized AI Pipeline: detect face first so segmentation anchors onto real person
               const needSeg = curBg.enabled && curBg.mode !== 'none';
               const needFace = Boolean(curProj.activeMaskId) || needSeg;
-              if (needFace && now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45)) {
+              const videoTimeChanged =
+                isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
+              if (
+                needFace &&
+                (videoTimeChanged || now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45))
+              ) {
                 lastDetectMs = now;
+                if (isUploadMode) {
+                  lastProcessedVideoTime = video.currentTime || 0;
+                }
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now, {
                   mouthThreshold: curProj.maskCustomization.mouthThreshold,
                 });
@@ -539,6 +649,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     overrideResolution?: '480p' | '720p' | '1080p' | '4k'
   ) => {
     if (cameraStartingRef.current) return;
+    // Switch cleanly from Mode B (Uploaded Video) -> Mode A (Live Camera)
+    if (inputModeRef.current === 'upload') {
+      cleanupUploadedVideo(true);
+    }
+    setUploadError(null);
     cameraStartingRef.current = true;
     setCameraError(null);
     setCameraLoading(true);
@@ -597,7 +712,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
       frameStabilizerRef.current.reset();
       if (videoRef.current) {
+        videoRef.current.removeAttribute('src');
         videoRef.current.srcObject = stream;
+        videoRef.current.muted = true;
         await videoRef.current.play();
       }
 
@@ -607,6 +724,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       micAudioEngineRef.current.attachInputStream(stream, false);
       micAudioEngineRef.current.setVolumeAndMute(curMicCfg.volume, curMicCfg.audioMuted);
       setMicTesting(false);
+      setInputMode('camera');
+      setMirrored((overrideFacing ?? facingMode) === 'user' ? settings.mirrorCameraDefault : false);
       setCameraActive(true);
       setCameraStreamState(isStreamVideoLive(stream) ? 'active' : 'interrupted');
       smootherRef.current.reset();
@@ -690,6 +809,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       videoRef.current.srcObject = mockStream;
       await videoRef.current.play();
     }
+    setInputMode('camera');
     setCameraActive(true);
     setCameraStreamState('active');
     smootherRef.current.reset();
@@ -697,6 +817,367 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setTrackerStatus('Initializing AI Face Tracking...');
     await faceLandmarkerService.init((msg) => setTrackerStatus(msg));
     setTrackerStatus('Tracking Active');
+  };
+
+  const handleTriggerUploadVideo = () => {
+    setUploadError(null);
+    uploadVideoInputRef.current?.click();
+  };
+
+  const handleUploadVideoSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadError(null);
+
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const allowedExts = new Set(['mp4', 'mov', 'webm', 'm4v']);
+    const mime = (file.type || '').toLowerCase();
+    const allowedMime =
+      mime === 'video/mp4' ||
+      mime === 'video/quicktime' ||
+      mime === 'video/webm' ||
+      mime === 'video/x-m4v' ||
+      (mime === '' && allowedExts.has(ext));
+
+    if (!allowedMime && !allowedExts.has(ext)) {
+      const msg = 'Unsupported format. Please select an MP4, MOV, or WebM video file.';
+      setUploadError(msg);
+      showToast(msg);
+      return;
+    }
+
+    setUploadLoading(true);
+    setCameraError(null);
+
+    // Switch cleanly from Mode A (Live Camera / Recording / Debug) -> Mode B (Uploaded Video)
+    if (recState !== 'idle') {
+      recorderRef.current.cancel();
+      setRecState('idle');
+      setRecElapsed(0);
+    }
+    stopCamera();
+    cleanupUploadedVideo(false);
+
+    const nextUrl = URL.createObjectURL(file);
+    uploadedObjectUrlRef.current = nextUrl;
+
+    try {
+      const videoEl = videoRef.current;
+      if (!videoEl) throw new Error('Video surface is not ready.');
+
+      videoEl.srcObject = null;
+      videoEl.src = nextUrl;
+      videoEl.loop = false;
+      videoEl.playsInline = true;
+      videoEl.preload = 'auto';
+      videoEl.volume = uploadVolume;
+      videoEl.muted = uploadMuted;
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const done = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          videoEl.removeEventListener('loadeddata', onLoaded);
+          videoEl.removeEventListener('error', onErr);
+          if (err) reject(err);
+          else resolve();
+        };
+        const onLoaded = () => done();
+        const onErr = () =>
+          done(
+            new Error(
+              'Unable to decode this video file. Ensure it is a valid H.264/MP4, MOV, or WebM clip.'
+            )
+          );
+        const timer = setTimeout(() => done(), 12000);
+        if (videoEl.readyState >= 2) {
+          done();
+          return;
+        }
+        videoEl.addEventListener('loadeddata', onLoaded);
+        videoEl.addEventListener('error', onErr);
+        videoEl.load();
+      });
+
+      const vw = videoEl.videoWidth || 1280;
+      const vh = videoEl.videoHeight || 720;
+      const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
+      if (vw === 0 || vh === 0) {
+        throw new Error('Could not read video dimensions from the selected file.');
+      }
+
+      const aspect = vw / vh;
+      const closestAspect: AspectRatio =
+        aspect < 0.68 ? '9:16' : aspect < 0.9 ? '4:5' : aspect < 1.25 ? '1:1' : '16:9';
+      updateProject((p) => ({ ...p, aspectRatio: closestAspect }));
+
+      const sizeMb = file.size >= 1024 * 1024
+        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+
+      setUploadedVideo({
+        file,
+        name: file.name,
+        sizeText: sizeMb,
+        width: vw,
+        height: vh,
+        duration: dur,
+        objectUrl: nextUrl,
+      });
+      setPreserveUploadAspect(true);
+      setUploadDuration(dur);
+      setUploadCurrentTime(0);
+      setMirrored(false);
+      setCameraDiag(null);
+      setLastRecording(null);
+      setLastRecordedClipId(null);
+      setSavedToProject(false);
+      frameStabilizerRef.current.reset();
+      smootherRef.current.reset();
+      selfieSegmentationService.resetSmoothing();
+      lastTrackedVideoTimeRef.current = 0;
+
+      setInputMode('upload');
+      startRenderLoop();
+
+      // Initialize Face Landmarker immediately so uploaded video gets crisp real-time masks
+      setTrackerStatus('Initializing AI Face Tracking...');
+      await faceLandmarkerService.init((msg) => setTrackerStatus(msg));
+      setTrackerStatus('Tracking Active');
+
+      try {
+        await videoEl.play();
+        setUploadPlaying(true);
+      } catch {
+        // Fallback to muted autoplay if browser blocks unmuted playback on large file load
+        videoEl.muted = true;
+        setUploadMuted(true);
+        await videoEl.play().catch(() => {});
+        setUploadPlaying(!videoEl.paused);
+      }
+
+      showToast(`Loaded "${file.name}" (${vw}×${vh}) with AI Face Mask tracking!`);
+    } catch (err) {
+      if (uploadedObjectUrlRef.current === nextUrl) {
+        URL.revokeObjectURL(nextUrl);
+        uploadedObjectUrlRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.removeAttribute('src');
+        videoRef.current.load();
+      }
+      setInputMode('idle');
+      const msg = err instanceof Error ? err.message : 'Failed to load uploaded video.';
+      setUploadError(msg);
+      showToast(msg);
+    } finally {
+      setUploadLoading(false);
+    }
+  };
+
+  const handleToggleUploadPlayPause = async () => {
+    const v = videoRef.current;
+    if (!v || inputMode !== 'upload') return;
+    if (v.paused || v.ended) {
+      if (v.ended) {
+        v.currentTime = 0;
+        smootherRef.current.reset();
+      }
+      v.volume = uploadVolume;
+      v.muted = uploadMuted;
+      await v.play().catch(() => {});
+      setUploadPlaying(!v.paused);
+    } else {
+      v.pause();
+      setUploadPlaying(false);
+    }
+  };
+
+  const handleRestartUploadedVideo = async () => {
+    const v = videoRef.current;
+    if (!v || inputMode !== 'upload') return;
+    v.currentTime = 0;
+    lastTrackedVideoTimeRef.current = 0;
+    smootherRef.current.reset();
+    selfieSegmentationService.resetSmoothing();
+    setUploadCurrentTime(0);
+    await v.play().catch(() => {});
+    setUploadPlaying(!v.paused);
+  };
+
+  const handleSeekUploadedVideo = (nextSec: number) => {
+    const v = videoRef.current;
+    if (!v || inputMode !== 'upload') return;
+    const clamped = Math.max(0, Math.min(uploadDuration || v.duration || 0, nextSec));
+    if (Math.abs(clamped - lastTrackedVideoTimeRef.current) > 0.35) {
+      smootherRef.current.reset();
+    }
+    v.currentTime = clamped;
+    lastTrackedVideoTimeRef.current = clamped;
+    setUploadCurrentTime(clamped);
+  };
+
+  const handleUploadVolumeChange = (nextVol: number) => {
+    const clamped = Math.max(0, Math.min(1, nextVol));
+    setUploadVolume(clamped);
+    const nextMuted = clamped === 0;
+    setUploadMuted(nextMuted);
+    if (videoRef.current && inputMode === 'upload') {
+      videoRef.current.volume = clamped;
+      videoRef.current.muted = nextMuted;
+    }
+  };
+
+  const handleToggleUploadMute = () => {
+    const nextMuted = !uploadMuted;
+    setUploadMuted(nextMuted);
+    if (videoRef.current && inputMode === 'upload') {
+      videoRef.current.muted = nextMuted;
+    }
+  };
+
+  const handleSaveUploadedToEditor = async () => {
+    if (!uploadedVideo) return;
+    const clip = await addRecordedClip(
+      uploadedVideo.file,
+      uploadedVideo.duration || 5,
+      project.activeMaskId,
+      true
+    );
+    updateProject((p) => ({
+      ...p,
+      clips: p.clips.map((c) => (c.id === clip.id ? { ...c, flipH: mirrored } : c)),
+    }));
+  };
+
+  const handleExportUploadedVideo = async () => {
+    if (!uploadedVideo || uploadExportState.active) return;
+    const wasPlaying = videoRef.current && !videoRef.current.paused;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+      setUploadPlaying(false);
+    }
+
+    const abortCtrl = new AbortController();
+    uploadExportAbortRef.current = abortCtrl;
+    setUploadExportState({ active: true, progress: 2, stage: 'Preparing video export...', error: null });
+
+    try {
+      const curProj = projectRef.current;
+      const dur = Math.max(0.2, uploadedVideo.duration || videoRef.current?.duration || 3);
+
+      let outW: number | undefined;
+      let outH: number | undefined;
+      if (preserveUploadAspect) {
+        const targetShort = RESOLUTION_MAP[recResolution].height;
+        const minSide = Math.min(uploadedVideo.width, uploadedVideo.height);
+        const scale = Math.min(2.0, targetShort / Math.max(1, minSide));
+        outW = Math.max(2, Math.round((uploadedVideo.width * scale) / 2) * 2);
+        outH = Math.max(2, Math.round((uploadedVideo.height * scale) / 2) * 2);
+      }
+
+      const clip: VideoClip = {
+        id: `upload_export_${Date.now()}`,
+        name: uploadedVideo.name,
+        mediaKey: '',
+        objectUrl: uploadedVideo.objectUrl,
+        mimeType: uploadedVideo.file.type || 'video/mp4',
+        sourceDuration: dur,
+        trimStart: 0,
+        trimEnd: dur,
+        speed: 1,
+        reversed: false,
+        volume: uploadMuted ? 0 : uploadVolume,
+        muted: uploadMuted,
+        layer: 0,
+        flipH: mirrored,
+        rotate: 0,
+        crop: { x: 0, y: 0, width: 1, height: 1 },
+        transitionIn: 'none',
+        transitionDuration: 0,
+        opacity: 1,
+        appliedMaskId: curProj.activeMaskId,
+      };
+
+      const res = await exportEditedVideo({
+        settings: {
+          resolution: recResolution,
+          fps: recFps,
+          format: 'mp4',
+          quality: 'high',
+          includeMasks: true,
+          includeFilters: true,
+          includeFrames: true,
+          includeText: false,
+          includeStickers: false,
+          includeTransitions: false,
+          includeBackgroundMusic: false,
+          includeOriginalAudio: !uploadMuted,
+          includeCleanedAudio: false,
+          includeSubtitles: false,
+          includeCoverIntro: false,
+          filename: `facefx-${uploadedVideo.name.replace(/\.[^.]+$/, '')}`,
+        },
+        aspectRatio: curProj.aspectRatio,
+        customWidth: outW,
+        customHeight: outH,
+        clips: [clip],
+        audioTracks: [],
+        activeMaskId: curProj.activeMaskId,
+        maskCustomization: curProj.maskCustomization,
+        cameraEnhance: curProj.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG,
+        backgroundConfig: curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND,
+        microphoneConfig: curProj.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG,
+        mirrored,
+        zoom,
+        highPrecisionMaskTracking: true,
+        activeFilterId: curProj.activeFilterId,
+        colorAdjustments: curProj.colorAdjustments,
+        frameConfig: curProj.frameConfig,
+        visualEffects: curProj.visualEffects,
+        overlays: [],
+        noiseRemoval: curProj.noiseRemoval,
+        cleanedAudioUrl: null,
+        muteOriginalVideoAudio: uploadMuted,
+        onProgress: (percent, stage) => {
+          setUploadExportState({ active: true, progress: percent, stage, error: null });
+        },
+        abortSignal: abortCtrl.signal,
+      });
+
+      const recordedResult: RecordingResult = {
+        blob: res.blob,
+        objectUrl: res.objectUrl,
+        mimeType: res.mimeType,
+        durationSec: res.durationSec,
+      };
+      setLastRecording(recordedResult);
+      setUploadExportState({ active: false, progress: 100, stage: 'Export ready!', error: null });
+
+      try {
+        const saved = await addRecordedClip(
+          res.blob,
+          res.durationSec,
+          curProj.activeMaskId,
+          false
+        );
+        setLastRecordedClipId(saved.id);
+        setSavedToProject(true);
+      } catch {
+        // Preview & download still succeed even if IndexedDB quota is full
+      }
+      showToast(`Exported processed video (${res.width}×${res.height}) with mask & audio!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Export failed.';
+      setUploadExportState({ active: false, progress: 0, stage: '', error: msg });
+      showToast(msg);
+    } finally {
+      uploadExportAbortRef.current = null;
+      if (wasPlaying && videoRef.current && inputModeRef.current === 'upload') {
+        void videoRef.current.play().catch(() => {});
+      }
+    }
   };
 
   const handleSwitchFacing = async () => {
@@ -716,7 +1197,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   const handleCapturePhoto = () => {
     const canvas = canvasRef.current;
-    if (!canvas || !cameraActive) return;
+    if (!canvas || (!cameraActive && inputMode !== 'upload')) return;
     captureCanvasPhoto(canvas, `facefx-${project.activeMaskId || 'photo'}-${Date.now()}.png`);
     showToast('Photo captured and downloaded!');
   };
@@ -1004,10 +1485,28 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   const showFloatingPip =
     !isActiveView &&
-    (cameraActive || cameraLoading || (hasActivatedCameraTab && currentNav !== 'backgrounds'));
+    (cameraActive ||
+      cameraLoading ||
+      inputMode === 'upload' ||
+      (hasActivatedCameraTab && currentNav !== 'backgrounds'));
+  const previewActive = cameraActive || (inputMode === 'upload' && Boolean(uploadedVideo));
 
   return (
     <div className={isActiveView ? 'max-w-7xl mx-auto p-3 sm:p-5 lg:p-6 space-y-5' : ''}>
+      {/* Hidden Uploaded Video File Input */}
+      <input
+        ref={uploadVideoInputRef}
+        type="file"
+        accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+        data-testid="upload-video-input"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleUploadVideoSelected(f);
+        }}
+      />
+
       {/* Top Camera Control Strip */}
       {isActiveView ? (
         <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1015,7 +1514,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             {!cameraActive ? (
               <button
                 onClick={() => handleStartCamera()}
-                disabled={cameraLoading}
+                disabled={cameraLoading || uploadLoading}
                 className="px-5 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shadow-neon disabled:opacity-60"
               >
                 <Camera className="w-4 h-4" />
@@ -1030,6 +1529,24 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 Stop Camera
               </button>
             )}
+
+            <button
+              onClick={handleTriggerUploadVideo}
+              disabled={uploadLoading || cameraLoading || recState !== 'idle' || uploadExportState.active}
+              title="Upload an MP4, MOV, or WebM video to apply AI Face Masks & Effects"
+              className={`px-4 py-2.5 rounded-xl border text-sm font-semibold flex items-center gap-2 transition disabled:opacity-55 ${
+                inputMode === 'upload'
+                  ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 shadow-lg'
+                  : 'bg-white/5 hover:bg-white/10 border-white/15 hover:border-cyan-400/45 text-zinc-100'
+              }`}
+            >
+              {uploadLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+              ) : (
+                <Upload className="w-4 h-4 text-cyan-400" />
+              )}
+              <span>{uploadLoading ? 'Loading Video...' : 'Upload Video'}</span>
+            </button>
 
             <button
               onClick={handleSwitchFacing}
@@ -1133,7 +1650,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
             <button
               onClick={handleCalibrateNeutralMouth}
-              disabled={!cameraActive}
+              disabled={!previewActive}
               title="Calibrate Neutral Mouth (keep lips naturally closed)"
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition disabled:opacity-40 ${
                 telemetry.mouthCalib.active
@@ -1202,8 +1719,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
             <select
               value={project.aspectRatio}
-              disabled={recState !== 'idle'}
-              onChange={(e) => updateProject((p) => ({ ...p, aspectRatio: e.target.value as AspectRatio }))}
+              disabled={recState !== 'idle' || uploadExportState.active}
+              onChange={(e) => {
+                setPreserveUploadAspect(false);
+                updateProject((p) => ({ ...p, aspectRatio: e.target.value as AspectRatio }));
+              }}
               title="Output Video Format (Landscape / Reels 9:16 / Square)"
               className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-zinc-200 outline-none disabled:opacity-50"
             >
@@ -1245,21 +1765,50 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         </div>
       ) : null}
 
+      {/* Inline Upload Error Alert (when replacing video while preview active) */}
+      {isActiveView && previewActive && uploadError && (
+        <div
+          data-testid="upload-error-banner"
+          className="rounded-xl px-4 py-2.5 bg-red-500/15 border border-red-500/35 text-xs text-red-200 flex items-center justify-between gap-2"
+        >
+          <span>{uploadError}</span>
+          <button
+            onClick={() => setUploadError(null)}
+            className="text-red-300 hover:text-white p-0.5"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Camera Viewport + Optional Customization / Recording Preview */}
       <div className={isActiveView ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : ''}>
         <div className={isActiveView ? `${showCustomize || lastRecording ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-4` : ''}>
           <div
             data-testid="live-camera-viewport"
+            style={
+              isActiveView && inputMode === 'upload' && uploadedVideo && preserveUploadAspect
+                ? {
+                    aspectRatio: `${uploadedVideo.width} / ${uploadedVideo.height}`,
+                    maxHeight: '70vh',
+                    width: '100%',
+                    maxWidth: uploadedVideo.height > uploadedVideo.width ? '440px' : undefined,
+                  }
+                : undefined
+            }
             className={
               isActiveView
                 ? `relative rounded-3xl overflow-hidden border border-white/10 bg-[#05050a] flex items-center justify-center shadow-2xl mx-auto ${
-                    project.aspectRatio === '9:16'
-                      ? 'aspect-[9/16] max-h-[70vh] max-w-[410px] w-full'
-                      : project.aspectRatio === '1:1'
-                        ? 'aspect-square max-h-[68vh] max-w-[540px] w-full'
-                        : project.aspectRatio === '4:5'
-                          ? 'aspect-[4/5] max-h-[68vh] max-w-[460px] w-full'
-                          : 'aspect-video w-full'
+                    inputMode === 'upload' && preserveUploadAspect
+                      ? ''
+                      : project.aspectRatio === '9:16'
+                        ? 'aspect-[9/16] max-h-[70vh] max-w-[410px] w-full'
+                        : project.aspectRatio === '1:1'
+                          ? 'aspect-square max-h-[68vh] max-w-[540px] w-full'
+                          : project.aspectRatio === '4:5'
+                            ? 'aspect-[4/5] max-h-[68vh] max-w-[460px] w-full'
+                            : 'aspect-video w-full'
                   }`
                 : showFloatingPip
                   ? `fixed bottom-20 lg:bottom-5 right-4 z-50 w-72 sm:w-80 rounded-2xl overflow-hidden border border-cyan-400/40 bg-[#05050a] shadow-2xl shadow-black/80 flex items-center justify-center transition-all ${
@@ -1273,15 +1822,43 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               ref={videoRef}
               autoPlay
               playsInline
-              muted
+              muted={inputMode !== 'upload' || uploadMuted}
+              onLoadedMetadata={() => {
+                const v = videoRef.current;
+                if (v && inputModeRef.current === 'upload' && Number.isFinite(v.duration)) {
+                  setUploadDuration(v.duration);
+                }
+              }}
+              onTimeUpdate={() => {
+                const v = videoRef.current;
+                if (v && inputModeRef.current === 'upload') {
+                  setUploadCurrentTime(v.currentTime);
+                }
+              }}
+              onPlay={() => {
+                if (inputModeRef.current === 'upload') setUploadPlaying(true);
+              }}
+              onPause={() => {
+                if (inputModeRef.current === 'upload') setUploadPlaying(false);
+              }}
+              onEnded={() => {
+                if (inputModeRef.current === 'upload') setUploadPlaying(false);
+              }}
+              onSeeked={() => {
+                const v = videoRef.current;
+                if (v && inputModeRef.current === 'upload') {
+                  setUploadCurrentTime(v.currentTime);
+                  lastTrackedVideoTimeRef.current = v.currentTime;
+                }
+              }}
               className="absolute inset-0 w-full h-full object-contain pointer-events-none"
               style={{
-                opacity: cameraActive ? 0.02 : 0,
+                opacity: previewActive ? 0.02 : 0,
                 zIndex: 0,
               }}
             />
 
-            {/* Live Composited AR Canvas (Camera + 3D Mask + Broadcast Mic + Eye Sync + Filter + Frame) */}
+            {/* Live Composited AR Canvas (Camera or Uploaded Video + 3D Mask + Mic + Eye Sync + Filter + Frame) */}
             <canvas
               ref={canvasRef}
               onPointerDown={handleCanvasPointerDown}
@@ -1295,7 +1872,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 setDraggingMic(false);
               }}
               className={`relative z-10 w-full h-full object-contain ${
-                cameraActive ? 'block' : 'hidden'
+                previewActive ? 'block' : 'hidden'
               } ${activeMicConfig.enabled ? (draggingMic ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
             />
 
@@ -1305,23 +1882,27 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
-                      cameraActive
-                        ? cameraStreamState === 'active'
-                          ? 'bg-emerald-400'
-                          : 'bg-red-400'
-                        : cameraStreamState === 'starting'
-                          ? 'bg-amber-400'
-                          : 'bg-zinc-500'
+                      inputMode === 'upload'
+                        ? 'bg-cyan-400'
+                        : cameraActive
+                          ? cameraStreamState === 'active'
+                            ? 'bg-emerald-400'
+                            : 'bg-red-400'
+                          : cameraStreamState === 'starting'
+                            ? 'bg-amber-400'
+                            : 'bg-zinc-500'
                     }`}
                   />
                   <span className="text-[11px] font-semibold text-white truncate">
-                    {cameraActive
-                      ? recState !== 'idle'
-                        ? `REC ${formatTimer(recElapsed)}`
-                        : 'Live Camera'
-                      : cameraLoading
-                        ? 'Starting...'
-                        : 'Camera Off'}
+                    {inputMode === 'upload'
+                      ? uploadedVideo?.name || 'Uploaded Video'
+                      : cameraActive
+                        ? recState !== 'idle'
+                          ? `REC ${formatTimer(recElapsed)}`
+                          : 'Live Camera'
+                        : cameraLoading
+                          ? 'Starting...'
+                          : 'Camera Off'}
                   </span>
                 </div>
 
@@ -1362,16 +1943,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               </div>
             )}
 
-            {!cameraActive && isActiveView && (
-              <div className="relative z-20 text-center p-8 max-w-md space-y-4">
+            {!previewActive && isActiveView && (
+              <div className="relative z-20 text-center p-8 max-w-lg space-y-4">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-zinc-300">
                   <span
                     className={`w-2 h-2 rounded-full ${
-                      cameraStreamState === 'starting' ? 'bg-amber-400' : 'bg-zinc-500'
+                      cameraStreamState === 'starting' || uploadLoading ? 'bg-amber-400' : 'bg-zinc-500'
                     }`}
                   />
                   <span>
-                    {cameraStreamState === 'starting' ? 'Camera Starting...' : 'Camera Inactive'}
+                    {uploadLoading
+                      ? 'Loading Uploaded Video...'
+                      : cameraStreamState === 'starting'
+                        ? 'Camera Starting...'
+                        : 'Camera or Upload Inactive'}
                   </span>
                 </div>
                 <div className="w-16 h-16 rounded-2xl neon-gradient-btn mx-auto flex items-center justify-center shadow-neon">
@@ -1381,26 +1966,36 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   Ready for Real-Time AI Face Masks
                 </h2>
                 <p className="text-sm text-zinc-400">
-                  Click <strong className="text-zinc-200">Start Camera</strong> to enable WebRTC
-                  camera access and MediaPipe Face Landmarker with live eye synchronization.
+                  Click <strong className="text-zinc-200">Start Camera</strong> for live webcam recording,
+                  or <strong className="text-cyan-300">Upload Video</strong> to apply AI face masks and effects to any MP4, MOV, or WebM clip.
                 </p>
-                {cameraError && (
+                {(cameraError || uploadError) && (
                   <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
-                    {cameraError}
+                    {uploadError || cameraError}
                   </div>
                 )}
-                <button
-                  onClick={() => handleStartCamera()}
-                  disabled={cameraLoading}
-                  className="px-6 py-3 rounded-2xl neon-gradient-btn text-white font-semibold text-sm shadow-neon inline-flex items-center gap-2"
-                >
-                  <Camera className="w-4 h-4" />
-                  {cameraLoading ? 'Requesting Permission...' : 'Start Camera'}
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    onClick={() => handleStartCamera()}
+                    disabled={cameraLoading || uploadLoading}
+                    className="px-6 py-3 rounded-2xl neon-gradient-btn text-white font-semibold text-sm shadow-neon inline-flex items-center gap-2"
+                  >
+                    <Camera className="w-4 h-4" />
+                    {cameraLoading ? 'Requesting Permission...' : 'Start Camera'}
+                  </button>
+                  <button
+                    onClick={handleTriggerUploadVideo}
+                    disabled={cameraLoading || uploadLoading}
+                    className="px-6 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm inline-flex items-center gap-2 transition"
+                  >
+                    <Upload className="w-4 h-4 text-cyan-400" />
+                    {uploadLoading ? 'Loading Video...' : 'Upload Video'}
+                  </button>
+                </div>
               </div>
             )}
 
-            {!cameraActive && showFloatingPip && !pipCollapsed && (
+            {!previewActive && showFloatingPip && !pipCollapsed && (
               <div className="relative z-20 text-center px-4 pt-9 pb-3 space-y-2">
                 <p className="text-xs text-zinc-400">Live camera stays visible as you switch tabs.</p>
                 <button
@@ -1415,7 +2010,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
 
             {/* Status & Recording Pill */}
-            {cameraActive && isActiveView && (
+            {previewActive && isActiveView && (
               <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
                 <div className="flex flex-wrap items-center gap-2">
                   <div
@@ -1424,24 +2019,30 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   >
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        cameraStreamState === 'active'
-                          ? 'bg-emerald-400'
-                          : cameraStreamState === 'interrupted'
-                            ? 'bg-red-400'
-                            : 'bg-amber-400'
+                        inputMode === 'upload'
+                          ? 'bg-cyan-400'
+                          : cameraStreamState === 'active'
+                            ? 'bg-emerald-400'
+                            : cameraStreamState === 'interrupted'
+                              ? 'bg-red-400'
+                              : 'bg-amber-400'
                       }`}
                     />
                     <span className="text-white font-semibold">
-                      {cameraStreamState === 'active'
-                        ? 'Camera Active'
-                        : cameraStreamState === 'interrupted'
-                          ? 'Camera Signal Interrupted'
-                          : 'Camera Starting'}
+                      {inputMode === 'upload'
+                        ? 'Uploaded Video'
+                        : cameraStreamState === 'active'
+                          ? 'Camera Active'
+                          : cameraStreamState === 'interrupted'
+                            ? 'Camera Signal Interrupted'
+                            : 'Camera Starting'}
                     </span>
                     {streamResolution && (
                       <span className="text-zinc-400 font-mono text-[11px]">
                         • {streamResolution.width}×{streamResolution.height}
-                        {cameraDiag && cameraDiag.width > 0 ? ` (Cam ${cameraDiag.width}×${cameraDiag.height}${cameraDiag.focusMode === 'continuous' ? ' · AF' : ''})` : ''}
+                        {inputMode === 'camera' && cameraDiag && cameraDiag.width > 0
+                          ? ` (Cam ${cameraDiag.width}×${cameraDiag.height}${cameraDiag.focusMode === 'continuous' ? ' · AF' : ''})`
+                          : ''}
                       </span>
                     )}
                   </div>
@@ -1463,7 +2064,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
 
             {/* Live Eye Synchronization Telemetry HUD */}
-            {cameraActive && isActiveView && showTelemetry && telemetry.faceState && (
+            {previewActive && isActiveView && showTelemetry && telemetry.faceState && (
               <div className="absolute bottom-3.5 left-3.5 z-20 p-3 rounded-2xl bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono space-y-1.5 max-w-[260px] pointer-events-none">
                 <div className="text-cyan-300 font-semibold flex items-center gap-1.5">
                   <Eye className="w-3.5 h-3.5" />
@@ -1513,7 +2114,151 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
           </div>
 
-          {/* Camera Capture & Recording Action Bar */}
+          {/* Uploaded Video Playback, Seek Timeline, Volume & Mode Controls */}
+          {isActiveView && inputMode === 'upload' && uploadedVideo && (
+            <div
+              data-testid="uploaded-video-controls"
+              className="glass-panel rounded-2xl p-3.5 border border-cyan-500/30 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Film className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span className="font-semibold text-white truncate max-w-[240px]">
+                    {uploadedVideo.name}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-300 font-mono text-[11px]">
+                    {uploadedVideo.width}×{uploadedVideo.height} · {uploadedVideo.sizeText}
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer ml-1">
+                    <input
+                      type="checkbox"
+                      checked={preserveUploadAspect}
+                      onChange={(e) => setPreserveUploadAspect(e.target.checked)}
+                    />
+                    Keep Original Aspect
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleTriggerUploadVideo}
+                    disabled={uploadExportState.active}
+                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-100 font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
+                    Upload Another
+                  </button>
+                  <button
+                    onClick={() => cleanupUploadedVideo(true)}
+                    disabled={uploadExportState.active}
+                    className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove Video
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  onClick={() => void handleToggleUploadPlayPause()}
+                  data-testid="upload-play-pause-btn"
+                  className="px-4 py-2 rounded-xl neon-gradient-btn text-white text-xs font-semibold flex items-center gap-1.5 shadow-neon"
+                >
+                  {uploadPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                  {uploadPlaying ? 'Pause' : 'Play'}
+                </button>
+
+                <button
+                  onClick={() => void handleRestartUploadedVideo()}
+                  data-testid="upload-restart-btn"
+                  title="Restart video from 00:00"
+                  className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restart
+                </button>
+
+                <div className="flex-1 min-w-[180px] flex items-center gap-2.5">
+                  <span className="font-mono text-xs text-cyan-300 shrink-0">
+                    {formatTimer(uploadCurrentTime)}
+                  </span>
+                  <input
+                    type="range"
+                    data-testid="upload-seek-slider"
+                    min={0}
+                    max={Math.max(0.1, uploadDuration)}
+                    step={0.01}
+                    value={Math.min(uploadCurrentTime, Math.max(0.1, uploadDuration))}
+                    onChange={(e) => handleSeekUploadedVideo(parseFloat(e.target.value))}
+                    className="w-full h-1.5 bg-white/15 rounded-lg cursor-pointer accent-cyan-400"
+                  />
+                  <span className="font-mono text-xs text-zinc-400 shrink-0">
+                    {formatTimer(uploadDuration)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 min-w-[125px]">
+                  <button
+                    onClick={handleToggleUploadMute}
+                    title={uploadMuted ? 'Unmute Video Audio' : 'Mute Video Audio'}
+                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200"
+                  >
+                    {uploadMuted || uploadVolume === 0 ? (
+                      <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={uploadMuted ? 0 : uploadVolume}
+                    onChange={(e) => handleUploadVolumeChange(parseFloat(e.target.value))}
+                    className="w-20 h-1.5 bg-white/15 rounded-lg cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {uploadExportState.active && (
+                <div className="p-2.5 rounded-xl bg-black/45 border border-cyan-500/30 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-cyan-200 font-medium flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      {uploadExportState.stage}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-cyan-300 font-bold">
+                        {uploadExportState.progress}%
+                      </span>
+                      <button
+                        onClick={() => uploadExportAbortRef.current?.abort()}
+                        className="px-2 py-0.5 rounded bg-red-500/20 border border-red-400/40 text-red-200 text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-150"
+                      style={{ width: `${uploadExportState.progress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {uploadExportState.error && (
+                <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/35 text-xs text-red-200">
+                  {uploadExportState.error}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Camera Capture & Recording / Uploaded Video Action Bar */}
           {isActiveView && (
             <div className="glass-panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-4">
             {/* Zoom Slider + Compact Mic Mute/VU */}
@@ -1532,6 +2277,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 />
               </div>
 
+              {inputMode !== 'upload' && (
               <button
                 onClick={() =>
                   updateProject((p) => ({
@@ -1562,20 +2308,47 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   />
                 </span>
               </button>
+              )}
             </div>
 
-            {/* Record / Pause / Photo Buttons */}
+            {/* Capture / Export / Recording Buttons */}
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 onClick={handleCapturePhoto}
-                disabled={!cameraActive}
+                disabled={!previewActive}
                 className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition"
               >
                 <Camera className="w-4 h-4 text-cyan-400" />
                 Capture Photo
               </button>
 
-              {recState === 'idle' ? (
+              {inputMode === 'upload' ? (
+                <>
+                  <button
+                    onClick={() => void handleExportUploadedVideo()}
+                    disabled={!uploadedVideo || uploadExportState.active}
+                    data-testid="export-uploaded-video-btn"
+                    className="px-5 py-2.5 rounded-xl neon-gradient-btn disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-neon transition"
+                  >
+                    {uploadExportState.active ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
+                    )}
+                    {uploadExportState.active
+                      ? `Exporting (${uploadExportState.progress}%)`
+                      : 'Export Processed Video'}
+                  </button>
+                  <button
+                    onClick={() => void handleSaveUploadedToEditor()}
+                    disabled={!uploadedVideo || uploadExportState.active}
+                    className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition"
+                  >
+                    <Sparkles className="w-4 h-4 text-violet-400" />
+                    Open in Video Editor
+                  </button>
+                </>
+              ) : recState === 'idle' ? (
                 <>
                   <button
                     onClick={handleStartRecording}

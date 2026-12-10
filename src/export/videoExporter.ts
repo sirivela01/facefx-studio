@@ -2,6 +2,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import {
   AspectRatio,
   AudioTrack,
+  CameraEnhanceConfig,
   ColorAdjustments,
   CoverDesignConfig,
   DEFAULT_COLOR_ADJUSTMENTS,
@@ -9,10 +10,12 @@ import {
   ExportSettings,
   FrameConfig,
   MaskCustomization,
+  MicrophoneConfig,
   NoiseRemovalConfig,
   SubtitleConfig,
   SubtitleCue,
   VideoClip,
+  VirtualBackgroundConfig,
   VisualEffectsState,
 } from '@/types/studio';
 import {
@@ -38,14 +41,26 @@ import { getMaskById } from '@/masks/maskCatalog';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
+import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
+import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
+import { selfieSegmentationService, SegmentationMaskFrame } from '@/backgrounds/selfieSegmentationService';
+import { drawMicrophoneOnCanvas } from '@/microphone/microphoneRenderer';
 
 export interface ExportJobInput {
   settings: ExportSettings;
   aspectRatio: AspectRatio;
+  customWidth?: number;
+  customHeight?: number;
   clips: VideoClip[];
   audioTracks: AudioTrack[];
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
+  cameraEnhance?: CameraEnhanceConfig;
+  backgroundConfig?: VirtualBackgroundConfig;
+  microphoneConfig?: MicrophoneConfig;
+  mirrored?: boolean;
+  zoom?: number;
+  highPrecisionMaskTracking?: boolean;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;
@@ -59,6 +74,13 @@ export interface ExportJobInput {
   muteOriginalVideoAudio: boolean;
   onProgress: (percent: number, stage: string) => void;
   abortSignal: AbortSignal;
+}
+
+interface ExportPipelineExtras {
+  enhancer: CameraQualityEnhancer | null;
+  bgCompositor: VirtualBackgroundCompositor | null;
+  useSegmentation: boolean;
+  lastSegMask: SegmentationMaskFrame | null;
 }
 
 export interface ExportJobResult {
@@ -136,7 +158,8 @@ async function exportForwardClipContinuous(
   getEncoderError: () => Error | null,
   abortSignal: AbortSignal,
   onProgress: (percent: number, stage: string) => void,
-  introDur = 0
+  introDur = 0,
+  extras?: ExportPipelineExtras
 ): Promise<SmoothedExpressionState[]> {
   const frameDurationUs = Math.round(1_000_000 / fps);
   const clipDur = Math.max(0.1, clipEndTimeline - clipStartTimeline);
@@ -168,10 +191,19 @@ async function exportForwardClipContinuous(
       clipStartTimeline,
     };
 
-    // Smart adaptive detection stride: ~7.5Hz when face is present, ~3Hz when no face is in frame
+    // Smart adaptive detection stride: ~7.5Hz when face is present, or 1-2 frame high-precision when requested
     const hasFacePrev = smoothedFaces.length > 0;
-    const stride = emptyFaceStreak >= 2 ? 10 : hasFacePrev ? (fps >= 48 ? 6 : 4) : 4;
-    const shouldDetect = Boolean(activeMask && maskStage && smoother) &&
+    const stride = input.highPrecisionMaskTracking
+      ? 1
+      : emptyFaceStreak >= 2
+        ? 10
+        : hasFacePrev
+          ? fps >= 48
+            ? 6
+            : 4
+          : 4;
+    const shouldDetect =
+      Boolean((activeMask && maskStage && smoother) || extras?.useSegmentation) &&
       (frameIdx === startFrameIdx || frameIdx % stride === 0);
 
     smoothedFaces = renderTimelineFrameToCanvas(
@@ -193,7 +225,8 @@ async function exportForwardClipContinuous(
       smoother,
       smoothedFaces,
       shouldDetect,
-      introDur
+      introDur,
+      extras
     );
     if (shouldDetect) {
       emptyFaceStreak = smoothedFaces.length === 0 ? emptyFaceStreak + 1 : 0;
@@ -656,7 +689,8 @@ function renderTimelineFrameToCanvas(
   smoother: ExpressionSmoother | null,
   lastSmoothedFaces: SmoothedExpressionState[],
   allowDetect = true,
-  introDur = 0
+  introDur = 0,
+  extras?: ExportPipelineExtras
 ): SmoothedExpressionState[] {
   const { settings } = input;
   let nextFaces = lastSmoothedFaces;
@@ -666,6 +700,8 @@ function renderTimelineFrameToCanvas(
     return nextFaces;
   }
   const contentTimeSec = Math.max(0, timelineSec - introDur);
+  const mirrorFrame = Boolean(input.mirrored || active?.clip.flipH);
+  const frameZoom = Math.max(1, input.zoom ?? 1);
 
   offCtx.save();
   offCtx.fillStyle = '#000000';
@@ -685,36 +721,30 @@ function renderTimelineFrameToCanvas(
           cachedFrame.height = video.videoHeight;
         }
         const cCtx = cachedFrame.getContext('2d');
-        cCtx?.drawImage(video, 0, 0, cachedFrame.width, cachedFrame.height);
+        if (cCtx) {
+          cCtx.imageSmoothingEnabled = true;
+          cCtx.imageSmoothingQuality = 'high';
+          cCtx.drawImage(video, 0, 0, cachedFrame.width, cachedFrame.height);
+        }
       }
 
       if (cachedFrame && cachedFrame.width > 0 && cachedFrame.height > 0) {
-        const transDur = settings.includeTransitions ? active.clip.transitionDuration : 0;
-        const transProgress =
-          transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
-        const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
-
-        offCtx.save();
-        offCtx.globalAlpha = active.clip.opacity * tr.alpha;
-        offCtx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
-
-        let shakeX = 0;
-        let shakeY = 0;
-        if (settings.includeFilters && input.visualEffects.cameraShake.enabled) {
-          const amp = (input.visualEffects.cameraShake.intensity / 100) * 14;
-          shakeX = Math.sin(timelineSec * 33) * amp;
-          shakeY = Math.cos(timelineSec * 29) * amp;
+        let workSource: HTMLCanvasElement = cachedFrame;
+        if (input.cameraEnhance?.enabled && extras?.enhancer) {
+          workSource = extras.enhancer.enhanceFrame(
+            cachedFrame,
+            cachedFrame.width,
+            cachedFrame.height,
+            input.cameraEnhance,
+            timelineSec * 1000
+          );
         }
 
-        offCtx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
-        offCtx.rotate(((active.clip.rotate * Math.PI) / 180) + tr.rotateRad);
-        offCtx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
-
         const crop = active.clip.crop;
-        const sx = crop.x * cachedFrame.width;
-        const sy = crop.y * cachedFrame.height;
-        const sw = Math.max(1, crop.width * cachedFrame.width);
-        const sh = Math.max(1, crop.height * cachedFrame.height);
+        const sx = crop.x * workSource.width;
+        const sy = crop.y * workSource.height;
+        const sw = Math.max(1, crop.width * workSource.width);
+        const sh = Math.max(1, crop.height * workSource.height);
 
         const vidAspect = sw / sh;
         const outAspect = width / height;
@@ -726,40 +756,132 @@ function renderTimelineFrameToCanvas(
           drawH = width / vidAspect;
         }
 
-        offCtx.drawImage(cachedFrame, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-        offCtx.restore();
+        const useVirtualBg = Boolean(
+          extras?.useSegmentation &&
+            extras.bgCompositor &&
+            input.backgroundConfig?.enabled &&
+            input.backgroundConfig.mode !== 'none'
+        );
 
-        if (tr.flashAlpha > 0.01) {
-          offCtx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
-          offCtx.fillRect(0, 0, width, height);
-        }
-
-        // Adaptive AI detection stride cuts face-tracking cost while keeping smooth motion
-        if (activeMask && maskStage && smoother) {
-          const stride = fps >= 48 ? 6 : 4;
+        // Adaptive AI detection runs on the prepared source frame (aligned with live camera coords when cover-cropped)
+        if ((activeMask && maskStage && smoother) || useVirtualBg) {
+          const stride = input.highPrecisionMaskTracking ? 1 : fps >= 48 ? 6 : 4;
           if (allowDetect && (frameIndex % stride === 0 || nextFaces.length === 0)) {
-            const detected = faceLandmarkerService.detectVideoFrame(cachedFrame, timelineSec * 1000);
+            const detected = faceLandmarkerService.detectVideoFrame(workSource, timelineSec * 1000, {
+              mouthThreshold: input.maskCustomization.mouthThreshold,
+            });
             if (detected.length > 0) {
-              nextFaces = detected.map((f) => smoother.update(f, timelineSec * 1000));
+              nextFaces = detected.map((f) => smoother!.update(f, timelineSec * 1000));
             } else {
-              const held = smoother.getWithOcclusionHold(0, timelineSec * 1000);
+              const held = smoother!.getWithOcclusionHold(0, timelineSec * 1000);
               nextFaces = held ? [held] : [];
             }
           }
-          if (nextFaces.length > 0) {
-            const maskCanvas = maskStage.renderMasks(
-              activeMask,
-              nextFaces,
-              input.maskCustomization,
-              width,
-              height,
-              false,
-              timelineSec
-            );
-            if (maskCanvas) {
-              offCtx.drawImage(maskCanvas, 0, 0, width, height);
+          if (useVirtualBg && extras?.bgCompositor) {
+            if (allowDetect || !extras.lastSegMask) {
+              extras.lastSegMask = selfieSegmentationService.segmentFrame(
+                workSource,
+                timelineSec * 1000,
+                input.backgroundConfig!.edgeFeather,
+                nextFaces
+              );
             }
           }
+        }
+
+        let drewViaVirtualBg = false;
+        if (useVirtualBg && extras?.bgCompositor && input.backgroundConfig) {
+          drewViaVirtualBg = extras.bgCompositor.render(
+            offCtx,
+            workSource,
+            width,
+            height,
+            input.backgroundConfig,
+            extras.lastSegMask,
+            cssFilter,
+            mirrorFrame,
+            frameZoom
+          );
+        }
+
+        if (!drewViaVirtualBg) {
+          const transDur = settings.includeTransitions ? active.clip.transitionDuration : 0;
+          const transProgress =
+            transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
+          const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
+
+          offCtx.save();
+          offCtx.imageSmoothingEnabled = true;
+          offCtx.imageSmoothingQuality = 'high';
+          offCtx.globalAlpha = active.clip.opacity * tr.alpha;
+          offCtx.filter =
+            tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
+
+          let shakeX = 0;
+          let shakeY = 0;
+          if (settings.includeFilters && input.visualEffects.cameraShake.enabled) {
+            const amp = (input.visualEffects.cameraShake.intensity / 100) * 14;
+            shakeX = Math.sin(timelineSec * 33) * amp;
+            shakeY = Math.cos(timelineSec * 29) * amp;
+          }
+
+          offCtx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
+          offCtx.rotate(((active.clip.rotate * Math.PI) / 180) + tr.rotateRad);
+          offCtx.scale((mirrorFrame ? -1 : 1) * tr.scale * frameZoom, tr.scale * frameZoom);
+
+          offCtx.drawImage(workSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+          offCtx.restore();
+
+          if (tr.flashAlpha > 0.01) {
+            offCtx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
+            offCtx.fillRect(0, 0, width, height);
+          }
+        }
+
+        if (activeMask && maskStage && nextFaces.length > 0) {
+          const maskFaces =
+            frameZoom !== 1
+              ? nextFaces.map((f) => ({
+                  ...f,
+                  centerX: 0.5 + (f.centerX - 0.5) * frameZoom,
+                  centerY: 0.5 + (f.centerY - 0.5) * frameZoom,
+                  eyeMidX: 0.5 + (f.eyeMidX - 0.5) * frameZoom,
+                  eyeMidY: 0.5 + (f.eyeMidY - 0.5) * frameZoom,
+                  eyeSpanX: f.eyeSpanX * frameZoom,
+                  eyeSpanY: f.eyeSpanY * frameZoom,
+                  faceScale: f.faceScale * frameZoom,
+                  faceWidth: f.faceWidth ? f.faceWidth * frameZoom : undefined,
+                  faceHeight: f.faceHeight ? f.faceHeight * frameZoom : undefined,
+                  eyeToMouthDist: f.eyeToMouthDist ? f.eyeToMouthDist * frameZoom : undefined,
+                  eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * frameZoom : undefined,
+                }))
+              : nextFaces;
+          const maskCanvas = maskStage.renderMasks(
+            activeMask,
+            maskFaces,
+            input.maskCustomization,
+            width,
+            height,
+            mirrorFrame,
+            timelineSec
+          );
+          if (maskCanvas) {
+            offCtx.drawImage(maskCanvas, 0, 0, width, height);
+          }
+        }
+
+        if (input.microphoneConfig?.enabled) {
+          drawMicrophoneOnCanvas(
+            offCtx,
+            input.microphoneConfig,
+            width,
+            height,
+            timelineSec,
+            nextFaces[0] ?? null,
+            mirrorFrame,
+            0.12,
+            false
+          );
         }
       }
     }
@@ -795,7 +917,10 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     throw new Error('Add at least one video clip to the timeline before exporting.');
   }
 
-  const dims = getCanvasDimensionsForAspect(input.aspectRatio, settings.resolution);
+  const dims =
+    input.customWidth && input.customHeight
+      ? { width: input.customWidth, height: input.customHeight }
+      : getCanvasDimensionsForAspect(input.aspectRatio, settings.resolution);
   const width = dims.width % 2 === 0 ? dims.width : dims.width + 1;
   const height = dims.height % 2 === 0 ? dims.height : dims.height + 1;
   const introDur =
@@ -850,17 +975,27 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     })
   );
 
-  // Optional 3D Face Mask Stage + offline audio mix prepared in parallel
+  // Optional 3D Face Mask Stage, Pro HD Enhancer, Virtual BG Segmentation & offline audio mix prepared in parallel
   const activeMask = settings.includeMasks ? getMaskById(input.activeMaskId) : null;
+  const useSeg = Boolean(input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none');
+  const extras: ExportPipelineExtras = {
+    enhancer: input.cameraEnhance?.enabled ? new CameraQualityEnhancer() : null,
+    bgCompositor: useSeg ? new VirtualBackgroundCompositor() : null,
+    useSegmentation: useSeg,
+    lastSegMask: null,
+  };
 
   const [mixedAudioBuffer, maskResources] = await Promise.all([
     renderOfflineAudioMix(input, totalDuration, 48000, introDur),
-    activeMask
+    activeMask || useSeg
       ? (async (): Promise<{ maskStage: ThreeMaskStage | null; smoother: ExpressionSmoother | null }> => {
           try {
-            await faceLandmarkerService.init();
+            await Promise.all([
+              faceLandmarkerService.init(),
+              useSeg ? selfieSegmentationService.init() : Promise.resolve(null),
+            ]);
             return {
-              maskStage: new ThreeMaskStage(),
+              maskStage: activeMask ? new ThreeMaskStage() : null,
               smoother: new ExpressionSmoother(),
             };
           } catch {
@@ -873,6 +1008,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         }),
   ]);
   const { maskStage, smoother } = maskResources;
+  selfieSegmentationService.resetSmoothing();
 
   const preset = settings.includeFilters ? getFilterPresetById(input.activeFilterId) : null;
   const effectiveAdj = settings.includeFilters
@@ -1043,7 +1179,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
               () => encoderError,
               abortSignal,
               onProgress,
-              introDur
+              introDur,
+              extras
             );
             nextFrameIdx = endFrameIdx + 1;
           } else {
@@ -1075,7 +1212,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
                 smoother,
                 lastSmoothedFaces,
                 true,
-                introDur
+                introDur,
+                extras
               );
               const vFrame = new VideoFrame(offscreen, {
                 timestamp: frameIdx * frameDurationUs,
@@ -1165,6 +1303,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
           // ignore
         }
         maskStage?.dispose();
+        extras.enhancer?.dispose();
       }
     }
   }
@@ -1264,7 +1403,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         smoother,
         lastSmoothedFaces,
         true,
-        introDur
+        introDur,
+        extras
       );
 
       if (offscreen !== canvas) {
@@ -1291,6 +1431,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     canvasStream.getTracks().forEach((t) => t.stop());
     await audioCtx.close().catch(() => {});
     maskStage?.dispose();
+    extras.enhancer?.dispose();
   }
 
   let rawBlob = await stoppedPromise;
