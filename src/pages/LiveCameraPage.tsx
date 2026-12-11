@@ -61,7 +61,7 @@ import {
   selfieSegmentationService,
   SegmentationMaskFrame,
 } from '@/backgrounds/selfieSegmentationService';
-import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
+import { VirtualBackgroundCompositor, preloadVirtualBgImage } from '@/backgrounds/backgroundCompositor';
 import {
   applyHardwareZoomIfSupported,
   CameraTrackDiagnostics,
@@ -133,6 +133,18 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       setHasActivatedCameraTab(true);
     }
   }, [isActiveView]);
+
+  // Pre-warm AI person segmentation & decode custom background image BEFORE recording starts
+  const activeBgCfg = project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
+  useEffect(() => {
+    if (activeBgCfg.enabled && activeBgCfg.mode !== 'none' && !segInitTriggeredRef.current) {
+      segInitTriggeredRef.current = true;
+      void selfieSegmentationService.init();
+    }
+    if (activeBgCfg.customImageUrl) {
+      preloadVirtualBgImage(activeBgCfg.customImageUrl);
+    }
+  }, [activeBgCfg.enabled, activeBgCfg.mode, activeBgCfg.customImageUrl]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -214,7 +226,17 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [savedToProject, setSavedToProject] = useState(false);
 
   const [showCustomize, setShowCustomize] = useState(false);
-  const [showBgStudio, setShowBgStudio] = useState(false);
+  const [showBgStudio, setShowBgStudio] = useState(true);
+  const [previewOriginalBg, setPreviewOriginalBg] = useState(false);
+  const previewOriginalBgRef = useRef(previewOriginalBg);
+  previewOriginalBgRef.current = previewOriginalBg;
+  const [exportingMp4Rec, setExportingMp4Rec] = useState(false);
+  const bgDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+  } | null>(null);
   const [showMicStudio, setShowMicStudio] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
@@ -476,7 +498,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               }
 
               // 1. Synchronized AI Pipeline: detect face first so segmentation anchors onto real person
-              const needSeg = curBg.enabled && curBg.mode !== 'none';
+              const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
+              const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
               const needFace = Boolean(curProj.activeMaskId) || needSeg;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
@@ -519,17 +542,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const effAdj = mergeAdjustments(curProj.colorAdjustments, preset);
               const cssFilter = buildFilterCssString(effAdj);
 
-              const renderedBg = bgCompositorRef.current.render(
-                ctx,
-                stabilizedVideo,
-                w,
-                h,
-                curBg,
-                cachedSegMask,
-                cssFilter,
-                isMirrored,
-                curZoom
-              );
+              const renderedBg = bypassBgForOriginalPreview
+                ? false
+                : bgCompositorRef.current.render(
+                    ctx,
+                    stabilizedVideo,
+                    w,
+                    h,
+                    curBg,
+                    cachedSegMask,
+                    cssFilter,
+                    isMirrored,
+                    curZoom,
+                    recStateRef.current === 'idle'
+                  );
 
               if (!renderedBg) {
                 ctx.save();
@@ -1223,6 +1249,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const handleStartRecording = () => {
     const canvas = canvasRef.current;
     if (!canvas || !cameraActive) return;
+    if (previewOriginalBgRef.current) {
+      setPreviewOriginalBg(false);
+    }
     setLastRecording(null);
     setLastRecordedClipId(null);
     setSavedToProject(false);
@@ -1231,7 +1260,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       recorderRef.current.start(canvas, processedAudioStream, recFps, REC_BITRATE_MAP[recResolution], true);
       setRecState('recording');
       setRecElapsed(0);
-      showToast('Recording started with applied mask, mic & effects');
+      showToast(
+        projectRef.current.backgroundConfig?.enabled && projectRef.current.backgroundConfig.mode !== 'none'
+          ? 'Recording started with AI background replacement & effects'
+          : 'Recording started with applied mask, mic & effects'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to start recording');
     }
@@ -1419,24 +1452,72 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
-    if (!canvas || !curMicCfg.enabled || curMicCfg.locked || !isActiveView) return;
+    if (!canvas || !isActiveView) return;
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    const t = resolveMicrophoneTransform(
-      curMicCfg,
-      canvas.width,
-      canvas.height,
-      telemetry.faceState,
-      mirrored
-    );
-    const hit = hitTestMicrophoneGizmo(px, py, t, curMicCfg);
-    if (hit) {
-      micDragModeRef.current = hit;
-      micDragOffsetRef.current = { dx: t.jx - px, dy: t.jy - py };
-      setDraggingMic(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
+    const curMicCfg = projectRef.current.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+    if (curMicCfg.enabled && !curMicCfg.locked) {
+      const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+      const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
+      const t = resolveMicrophoneTransform(
+        curMicCfg,
+        canvas.width,
+        canvas.height,
+        telemetry.faceState,
+        mirrored
+      );
+      const hit = hitTestMicrophoneGizmo(px, py, t, curMicCfg);
+      if (hit) {
+        micDragModeRef.current = hit;
+        micDragOffsetRef.current = { dx: t.jx - px, dy: t.jy - py };
+        setDraggingMic(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
+
+    // Allow direct mouse/touch drag on live camera canvas to reposition custom/preset background BEFORE recording
+    const curBg = projectRef.current.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
+    if (
+      curBg.enabled &&
+      (curBg.mode === 'custom-image' || curBg.mode === 'preset') &&
+      !previewOriginalBgRef.current
+    ) {
+      bgDragRef.current = {
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startOffsetX: curBg.offsetX ?? 0,
+        startOffsetY: curBg.offsetY ?? 0,
+      };
+      const onWinMove = (ev: PointerEvent) => {
+        const drag = bgDragRef.current;
+        if (!drag || !canvasRef.current) return;
+        const r = canvasRef.current.getBoundingClientRect();
+        const dxPct = ((ev.clientX - drag.startClientX) / Math.max(1, r.width)) * 100;
+        const dyPct = ((ev.clientY - drag.startClientY) / Math.max(1, r.height)) * 100;
+        const nextX = Math.max(-100, Math.min(100, Math.round(drag.startOffsetX + dxPct)));
+        const nextY = Math.max(-100, Math.min(100, Math.round(drag.startOffsetY + dyPct)));
+        updateProject((p) => ({
+          ...p,
+          backgroundConfig: {
+            ...(p.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND),
+            offsetX: nextX,
+            offsetY: nextY,
+          },
+        }));
+      };
+      const onWinUp = () => {
+        window.removeEventListener('pointermove', onWinMove);
+        window.removeEventListener('pointerup', onWinUp);
+        window.removeEventListener('pointercancel', onWinUp);
+        bgDragRef.current = null;
+      };
+      window.addEventListener('pointermove', onWinMove);
+      window.addEventListener('pointerup', onWinUp);
+      window.addEventListener('pointercancel', onWinUp);
     }
   };
 
@@ -1475,11 +1556,81 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }));
   };
 
-  const handleDownloadRecording = () => {
-    if (!lastRecording) return;
-    const ext = lastRecording.mimeType.includes('mp4') ? 'mp4' : 'webm';
-    triggerBlobDownload(lastRecording.blob, `facefx-recording-${Date.now()}.${ext}`);
-    showToast('Saving recorded video to your Downloads folder...');
+  const handleDownloadRecording = async () => {
+    if (!lastRecording || exportingMp4Rec) return;
+    if (lastRecording.mimeType.includes('mp4')) {
+      triggerBlobDownload(lastRecording.blob, `facefx-recording-${Date.now()}.mp4`);
+      showToast('Downloading recorded MP4 video...');
+      return;
+    }
+    setExportingMp4Rec(true);
+    try {
+      const dims = getCanvasDimensionsForAspect(project.aspectRatio, recResolution);
+      const rawClip: VideoClip = {
+        id: 'rec_dl',
+        name: 'recording',
+        mediaKey: 'rec_dl',
+        objectUrl: lastRecording.objectUrl,
+        mimeType: lastRecording.mimeType || 'video/webm',
+        sourceDuration: lastRecording.durationSec,
+        trimStart: 0,
+        trimEnd: lastRecording.durationSec,
+        speed: 1,
+        rotate: 0,
+        flipH: false,
+        reversed: false,
+        crop: { x: 0, y: 0, width: 1, height: 1 },
+        volume: 1,
+        muted: false,
+        layer: 0,
+        opacity: 1,
+        transitionIn: 'none',
+        transitionDuration: 0.4,
+      };
+      const out = await exportEditedVideo({
+        settings: {
+          resolution: recResolution,
+          fps: recFps,
+          format: 'mp4',
+          quality: 'high',
+          includeMasks: false,
+          includeFilters: false,
+          includeFrames: false,
+          includeText: false,
+          includeStickers: false,
+          includeTransitions: false,
+          includeBackgroundMusic: false,
+          includeOriginalAudio: true,
+          includeCleanedAudio: false,
+          filename: `facefx-recording-${Date.now()}`,
+        },
+        aspectRatio: project.aspectRatio,
+        customWidth: dims.width,
+        customHeight: dims.height,
+        clips: [rawClip],
+        audioTracks: [],
+        activeMaskId: null,
+        maskCustomization: project.maskCustomization,
+        activeFilterId: null,
+        colorAdjustments: DEFAULT_COLOR_ADJUSTMENTS,
+        frameConfig: project.frameConfig,
+        visualEffects: project.visualEffects,
+        overlays: [],
+        noiseRemoval: project.noiseRemoval,
+        cleanedAudioUrl: null,
+        muteOriginalVideoAudio: false,
+        onProgress: () => {},
+        abortSignal: new AbortController().signal,
+      });
+      triggerBlobDownload(out.blob, `facefx-recording-${Date.now()}.${out.actualFormat}`);
+      showToast(`Downloaded recorded ${out.actualFormat.toUpperCase()} video!`);
+    } catch {
+      const ext = lastRecording.mimeType.includes('mp4') ? 'mp4' : 'webm';
+      triggerBlobDownload(lastRecording.blob, `facefx-recording-${Date.now()}.${ext}`);
+      showToast('Saving recorded video to your Downloads folder...');
+    } finally {
+      setExportingMp4Rec(false);
+    }
   };
 
   const filteredMasks = MASK_CATALOG;
@@ -1590,15 +1741,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              data-testid="set-background-btn"
               onClick={() => setShowBgStudio((b) => !b)}
-              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-                showBgStudio || project.backgroundConfig?.enabled
-                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                  : 'bg-white/5 border-white/10 text-zinc-300'
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition ${
+                showBgStudio || (project.backgroundConfig?.enabled && project.backgroundConfig.mode !== 'none')
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 shadow-neon'
+                  : 'bg-white/5 border-white/10 text-zinc-200 hover:bg-white/10'
               }`}
             >
-              <ImageIcon className="w-4 h-4" />
-              <span className="hidden sm:inline">Virtual BG</span>
+              <ImageIcon className="w-4 h-4 text-emerald-400" />
+              <span className="hidden sm:inline">Set Background</span>
             </button>
 
             <button
@@ -1860,14 +2012,18 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               }}
               className="absolute inset-0 w-full h-full object-contain pointer-events-none"
               style={{
-                opacity: previewActive ? 0.02 : 0,
+                opacity:
+                  previewActive && !(project.backgroundConfig?.enabled && project.backgroundConfig.mode === 'transparent')
+                    ? 0.02
+                    : 0,
                 zIndex: 0,
               }}
             />
 
-            {/* Live Composited AR Canvas (Camera or Uploaded Video + 3D Mask + Mic + Eye Sync + Filter + Frame) */}
+            {/* Live Composited AR Canvas (Camera or Uploaded Video + Virtual BG + 3D Mask + Mic + Filter + Frame) */}
             <canvas
               ref={canvasRef}
+              data-testid="live-camera-canvas"
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={() => {
@@ -1880,7 +2036,17 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               }}
               className={`relative z-10 w-full h-full object-contain ${
                 previewActive ? 'block' : 'hidden'
-              } ${activeMicConfig.enabled ? (draggingMic ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+              } ${
+                activeMicConfig.enabled
+                  ? draggingMic
+                    ? 'cursor-grabbing'
+                    : 'cursor-grab'
+                  : project.backgroundConfig?.enabled &&
+                      (project.backgroundConfig.mode === 'custom-image' ||
+                        project.backgroundConfig.mode === 'preset')
+                    ? 'cursor-grab active:cursor-grabbing touch-none'
+                    : ''
+              }`}
             />
 
             {/* Persistent Floating Dock Controls when browsing AI Masks or other tabs */}
@@ -1951,55 +2117,77 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
 
             {!previewActive && isActiveView && (
-              <div className="relative z-20 text-center p-8 max-w-lg space-y-4">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-zinc-300">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      cameraStreamState === 'starting' || uploadLoading ? 'bg-amber-400' : 'bg-zinc-500'
+              <>
+                {activeBgCfg.enabled && activeBgCfg.mode === 'custom-image' && activeBgCfg.customImageUrl && (
+                  <img
+                    src={activeBgCfg.customImageUrl}
+                    alt={activeBgCfg.customImageName || 'Selected Pre-Recording Background'}
+                    className={`absolute inset-0 w-full h-full pointer-events-none opacity-85 ${
+                      activeBgCfg.fitMode === 'fit' ? 'object-contain' : 'object-cover'
                     }`}
                   />
-                  <span>
-                    {uploadLoading
-                      ? 'Loading Uploaded Video...'
-                      : cameraStreamState === 'starting'
-                        ? 'Camera Starting...'
-                        : 'Camera or Upload Inactive'}
-                  </span>
-                </div>
-                <div className="w-16 h-16 rounded-2xl neon-gradient-btn mx-auto flex items-center justify-center shadow-neon">
-                  <Camera className="w-8 h-8 text-white" />
-                </div>
-                <h2 className="font-display text-xl font-bold text-white">
-                  Ready for Real-Time AI Face Masks
-                </h2>
-                <p className="text-sm text-zinc-400">
-                  Click <strong className="text-zinc-200">Start Camera</strong> for live webcam recording,
-                  or <strong className="text-cyan-300">Upload Video</strong> to apply AI face masks and effects to any MP4, MOV, or WebM clip.
-                </p>
-                {(cameraError || uploadError) && (
-                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
-                    {uploadError || cameraError}
-                  </div>
                 )}
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    onClick={() => handleStartCamera()}
-                    disabled={cameraLoading || uploadLoading}
-                    className="px-6 py-3 rounded-2xl neon-gradient-btn text-white font-semibold text-sm shadow-neon inline-flex items-center gap-2"
-                  >
-                    <Camera className="w-4 h-4" />
-                    {cameraLoading ? 'Requesting Permission...' : 'Start Camera'}
-                  </button>
-                  <button
-                    onClick={handleTriggerUploadVideo}
-                    disabled={cameraLoading || uploadLoading}
-                    className="px-6 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm inline-flex items-center gap-2 transition"
-                  >
-                    <Upload className="w-4 h-4 text-cyan-400" />
-                    {uploadLoading ? 'Loading Video...' : 'Upload Video'}
-                  </button>
+                {activeBgCfg.enabled && activeBgCfg.mode === 'custom-color' && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{ backgroundColor: activeBgCfg.customColor }}
+                  />
+                )}
+                <div className="relative z-20 text-center p-6 sm:p-8 max-w-lg rounded-2xl bg-black/65 backdrop-blur-md border border-white/10 space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs text-zinc-200">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        cameraStreamState === 'starting' || uploadLoading
+                          ? 'bg-amber-400'
+                          : activeBgCfg.enabled && activeBgCfg.mode !== 'none'
+                            ? 'bg-emerald-400'
+                            : 'bg-zinc-500'
+                      }`}
+                    />
+                    <span>
+                      {uploadLoading
+                        ? 'Loading Uploaded Video...'
+                        : cameraStreamState === 'starting'
+                          ? 'Camera Starting...'
+                          : activeBgCfg.enabled && activeBgCfg.mode !== 'none'
+                            ? 'Pre-Recording Background Selected • Start Camera to Preview Live'
+                            : 'Camera Ready — Choose Background Below & Start Camera'}
+                    </span>
+                  </div>
+                  <div className="w-14 h-14 rounded-2xl neon-gradient-btn mx-auto flex items-center justify-center shadow-neon">
+                    <Camera className="w-7 h-7 text-white" />
+                  </div>
+                  <h2 className="font-display text-xl font-bold text-white">
+                    Ready for Real-Time AI Background &amp; Masks
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-300">
+                    Select or upload your background picture below, click <strong className="text-white">Start Camera</strong> to preview yourself in front of it, then record and download.
+                  </p>
+                  {(cameraError || uploadError) && (
+                    <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
+                      {uploadError || cameraError}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      onClick={() => handleStartCamera()}
+                      disabled={cameraLoading || uploadLoading}
+                      className="px-6 py-3 rounded-2xl neon-gradient-btn text-white font-semibold text-sm shadow-neon inline-flex items-center gap-2"
+                    >
+                      <Camera className="w-4 h-4" />
+                      {cameraLoading ? 'Requesting Permission...' : 'Start Camera'}
+                    </button>
+                    <button
+                      onClick={handleTriggerUploadVideo}
+                      disabled={cameraLoading || uploadLoading}
+                      className="px-6 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm inline-flex items-center gap-2 transition"
+                    >
+                      <Upload className="w-4 h-4 text-cyan-400" />
+                      {uploadLoading ? 'Loading Video...' : 'Upload Video'}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             {!previewActive && showFloatingPip && !pipCollapsed && (
@@ -2367,6 +2555,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               ) : recState === 'idle' ? (
                 <>
                   <button
+                    data-testid="start-recording-btn"
                     onClick={handleStartRecording}
                     disabled={!cameraActive}
                     className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-lg transition"
@@ -2395,6 +2584,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                     {recState === 'paused' ? 'Resume' : 'Pause'}
                   </button>
                   <button
+                    data-testid="stop-recording-btn"
                     onClick={handleStopRecording}
                     className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
                   >
@@ -2436,6 +2626,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 </div>
 
                 <video
+                  data-testid="recorded-preview-video"
                   src={lastRecording.objectUrl}
                   controls
                   playsInline
@@ -2444,22 +2635,39 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={handleSaveRecordingToEditor}
-                    className="py-2.5 px-3 rounded-xl neon-gradient-btn text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                    data-testid="recorded-download-btn"
+                    onClick={() => void handleDownloadRecording()}
+                    disabled={exportingMp4Rec}
+                    className="py-2.5 px-3 rounded-xl neon-gradient-btn disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    {exportingMp4Rec ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    {exportingMp4Rec ? 'Packaging MP4...' : 'Download MP4'}
+                  </button>
+                  <button
+                    onClick={handleSaveRecordingToEditor}
+                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
                     Edit in Studio
                   </button>
                   <button
-                    onClick={handleDownloadRecording}
-                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                    data-testid="recorded-change-bg-btn"
+                    onClick={() => {
+                      setLastRecording(null);
+                      setShowBgStudio(true);
+                    }}
+                    className="py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
                   >
-                    <Download className="w-3.5 h-3.5 text-cyan-400" />
-                    Download
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    Change Background
                   </button>
                   <button
                     onClick={() => void handleDeleteRecordedVideo()}
-                    className="col-span-2 py-2 px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                    className="py-2 px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Delete Video
@@ -2617,13 +2825,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         </div>
       )}
 
-      {/* Inline AI Virtual Background Studio Drawer */}
+      {/* Inline AI Virtual Background Studio Drawer (Set Background Before Recording) */}
       {isActiveView && showBgStudio && (
         <div className="space-y-2">
           <div className="flex items-center justify-between px-1">
             <span className="text-sm font-display font-bold text-white flex items-center gap-2">
               <ImageIcon className="w-4 h-4 text-cyan-400" />
-              AI Virtual Background Studio (Live &amp; Recording Integrated)
+              Set Background — Pre-Recording AI Virtual Background Studio
             </span>
             <button
               onClick={() => setShowBgStudio(false)}
@@ -2636,6 +2844,10 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             compact
             config={project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND}
             onChange={(next) => updateProject((p) => ({ ...p, backgroundConfig: next }))}
+            isCameraActive={cameraActive}
+            previewOriginal={previewOriginalBg}
+            onTogglePreviewOriginal={() => setPreviewOriginalBg((v) => !v)}
+            onStartCamera={() => void handleStartCamera()}
           />
         </div>
       )}

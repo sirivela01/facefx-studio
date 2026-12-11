@@ -5,14 +5,24 @@ import { SegmentationMaskFrame } from '@/backgrounds/selfieSegmentationService';
 
 const customImageCache = new Map<string, HTMLImageElement>();
 
-function getLoadedCustomImage(url: string): HTMLImageElement | null {
+export function preloadVirtualBgImage(url: string, onLoad?: () => void): HTMLImageElement | null {
+  if (!url) return null;
   const existing = customImageCache.get(url);
-  if (existing) return existing.complete && existing.naturalWidth > 0 ? existing : null;
+  if (existing) {
+    if (existing.complete && existing.naturalWidth > 0) return existing;
+    if (onLoad) existing.addEventListener('load', onLoad, { once: true });
+    return null;
+  }
   const img = new Image();
   img.crossOrigin = 'anonymous';
+  if (onLoad) img.addEventListener('load', onLoad, { once: true });
   img.src = url;
   customImageCache.set(url, img);
   return null;
+}
+
+function getLoadedCustomImage(url: string): HTMLImageElement | null {
+  return preloadVirtualBgImage(url);
 }
 
 export class VirtualBackgroundCompositor {
@@ -44,7 +54,8 @@ export class VirtualBackgroundCompositor {
     segMask: SegmentationMaskFrame | null,
     cameraCssFilter: string,
     mirrored: boolean,
-    cameraZoom: number
+    cameraZoom: number,
+    drawTransparentCheckerboard = true
   ): boolean {
     if (!config.enabled || config.mode === 'none') {
       return false;
@@ -64,17 +75,37 @@ export class VirtualBackgroundCompositor {
       return true;
     }
 
-    // Never expose raw bedroom/room pixels when background replacement is active:
-    // Always paint an opaque canvas base + the chosen background first.
-    targetCtx.save();
-    targetCtx.fillStyle = '#05050a';
-    targetCtx.fillRect(0, 0, width, height);
-    targetCtx.restore();
+    // Transparent Background mode: checkerboard in live preview, clean matte during recording
+    if (config.mode === 'transparent') {
+      targetCtx.save();
+      if (drawTransparentCheckerboard) {
+        const tile = Math.max(12, Math.round(Math.min(width, height) / 34));
+        for (let y = 0; y < height; y += tile) {
+          for (let x = 0; x < width; x += tile) {
+            const odd = ((Math.floor(x / tile) + Math.floor(y / tile)) & 1) === 1;
+            targetCtx.fillStyle = odd ? '#13131f' : '#1b1b2b';
+            targetCtx.fillRect(x, y, tile, tile);
+          }
+        }
+      } else {
+        targetCtx.fillStyle = '#05050a';
+        targetCtx.fillRect(0, 0, width, height);
+      }
+      targetCtx.restore();
+      if (!segMask) return true;
+    } else {
+      // Never expose raw bedroom/room pixels when background replacement is active:
+      // Always paint an opaque canvas base + the chosen background first.
+      targetCtx.save();
+      targetCtx.fillStyle = '#05050a';
+      targetCtx.fillRect(0, 0, width, height);
+      targetCtx.restore();
+    }
 
     const intensity = Math.max(0, Math.min(1, config.intensity / 100));
 
     // 1. Draw base camera frame only in Portrait Blur mode (or explicitly lowered intensity < 100%)
-    if (config.mode === 'blur' || intensity < 0.99) {
+    if (config.mode === 'blur' || (config.mode !== 'transparent' && intensity < 0.99)) {
       targetCtx.save();
       const blurPx = config.mode === 'blur' ? Math.max(8, config.blur || 14) : 0;
       const bgFilterParts = [
@@ -93,7 +124,7 @@ export class VirtualBackgroundCompositor {
 
     // 2. Draw Virtual Background Layer (preset / custom color / custom image)
     let customImg: HTMLImageElement | null = null;
-    if (config.mode !== 'blur') {
+    if (config.mode !== 'blur' && config.mode !== 'transparent') {
       targetCtx.save();
       targetCtx.globalAlpha = intensity;
       const bgFilters = [
@@ -105,7 +136,8 @@ export class VirtualBackgroundCompositor {
         targetCtx.filter = bgFilters.join(' ');
       }
 
-      const bgZoom = Math.max(1, config.zoom) * (config.blur > 0 ? 1.05 : 1);
+      const fitMode = config.fitMode ?? 'fill';
+      const bgZoom = Math.max(0.4, Math.min(3.0, config.zoom || 1)) * (config.blur > 0 ? 1.04 : 1);
       const shiftX = (config.offsetX / 100) * width;
       const shiftY = (config.offsetY / 100) * height;
 
@@ -124,14 +156,26 @@ export class VirtualBackgroundCompositor {
             height,
             bgZoom,
             shiftX,
-            shiftY
+            shiftY,
+            fitMode
           );
         }
       } else if (config.mode === 'preset' && config.presetId) {
         const preset = getBackgroundPresetById(config.presetId);
         if (preset) {
           const bgCanvas = getBackgroundCanvas(preset);
-          this.drawCoverImage(targetCtx, bgCanvas, bgCanvas.width, bgCanvas.height, width, height, bgZoom, shiftX, shiftY);
+          this.drawCoverImage(
+            targetCtx,
+            bgCanvas,
+            bgCanvas.width,
+            bgCanvas.height,
+            width,
+            height,
+            bgZoom,
+            shiftX,
+            shiftY,
+            fitMode
+          );
         }
       }
       targetCtx.restore();
@@ -188,18 +232,23 @@ export class VirtualBackgroundCompositor {
     dstH: number,
     zoom: number,
     shiftX: number,
-    shiftY: number
+    shiftY: number,
+    fitMode: 'fill' | 'fit' = 'fill'
   ) {
     const srcAspect = srcW / Math.max(1, srcH);
     const dstAspect = dstW / Math.max(1, dstH);
     let drawW = dstW;
     let drawH = dstH;
-    if (srcAspect > dstAspect) {
-      drawW = dstH * srcAspect;
+    if (fitMode === 'fit') {
+      if (srcAspect > dstAspect) drawH = dstW / srcAspect;
+      else drawW = dstH * srcAspect;
     } else {
-      drawH = dstW / srcAspect;
+      if (srcAspect > dstAspect) drawW = dstH * srcAspect;
+      else drawH = dstW / srcAspect;
     }
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(dstW / 2 + shiftX, dstH / 2 + shiftY);
     ctx.scale(zoom, zoom);
     ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);

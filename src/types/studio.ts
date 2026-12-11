@@ -634,18 +634,19 @@ export interface VirtualBackgroundPreset {
 
 export interface VirtualBackgroundConfig {
   enabled: boolean;
-  mode: 'none' | 'blur' | 'preset' | 'custom-color' | 'custom-image';
+  mode: 'none' | 'transparent' | 'blur' | 'preset' | 'custom-color' | 'custom-image';
   presetId: string | null;
   customColor: string;
   customImageUrl: string | null;
   customImageName?: string;
+  fitMode?: 'fill' | 'fit';
   intensity: number; // 0 to 100 (%)
   blur: number; // 0 to 24 (px)
   brightness: number; // 40 to 180 (%)
   contrast: number; // 40 to 180 (%)
-  zoom: number; // 1.0 to 2.0
-  offsetX: number; // -50 to 50 (%)
-  offsetY: number; // -50 to 50 (%)
+  zoom: number; // 0.4 to 3.0
+  offsetX: number; // -100 to 100 (%)
+  offsetY: number; // -100 to 100 (%)
   edgeFeather: number; // 0 to 100
 }
 
@@ -655,6 +656,7 @@ export const DEFAULT_VIRTUAL_BACKGROUND: VirtualBackgroundConfig = {
   presetId: null,
   customColor: '#1e1b4b',
   customImageUrl: null,
+  fitMode: 'fill',
   intensity: 100,
   blur: 0,
   brightness: 100,

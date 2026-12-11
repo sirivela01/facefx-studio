@@ -1,12 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Ban,
+  Camera,
+  Check,
   Droplets,
+  Eye,
+  Grid,
+  Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   Palette,
   RotateCcw,
   Search,
   Sliders,
+  Sparkles,
   Star,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import {
@@ -100,13 +110,29 @@ interface Props {
   config: VirtualBackgroundConfig;
   onChange: (next: VirtualBackgroundConfig) => void;
   compact?: boolean;
+  isCameraActive?: boolean;
+  previewOriginal?: boolean;
+  onTogglePreviewOriginal?: () => void;
+  onStartCamera?: () => void;
 }
 
-export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compact = false }) => {
+const SUPPORTED_IMAGE_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const SUPPORTED_IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
+
+export const BackgroundStudioPanel: React.FC<Props> = ({
+  config,
+  onChange,
+  compact = false,
+  isCameraActive,
+  previewOriginal = false,
+  onTogglePreviewOriginal,
+  onStartCamera,
+}) => {
   const [category, setCategory] = useState<BackgroundCategory | 'all' | 'favorites' | 'recent'>('all');
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<string[]>(() => loadStringList(FAVORITES_KEY));
   const [recentIds, setRecentIds] = useState<string[]>(() => loadStringList(RECENT_KEY));
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -148,17 +174,53 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
 
   const handleUploadCustom = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const url = URL.createObjectURL(file);
+    const isValid =
+      (file.type && SUPPORTED_IMAGE_MIME.has(file.type.toLowerCase())) ||
+      SUPPORTED_IMAGE_EXT.test(file.name);
+    if (!isValid) {
+      setUploadError('Unsupported image format. Please choose a JPG, JPEG, PNG, or WEBP image.');
+      return;
+    }
+    setUploadError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onChange({
+          ...config,
+          enabled: true,
+          mode: 'custom-image',
+          presetId: null,
+          customImageUrl: reader.result,
+          customImageName: file.name,
+          fitMode: config.fitMode ?? 'fill',
+          blur: 0,
+          zoom: 1.0,
+          offsetX: 0,
+          offsetY: 0,
+        });
+      }
+    };
+    reader.onerror = () => {
+      setUploadError('Could not read the selected image file. Please try another picture.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveCustomBackground = () => {
+    setUploadError(null);
     onChange({
       ...config,
-      enabled: true,
-      mode: 'custom-image',
+      enabled: false,
+      mode: 'none',
       presetId: null,
-      customImageUrl: url,
-      customImageName: file.name,
+      customImageUrl: null,
+      customImageName: undefined,
+      zoom: 1.0,
+      offsetX: 0,
+      offsetY: 0,
     });
-    e.target.value = '';
   };
 
   const filtered = useMemo(() => {
@@ -186,123 +248,73 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
   }, [category, favorites, recentIds, search]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="pre-recording-bg-studio">
       <input
         ref={uploadInputRef}
+        data-testid="live-bg-upload-input"
         type="file"
-        accept="image/*"
+        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={handleUploadCustom}
       />
 
-      {/* Quick Top Mode Bar + Search */}
+      {/* Quick Top Mode Bar + AI ON/OFF + Search */}
       <div className="glass-panel rounded-2xl p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => onChange({ ...config, enabled: false, mode: 'none', presetId: null })}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
-                !config.enabled || config.mode === 'none'
-                  ? 'bg-violet-600/30 border-violet-400 text-white'
-                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-              }`}
-            >
-              <Ban className="w-3.5 h-3.5" />
-              Original
-            </button>
-
-            <button
-              onClick={() =>
-                onChange({
-                  ...config,
-                  enabled: true,
-                  mode: 'blur',
-                  presetId: null,
-                  blur: Math.max(10, config.blur || 14),
-                })
-              }
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
-                config.enabled && config.mode === 'blur'
-                  ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
-                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-              }`}
-            >
-              <Droplets className="w-3.5 h-3.5 text-cyan-400" />
-              Portrait Blur
-            </button>
-
-            <label
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
-                config.enabled && config.mode === 'custom-color'
-                  ? 'bg-blue-500/25 border-blue-400 text-white'
-                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5 text-pink-400" />
-              <span>Solid / Custom</span>
-              <input
-                type="color"
-                value={config.customColor}
-                onChange={(e) =>
+              type="button"
+              data-testid="live-bg-ai-toggle"
+              onClick={() => {
+                if (config.enabled) {
+                  onChange({ ...config, enabled: false });
+                } else {
+                  const fallbackMode =
+                    config.mode !== 'none'
+                      ? config.mode
+                      : config.customImageUrl
+                        ? 'custom-image'
+                        : config.presetId
+                          ? 'preset'
+                          : 'blur';
                   onChange({
                     ...config,
                     enabled: true,
-                    mode: 'custom-color',
-                    presetId: null,
-                    customColor: e.target.value,
-                  })
+                    mode: fallbackMode,
+                    blur: fallbackMode === 'blur' ? Math.max(10, config.blur || 14) : config.blur,
+                  });
                 }
-                className="w-5 h-5 rounded bg-transparent border-0 cursor-pointer"
-              />
-            </label>
-
-            <div className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-white/5 border border-white/10" title="Quick Solid Background Colors">
-              {[
-                { label: 'White', color: '#ffffff' },
-                { label: 'Black', color: '#050507' },
-                { label: 'Red', color: '#dc2626' },
-                { label: 'Blue', color: '#1d4ed8' },
-                { label: 'Purple', color: '#7c3aed' },
-                { label: 'Green', color: '#16a34a' },
-              ].map((sw) => {
-                const active =
-                  config.enabled &&
-                  config.mode === 'custom-color' &&
-                  config.customColor.toLowerCase() === sw.color;
-                return (
-                  <button
-                    key={sw.color}
-                    type="button"
-                    title={`Solid ${sw.label}`}
-                    onClick={() =>
-                      onChange({
-                        ...config,
-                        enabled: true,
-                        mode: 'custom-color',
-                        presetId: null,
-                        customColor: sw.color,
-                      })
-                    }
-                    className={`w-5 h-5 rounded-full border transition ${
-                      active ? 'ring-2 ring-cyan-400 border-white scale-110' : 'border-white/25 hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: sw.color }}
-                  />
-                );
-              })}
-            </div>
-
-            <button
-              onClick={() => uploadInputRef.current?.click()}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
-                config.enabled && config.mode === 'custom-image'
-                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
-                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                config.enabled && config.mode !== 'none'
+                  ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-100 shadow-neon'
+                  : 'bg-white/10 hover:bg-white/15 border-white/15 text-zinc-200'
               }`}
             >
-              <Upload className="w-3.5 h-3.5 text-emerald-400" />
-              {config.customImageName ? `Custom: ${config.customImageName.slice(0, 14)}` : 'Upload Background'}
+              {config.enabled && config.mode !== 'none' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+              )}
+              AI Background {config.enabled && config.mode !== 'none' ? 'ON' : 'OFF'}
             </button>
+
+            {onTogglePreviewOriginal && (
+              <button
+                type="button"
+                data-testid="live-bg-preview-original"
+                disabled={!isCameraActive && !config.enabled}
+                onClick={onTogglePreviewOriginal}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition disabled:opacity-40 ${
+                  previewOriginal
+                    ? 'bg-amber-500/25 border-amber-400/60 text-amber-100'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                {previewOriginal ? 'Showing Original Camera' : 'Preview Original'}
+              </button>
+            )}
           </div>
 
           <div className="relative w-full sm:w-64">
@@ -310,11 +322,233 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search historical, palace, galaxy, neon..."
+              placeholder="Search default backgrounds..."
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-cyan-400/50"
             />
           </div>
         </div>
+
+        {/* 5 Primary Pre-Recording Background Modes */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="live-bg-upload-btn"
+            onClick={() => uploadInputRef.current?.click()}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+              config.enabled && config.mode === 'custom-image'
+                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 shadow-neon'
+                : 'bg-gradient-to-r from-cyan-500/20 to-emerald-500/20 hover:from-cyan-500/30 hover:to-emerald-500/30 border-cyan-400/45 text-white'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5 text-cyan-300" />
+            Upload from Computer
+          </button>
+
+          <button
+            type="button"
+            data-testid="live-bg-default-btn"
+            onClick={() =>
+              onChange({
+                ...config,
+                enabled: true,
+                mode: 'preset',
+                presetId: config.presetId ?? BACKGROUND_CATALOG[0]?.id ?? 'studio-minimalist',
+                blur: 0,
+              })
+            }
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+              config.enabled && config.mode === 'preset'
+                ? 'bg-violet-500/25 border-violet-400 text-white'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <ImageIcon className="w-3.5 h-3.5 text-violet-400" />
+            Default Backgrounds
+          </button>
+
+          <label
+            data-testid="live-bg-solid-btn"
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer transition ${
+              config.enabled && config.mode === 'custom-color'
+                ? 'bg-blue-500/25 border-blue-400 text-white'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 text-pink-400" />
+            <span>Solid Colours</span>
+            <input
+              type="color"
+              value={config.customColor}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  enabled: true,
+                  mode: 'custom-color',
+                  presetId: null,
+                  customColor: e.target.value,
+                })
+              }
+              className="w-5 h-5 rounded bg-transparent border-0 cursor-pointer"
+            />
+          </label>
+
+          <button
+            type="button"
+            data-testid="live-bg-blur-btn"
+            onClick={() =>
+              onChange({
+                ...config,
+                enabled: true,
+                mode: 'blur',
+                presetId: null,
+                blur: Math.max(10, config.blur || 14),
+              })
+            }
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+              config.enabled && config.mode === 'blur'
+                ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <Droplets className="w-3.5 h-3.5 text-cyan-400" />
+            Blur Background
+          </button>
+
+          <button
+            type="button"
+            data-testid="live-bg-transparent-btn"
+            onClick={() =>
+              onChange({
+                ...config,
+                enabled: true,
+                mode: 'transparent',
+                presetId: null,
+              })
+            }
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+              config.enabled && config.mode === 'transparent'
+                ? 'bg-indigo-500/25 border-indigo-400 text-indigo-100'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <Grid className="w-3.5 h-3.5 text-indigo-300" />
+            Transparent Background
+          </button>
+
+          <button
+            type="button"
+            data-testid="live-bg-original-btn"
+            onClick={() => onChange({ ...config, enabled: false, mode: 'none', presetId: null })}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition ${
+              !config.enabled || config.mode === 'none'
+                ? 'bg-zinc-700/45 border-zinc-400/50 text-white'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <Ban className="w-3.5 h-3.5" />
+            None
+          </button>
+
+          <div className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-white/5 border border-white/10" title="Quick Solid Background Colors">
+            {[
+              { label: 'White', color: '#ffffff' },
+              { label: 'Black', color: '#050507' },
+              { label: 'Red', color: '#dc2626' },
+              { label: 'Blue', color: '#1d4ed8' },
+              { label: 'Purple', color: '#7c3aed' },
+              { label: 'Green', color: '#16a34a' },
+            ].map((sw) => {
+              const active =
+                config.enabled &&
+                config.mode === 'custom-color' &&
+                config.customColor.toLowerCase() === sw.color;
+              return (
+                <button
+                  key={sw.color}
+                  type="button"
+                  title={`Solid ${sw.label}`}
+                  onClick={() =>
+                    onChange({
+                      ...config,
+                      enabled: true,
+                      mode: 'custom-color',
+                      presetId: null,
+                      customColor: sw.color,
+                    })
+                  }
+                  className={`w-5 h-5 rounded-full border transition ${
+                    active ? 'ring-2 ring-cyan-400 border-white scale-110' : 'border-white/25 hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: sw.color }}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {uploadError && (
+          <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-300" />
+            <span>{uploadError}</span>
+          </div>
+        )}
+
+        {/* Uploaded Background Preview Strip (Replace / Remove / Launch Camera) */}
+        {config.customImageUrl && (
+          <div
+            data-testid="live-bg-uploaded-card"
+            className="p-2.5 rounded-xl bg-black/40 border border-cyan-400/30 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={config.customImageUrl}
+                alt={config.customImageName || 'Selected Background'}
+                className="w-16 h-10 rounded-lg object-cover border border-white/15 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white truncate">
+                  {config.customImageName || 'Custom Background Picture'}
+                </div>
+                <div className="text-[11px] text-emerald-300">
+                  {config.enabled && config.mode === 'custom-image'
+                    ? 'Active behind you in real-time preview & recording'
+                    : 'Saved in session — click Replace or select Custom Image'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!isCameraActive && onStartCamera && (
+                <button
+                  type="button"
+                  onClick={onStartCamera}
+                  className="px-3 py-1.5 rounded-lg neon-gradient-btn text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Start Camera Now
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="live-bg-replace-btn"
+                onClick={() => uploadInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-100 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Replace
+              </button>
+              <button
+                type="button"
+                data-testid="live-bg-remove-btn"
+                onClick={handleRemoveCustomBackground}
+                className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove Background
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Horizontal Category Navigation */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -383,6 +617,63 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
             </button>
           </div>
 
+          {/* Fill Frame vs Fit to Screen */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-testid="live-bg-fill-btn"
+              onClick={() => onChange({ ...config, fitMode: 'fill', zoom: 1, offsetX: 0, offsetY: 0 })}
+              className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition ${
+                (config.fitMode ?? 'fill') === 'fill'
+                  ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Maximize2 className="w-3 h-3" />
+              Fill Frame
+            </button>
+            <button
+              type="button"
+              data-testid="live-bg-fit-btn"
+              onClick={() => onChange({ ...config, fitMode: 'fit', zoom: 1, offsetX: 0, offsetY: 0 })}
+              className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition ${
+                config.fitMode === 'fit'
+                  ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Minimize2 className="w-3 h-3" />
+              Fit to Screen
+            </button>
+          </div>
+
+          <BgSlider
+            label="Background Zoom"
+            value={config.zoom}
+            min={0.4}
+            max={3.0}
+            step={0.05}
+            unit="x"
+            onChange={(v) => onChange({ ...config, zoom: v })}
+          />
+          <BgSlider
+            label="Move Left / Right"
+            value={config.offsetX}
+            min={-100}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => onChange({ ...config, offsetX: v })}
+          />
+          <BgSlider
+            label="Move Up / Down"
+            value={config.offsetY}
+            min={-100}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => onChange({ ...config, offsetY: v })}
+          />
           <BgSlider
             label="Background Intensity"
             value={config.intensity}
@@ -418,33 +709,6 @@ export const BackgroundStudioPanel: React.FC<Props> = ({ config, onChange, compa
             step={2}
             unit="%"
             onChange={(v) => onChange({ ...config, contrast: v })}
-          />
-          <BgSlider
-            label="Background Zoom"
-            value={config.zoom}
-            min={1}
-            max={2}
-            step={0.05}
-            unit="x"
-            onChange={(v) => onChange({ ...config, zoom: v })}
-          />
-          <BgSlider
-            label="Position Horizontal"
-            value={config.offsetX}
-            min={-50}
-            max={50}
-            step={1}
-            unit="%"
-            onChange={(v) => onChange({ ...config, offsetX: v })}
-          />
-          <BgSlider
-            label="Position Vertical"
-            value={config.offsetY}
-            min={-50}
-            max={50}
-            step={1}
-            unit="%"
-            onChange={(v) => onChange({ ...config, offsetY: v })}
           />
           <BgSlider
             label="Edge Smoothness"
