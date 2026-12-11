@@ -6,10 +6,11 @@ import {
 } from '@/types/studio';
 
 export const MASK_CATEGORIES: { id: MaskCategory | 'all'; label: string; description: string }[] = [
-  { id: 'all', label: 'All Masks (4)', description: 'Golden Warrior, Cyber AI, Golden Cyber AI & Red Demon Cyber AI 3D AR masks' },
+  { id: 'all', label: 'All Masks (5)', description: 'Golden Warrior, Cyber AI, Golden Cyber AI, Red Demon & Farmer Guardian 3D AR masks' },
   { id: 'superhero', label: 'Warrior', description: 'Golden Warrior metallic helm' },
   { id: 'robot', label: 'Futuristic / AI Masks', description: 'Cyber AI & Golden Cybernetic AI helmets' },
   { id: 'demon', label: 'Demon / Futuristic AI', description: 'Red Demon Cybernetic AI full-face helmet' },
+  { id: 'farmer', label: 'Farmer / Traditional Futuristic AI', description: 'Wide-brimmed Farmer Guardian Cyber AI helm with golden wheat & moustache' },
 ];
 
 const DEFAULT_BLENDSHAPES: MaskBlendshapeMap = {
@@ -262,11 +263,69 @@ export const RED_DEMON_CYBER_AI_MASK: MaskDefinition = {
   },
 };
 
+export const FARMER_GUARDIAN_CYBER_AI_MASK: MaskDefinition = {
+  id: 'farmer-guardian-cyber-ai',
+  name: 'FARMER GUARDIAN CYBER AI',
+  category: 'farmer',
+  tagline: 'Wide-brimmed cyber farmer hat with golden wheat crown & cheek emblems, curled golden moustache, neon-green AI eyes & robotic lip/blink sync',
+  popular: true,
+  supportsEyeSync: true,
+  supportsMouthSync: true,
+  supportsBrowSync: true,
+  textureUrl: './masks/farmer-guardian-cyber-ai-mask.png',
+  alignment: {
+    ...IMAGE_MASK_ALIGNMENT,
+    anchorProfile: {
+      aspect: 1024 / 935,
+      eyeLeftU: 330 / 1024,
+      eyeLeftVFromTop: 404 / 935,
+      eyeRightU: 692 / 1024,
+      eyeRightVFromTop: 404 / 935,
+      noseTipU: 0.5,
+      noseTipVFromTop: 545 / 935,
+      mouthU: 0.5,
+      mouthVFromTop: 668 / 935,
+      chinU: 0.5,
+      chinVFromTop: 912 / 935,
+      foreheadVFromTop: 0.34,
+      faceWidthNorm: 0.68,
+    },
+  },
+  eyeAnimation: {
+    mode: 'cyber-aperture',
+    blinkScaleY: 0.12,
+    winkIndependent: true,
+    glowResponsive: true,
+    trackPupil: true,
+  },
+  mouthAnimation: {
+    mode: 'armored-vent',
+    maxJawAngle: 0.22,
+    smileSpread: 0.08,
+  },
+  blendshapeMap: DEFAULT_BLENDSHAPES,
+  features: {
+    silhouette: 'farmer-guardian-cyber-ai-image',
+    textureKind: 'gold-filigree',
+    hasCircuitGlow: true,
+    primaryColor: '#ffffff',
+    secondaryColor: '#14532d',
+    accentColor: '#22c55e',
+    eyeColor: '#22c55e',
+    glowColor: '#10b981',
+    metalness: 0.55,
+    roughness: 0.25,
+    clearcoat: 0.62,
+    bumpScale: 0.025,
+  },
+};
+
 export const MASK_CATALOG: MaskDefinition[] = [
   GOLDEN_WARRIOR_MASK,
   CYBER_AI_MASK,
   GOLDEN_CYBER_AI_MASK,
   RED_DEMON_CYBER_AI_MASK,
+  FARMER_GUARDIAN_CYBER_AI_MASK,
 ];
 
 export function getMaskById(id: string | null | undefined): MaskDefinition | null {

@@ -63,11 +63,17 @@ const RED_DEMON_EYE_SPAN_NORM = (702 - 315) / 1024; // 0.37793
 const RED_DEMON_EYE_Y_FROM_TOP = 440 / 1024; // 0.42969
 const RED_DEMON_MOUTH_V = 1.0 - 772 / 1024; // 0.24609
 
+const FARMER_GUARDIAN_ASPECT = 1024 / 935;
+const FARMER_EYE_SPAN_NORM = (692 - 330) / 1024; // 0.3535156
+const FARMER_EYE_Y_FROM_TOP = 404 / 935; // 0.4320855
+const FARMER_MOUTH_V = 1.0 - 668 / 935; // 0.2855615
+
 function isCyberRigSilhouette(silhouette: string): boolean {
   return (
     silhouette === 'cyber-ai-image' ||
     silhouette === 'golden-cyber-ai-image' ||
-    silhouette === 'red-demon-cyber-ai-image'
+    silhouette === 'red-demon-cyber-ai-image' ||
+    silhouette === 'farmer-guardian-cyber-ai-image'
   );
 }
 
@@ -90,6 +96,25 @@ interface CyberRigSpec {
 }
 
 function getCyberRigSpec(silhouette: string): CyberRigSpec {
+  if (silhouette === 'farmer-guardian-cyber-ai-image') {
+    return {
+      aspect: FARMER_GUARDIAN_ASPECT,
+      eyeSpanNorm: FARMER_EYE_SPAN_NORM,
+      eyeYFromTop: FARMER_EYE_Y_FROM_TOP,
+      mouthV: FARMER_MOUTH_V,
+      eyeRatioW: 260 / 1024,
+      eyeRatioH: 110 / 935,
+      eyeCenterXOffset: 0.5,
+      shutterYOffset: 0.135,
+      jawRestOffset: 0.038,
+      fitFactor: 1.04,
+      eyeLUrl: './masks/farmer-guardian-cyber-ai-eye-l.png',
+      eyeRUrl: './masks/farmer-guardian-cyber-ai-eye-r.png',
+      upperUrl: './masks/farmer-guardian-cyber-ai-upper.png',
+      jawUrl: './masks/farmer-guardian-cyber-ai-jaw.png',
+      rimColor: '#22c55e',
+    };
+  }
   if (silhouette === 'red-demon-cyber-ai-image') {
     return {
       aspect: RED_DEMON_ASPECT,
@@ -331,6 +356,11 @@ if (typeof window !== 'undefined') {
   getOrLoadMaskTexture('./masks/red-demon-cyber-ai-jaw.png');
   getOrLoadMaskTexture('./masks/red-demon-cyber-ai-eye-l.png');
   getOrLoadMaskTexture('./masks/red-demon-cyber-ai-eye-r.png');
+  getOrLoadMaskTexture('./masks/farmer-guardian-cyber-ai-mask.png');
+  getOrLoadMaskTexture('./masks/farmer-guardian-cyber-ai-upper.png');
+  getOrLoadMaskTexture('./masks/farmer-guardian-cyber-ai-jaw.png');
+  getOrLoadMaskTexture('./masks/farmer-guardian-cyber-ai-eye-l.png');
+  getOrLoadMaskTexture('./masks/farmer-guardian-cyber-ai-eye-r.png');
 }
 
 function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
@@ -370,12 +400,28 @@ function buildGoldenWarriorCurvedGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function displaceCyberFaceVertex(u: number, v: number, mouthV = CYBER_MOUTH_V): number {
+function displaceCyberFaceVertex(
+  u: number,
+  v: number,
+  mouthV = CYBER_MOUTH_V,
+  isFarmerHat = false
+): number {
   const ux = (u - 0.5) * 2.0;
   // Center the eye plane near z = 0 so head pitch/yaw pivots directly around the facial surface
   let z = 0.36 - 0.56 * (ux * ux) - 0.32;
 
-  if (v > 0.66) {
+  if (isFarmerHat) {
+    // Wide-brimmed farmer hat crown & 3D flared brim above forehead (v > 0.62)
+    if (v > 0.62) {
+      const brimWeight = Math.exp(-Math.pow((v - 0.675) / 0.055, 2));
+      const lateralCurve = Math.max(0.22, 1.0 - 0.68 * ux * ux);
+      z += brimWeight * 0.28 * lateralCurve;
+      if (v > 0.74) {
+        const crownT = (v - 0.74) / 0.26;
+        z -= 0.08 * crownT * crownT;
+      }
+    }
+  } else if (v > 0.66) {
     const topT = (v - 0.66) / 0.34;
     z -= 0.16 * topT * topT;
   }
@@ -403,7 +449,8 @@ function buildCyberPartGeometry(
   H: number,
   shiftY: number,
   mouthV = CYBER_MOUTH_V,
-  pivotYOffset = 0
+  pivotYOffset = 0,
+  isFarmerHat = false
 ): {
   geo: THREE.BufferGeometry;
   basePositions: Float32Array;
@@ -418,7 +465,7 @@ function buildCyberPartGeometry(
     const y = pos.getY(i);
     const u = uv.getX(i);
     const v = uv.getY(i);
-    const z = displaceCyberFaceVertex(u, v, mouthV);
+    const z = displaceCyberFaceVertex(u, v, mouthV, isFarmerHat);
     pos.setXYZ(i, x, y + shiftY - pivotYOffset, z);
   }
 
@@ -521,6 +568,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   const allMaterials: THREE.Material[] = [];
   const imageMaterials: Array<THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial> = [];
   const isCyberAi = isCyberRigSilhouette(mask.features.silhouette);
+  const isFarmerHat = mask.features.silhouette === 'farmer-guardian-cyber-ai-image';
   const fullMaskUrl = mask.textureUrl || './masks/golden-warrior-mask.png';
   const borderMaskTex = getOrCreateBorderShineMask(fullMaskUrl);
 
@@ -533,7 +581,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   allMaterials.push(occluderMat);
   const occluderGeo = new THREE.SphereGeometry(1, 24, 18);
   const occluderMesh = new THREE.Mesh(occluderGeo, occluderMat);
-  occluderMesh.position.set(0, -0.34, -0.96);
+  occluderMesh.position.set(0, -0.34, isFarmerHat ? -1.12 : -0.96);
   occluderMesh.scale.set(0.95, 1.32, 0.70);
   occluderMesh.renderOrder = 0;
   headGroup.add(occluderMesh);
@@ -650,7 +698,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     allMaterials.push(upperMat);
     imageMaterials.push(upperMat);
 
-    const upperBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, 0);
+    const upperBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, 0, isFarmerHat);
     deformableGeo = upperBuilt.geo;
     basePositions = upperBuilt.basePositions;
     uvArray = upperBuilt.uvArray;
@@ -664,7 +712,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     allMaterials.push(jawMat);
     imageMaterials.push(jawMat);
 
-    const jawBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, jawRestY);
+    const jawBuilt = buildCyberPartGeometry(W, H, shiftY, spec.mouthV, jawRestY, isFarmerHat);
     jawDeformableGeo = jawBuilt.geo;
     jawBasePositions = jawBuilt.basePositions;
     jawUvArray = jawBuilt.uvArray;
@@ -965,9 +1013,12 @@ export function applyTrackingToThreeMask(
         let by = base[idx + 1];
         let bz = base[idx + 2];
 
-        // Forehead / eyebrow wave flex
-        if (v > 0.62 && v < 0.85) {
-          const bWeight = Math.sin(((v - 0.62) / 0.23) * Math.PI);
+        // Forehead / eyebrow wave flex (isolated below the wide-brimmed hat crown on Farmer Guardian)
+        const isFarmer = mask.features.silhouette === 'farmer-guardian-cyber-ai-image';
+        const browMinV = isFarmer ? 0.54 : 0.62;
+        const browMaxV = isFarmer ? 0.63 : 0.85;
+        if (v > browMinV && v < browMaxV) {
+          const bWeight = Math.sin(((v - browMinV) / (browMaxV - browMinV)) * Math.PI);
           by += (u < 0.5 ? browL : browR) * bWeight;
         }
 

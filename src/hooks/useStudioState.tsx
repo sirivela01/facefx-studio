@@ -216,7 +216,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeMaskId:
           loaded.activeMaskId === 'cyber-ai-mask' ||
           loaded.activeMaskId === 'golden-cyber-ai-mask' ||
-          loaded.activeMaskId === 'red-demon-cyber-ai-mask'
+          loaded.activeMaskId === 'red-demon-cyber-ai-mask' ||
+          loaded.activeMaskId === 'farmer-guardian-cyber-ai'
             ? loaded.activeMaskId
             : loaded.activeMaskId
               ? 'golden-warrior'
