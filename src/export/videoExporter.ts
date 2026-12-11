@@ -41,7 +41,7 @@ import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
 import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
 import { selfieSegmentationService, SegmentationMaskFrame } from '@/backgrounds/selfieSegmentationService';
 import { drawMicrophoneOnCanvas } from '@/microphone/microphoneRenderer';
-import { AiCutoutEngine, CutoutMaskResult, preloadCutoutBgImage } from '@/cutout/aiCutoutEngine';
+import { AiCutoutEngine, CutoutMaskResult, ensureCutoutBgImageLoaded } from '@/cutout/aiCutoutEngine';
 
 export interface ExportJobInput {
   settings: ExportSettings;
@@ -1011,7 +1011,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     !useCutout && input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none'
   );
   if (useCutout && input.aiCutout?.bgType === 'custom-image' && input.aiCutout.bgCustomImageUrl) {
-    preloadCutoutBgImage(input.aiCutout.bgCustomImageUrl);
+    await ensureCutoutBgImageLoaded(input.aiCutout.bgCustomImageUrl);
   }
 
   let cutoutBgVideo: HTMLVideoElement | null = null;

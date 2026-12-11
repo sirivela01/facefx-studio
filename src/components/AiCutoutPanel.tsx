@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   Brush,
   Check,
   Crosshair,
@@ -10,6 +11,8 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   Minus,
   Move,
   Palette,
@@ -63,13 +66,16 @@ const SOLID_SWATCHES = [
 
 const BG_TYPES: { id: AiCutoutBgType; label: string }[] = [
   { id: 'transparent', label: 'Transparent' },
-  { id: 'blur', label: 'Blur BG' },
-  { id: 'solid', label: 'Solid Color' },
+  { id: 'blur', label: 'Blur' },
+  { id: 'solid', label: 'Solid Colours' },
+  { id: 'cinematic', label: 'Cinematic Backgrounds' },
   { id: 'gradient', label: 'Gradient' },
-  { id: 'cinematic', label: 'Cinematic' },
-  { id: 'custom-image', label: 'Image' },
+  { id: 'custom-image', label: 'Upload from Computer' },
   { id: 'custom-video', label: 'Video BG' },
 ];
+
+const SUPPORTED_BG_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const SUPPORTED_BG_EXT = /\.(jpe?g|png|webp)$/i;
 
 export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
   value,
@@ -87,6 +93,7 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
 }) => {
   const bgImageInputRef = useRef<HTMLInputElement>(null);
   const bgVideoInputRef = useRef<HTMLInputElement>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const patch = (partial: Partial<AiCutoutConfig>, recordUndo = false) => {
     onChange({ ...value, ...partial }, recordUndo);
@@ -94,6 +101,14 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
 
   const handleUploadBgImage = (file: File | undefined) => {
     if (!file) return;
+    const validType =
+      (file.type && SUPPORTED_BG_MIME.has(file.type.toLowerCase())) ||
+      SUPPORTED_BG_EXT.test(file.name);
+    if (!validType) {
+      setUploadError('Unsupported image format. Please choose a JPG, JPEG, PNG, or WEBP image.');
+      return;
+    }
+    setUploadError(null);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -103,12 +118,36 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
             bgType: 'custom-image',
             bgCustomImageUrl: reader.result,
             bgCustomImageName: file.name,
+            bgCustomBlur: 0,
+            bgScale: 1.0,
+            bgFitMode: value.bgFitMode ?? 'fill',
+            bgOffsetX: 0,
+            bgOffsetY: 0,
           },
           true
         );
       }
     };
+    reader.onerror = () => {
+      setUploadError('Could not read the selected image file. Please try another picture.');
+    };
     reader.readAsDataURL(file);
+  };
+
+  const handleRemoveCustomBgImage = () => {
+    setUploadError(null);
+    patch(
+      {
+        bgType: 'transparent',
+        bgCustomImageUrl: null,
+        bgCustomImageName: undefined,
+        bgScale: 1.0,
+        bgFitMode: 'fill',
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+      },
+      true
+    );
   };
 
   const handleUploadBgVideo = (file: File | undefined) => {
@@ -363,29 +402,71 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
         </div>
       )}
 
-      {/* BACKGROUND REPLACEMENT OPTIONS (7 MODES) */}
+      {/* BACKGROUND REPLACEMENT OPTIONS */}
       <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
-        <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
-          <Palette className="w-3.5 h-3.5 text-cyan-400" />
-          Background Replacement
+        <input
+          ref={bgImageInputRef}
+          data-testid="cutout-bg-image-input"
+          type="file"
+          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            handleUploadBgImage(f);
+          }}
+        />
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
+            <Palette className="w-3.5 h-3.5 text-cyan-400" />
+            Background Selection
+          </div>
+          <button
+            data-testid="cutout-upload-bg-btn"
+            onClick={() => bgImageInputRef.current?.click()}
+            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-100 text-[11px] font-semibold flex items-center gap-1.5 transition"
+          >
+            <Upload className="w-3 h-3 text-cyan-300" />
+            Upload Background Image
+          </button>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-          {BG_TYPES.map((t) => (
-            <button
-              key={t.id}
-              data-testid={`cutout-bg-${t.id}`}
-              onClick={() => patch({ enabled: true, bgType: t.id }, true)}
-              className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition ${
-                value.bgType === t.id
-                  ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
-                  : 'bg-black/30 hover:bg-white/10 border-white/10 text-zinc-300'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          {BG_TYPES.map((t) => {
+            const isUploadTile = t.id === 'custom-image';
+            return (
+              <button
+                key={t.id}
+                data-testid={`cutout-bg-${t.id}`}
+                onClick={() => {
+                  if (isUploadTile) {
+                    bgImageInputRef.current?.click();
+                  } else {
+                    patch({ enabled: true, bgType: t.id }, true);
+                  }
+                }}
+                className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition flex items-center justify-center gap-1 ${
+                  value.bgType === t.id
+                    ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                    : isUploadTile
+                      ? 'bg-cyan-950/35 hover:bg-cyan-900/40 border-cyan-400/35 text-cyan-100'
+                      : 'bg-black/30 hover:bg-white/10 border-white/10 text-zinc-300'
+                }`}
+              >
+                {isUploadTile && <Upload className="w-3 h-3 text-cyan-300 shrink-0" />}
+                <span className="truncate">{t.label}</span>
+              </button>
+            );
+          })}
         </div>
+
+        {uploadError && (
+          <div className="p-2 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[11px] flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+            <span>{uploadError}</span>
+          </div>
+        )}
 
         {value.bgType === 'transparent' && (
           <p className="text-[11px] text-zinc-400 leading-relaxed">
@@ -463,25 +544,182 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
         )}
 
         {value.bgType === 'custom-image' && (
-          <div className="space-y-2 pt-1">
-            <input
-              ref={bgImageInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = '';
-                handleUploadBgImage(f);
-              }}
-            />
-            <button
-              onClick={() => bgImageInputRef.current?.click()}
-              className="w-full py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-100 font-semibold flex items-center justify-center gap-1.5"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
-              {value.bgCustomImageName ? `Image: ${value.bgCustomImageName}` : 'Upload Background Image'}
-            </button>
+          <div className="space-y-2.5 pt-1" data-testid="cutout-custom-image-controls">
+            {value.bgCustomImageUrl ? (
+              <>
+                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-black/40 border border-white/10">
+                  <img
+                    src={value.bgCustomImageUrl}
+                    alt={value.bgCustomImageName || 'Custom Background'}
+                    className="w-14 h-10 rounded-lg object-cover border border-white/15 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-semibold text-white truncate">
+                      {value.bgCustomImageName || 'Uploaded Background'}
+                    </div>
+                    <div className="text-[10px] text-emerald-300/90">
+                      Placed behind person · Full quality preserved
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    data-testid="cutout-bg-replace-image"
+                    onClick={() => bgImageInputRef.current?.click()}
+                    className="py-1.5 px-2.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-100 font-semibold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Replace Picture
+                  </button>
+                  <button
+                    data-testid="cutout-bg-remove-image"
+                    onClick={handleRemoveCustomBgImage}
+                    className="py-1.5 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove Background Image
+                  </button>
+                </div>
+
+                {/* Fill Frame vs Fit to Screen */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    data-testid="cutout-bg-fill-btn"
+                    onClick={() =>
+                      patch({ bgFitMode: 'fill', bgScale: 1.0, bgOffsetX: 0, bgOffsetY: 0 }, true)
+                    }
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition ${
+                      (value.bgFitMode ?? 'fill') === 'fill'
+                        ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                        : 'bg-black/30 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    Fill Video Frame
+                  </button>
+                  <button
+                    data-testid="cutout-bg-fit-btn"
+                    onClick={() =>
+                      patch({ bgFitMode: 'fit', bgScale: 1.0, bgOffsetX: 0, bgOffsetY: 0 }, true)
+                    }
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition ${
+                      value.bgFitMode === 'fit'
+                        ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                        : 'bg-black/30 hover:bg-white/10 border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    <Minimize2 className="w-3 h-3" />
+                    Fit to Screen
+                  </button>
+                </div>
+
+                {/* Background Zoom In/Out & Reposition */}
+                <div className="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-zinc-200 flex items-center gap-1">
+                      <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
+                      Resize &amp; Reposition Background
+                    </span>
+                    <button
+                      onClick={() =>
+                        patch({ bgFitMode: 'fill', bgScale: 1.0, bgOffsetX: 0, bgOffsetY: 0 }, true)
+                      }
+                      className="text-[10px] text-cyan-300 hover:underline flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset BG
+                    </button>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between items-center text-[11px]">
+                      <span className="text-zinc-300">Zoom In / Out</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() =>
+                            patch({ bgScale: Math.max(0.4, +(value.bgScale - 0.1).toFixed(2)) }, true)
+                          }
+                          title="Zoom Out Background"
+                          className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-zinc-200 flex items-center justify-center"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-cyan-300 w-10 text-center">
+                          {value.bgScale.toFixed(2)}x
+                        </span>
+                        <button
+                          onClick={() =>
+                            patch({ bgScale: Math.min(3.0, +(value.bgScale + 0.1).toFixed(2)) }, true)
+                          }
+                          title="Zoom In Background"
+                          className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-zinc-200 flex items-center justify-center"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      data-testid="cutout-bg-zoom-slider"
+                      type="range"
+                      min={0.4}
+                      max={3.0}
+                      step={0.05}
+                      value={value.bgScale}
+                      onChange={(e) => patch({ bgScale: parseFloat(e.target.value) })}
+                      className="w-full"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-300">Move Left / Right</span>
+                        <span className="font-mono text-cyan-300">{value.bgOffsetX ?? 0}%</span>
+                      </div>
+                      <input
+                        data-testid="cutout-bg-x-slider"
+                        type="range"
+                        min={-100}
+                        max={100}
+                        value={value.bgOffsetX ?? 0}
+                        onChange={(e) => patch({ bgOffsetX: Number(e.target.value) })}
+                        className="w-full"
+                      />
+                    </label>
+
+                    <label className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-300">Move Up / Down</span>
+                        <span className="font-mono text-cyan-300">{value.bgOffsetY ?? 0}%</span>
+                      </div>
+                      <input
+                        data-testid="cutout-bg-y-slider"
+                        type="range"
+                        min={-100}
+                        max={100}
+                        value={value.bgOffsetY ?? 0}
+                        onChange={(e) => patch({ bgOffsetY: Number(e.target.value) })}
+                        className="w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {value.mode === 'auto' && (
+                    <div className="text-[10px] text-zinc-400">
+                      Tip: Drag directly on the video preview canvas to move your background picture.
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <button
+                onClick={() => bgImageInputRef.current?.click()}
+                className="w-full py-2.5 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-100 font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <Upload className="w-3.5 h-3.5 text-cyan-300" />
+                Choose JPG, PNG or WEBP from Computer
+              </button>
+            )}
           </div>
         )}
 
@@ -518,14 +756,20 @@ export const AiCutoutPanel: React.FC<AiCutoutPanelProps> = ({
               <label className="space-y-1">
                 <div className="flex justify-between text-[11px] text-zinc-300">
                   <span>BG Blur</span>
-                  <span className="font-mono text-cyan-300">{value.bgBlurIntensity}px</span>
+                  <span className="font-mono text-cyan-300">
+                    {value.bgType === 'blur' ? value.bgBlurIntensity : value.bgCustomBlur ?? 0}px
+                  </span>
                 </div>
                 <input
                   type="range"
                   min={value.bgType === 'blur' ? 4 : 0}
                   max={36}
-                  value={value.bgBlurIntensity}
-                  onChange={(e) => patch({ bgBlurIntensity: Number(e.target.value) })}
+                  value={value.bgType === 'blur' ? value.bgBlurIntensity : value.bgCustomBlur ?? 0}
+                  onChange={(e) =>
+                    value.bgType === 'blur'
+                      ? patch({ bgBlurIntensity: Number(e.target.value) })
+                      : patch({ bgCustomBlur: Number(e.target.value) })
+                  }
                   className="w-full"
                 />
               </label>

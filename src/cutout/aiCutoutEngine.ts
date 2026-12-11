@@ -61,6 +61,24 @@ export function preloadCutoutBgImage(url: string, onLoad?: () => void): HTMLImag
   return null;
 }
 
+export async function ensureCutoutBgImageLoaded(url: string): Promise<HTMLImageElement | null> {
+  if (!url) return null;
+  const cached = preloadCutoutBgImage(url);
+  if (cached) return cached;
+  const img = customBgImgCache.get(url);
+  if (!img) return null;
+  return await new Promise<HTMLImageElement | null>((resolve) => {
+    if (img.complete) {
+      resolve(img.naturalWidth > 0 ? img : null);
+      return;
+    }
+    const done = () => resolve(img.naturalWidth > 0 ? img : null);
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', () => resolve(null), { once: true });
+    setTimeout(done, 4000);
+  });
+}
+
 function hashCutoutMaskConfig(cfg: AiCutoutConfig): string {
   const pts = cfg.points
     .map((p) => `${p.type[0]}${p.x.toFixed(3)},${p.y.toFixed(3)}`)
@@ -568,11 +586,12 @@ export class AiCutoutEngine {
       targetCtx.fillStyle = '#05050a';
       targetCtx.fillRect(0, 0, width, height);
 
+      const customBlurPx = Math.max(0, config.bgCustomBlur ?? 0);
       const bgFilterParts = [
         config.bgType === 'blur'
           ? `blur(${Math.max(4, config.bgBlurIntensity)}px)`
-          : config.bgBlurIntensity > 0 && config.bgType !== 'solid' && config.bgType !== 'gradient'
-            ? `blur(${Math.round(config.bgBlurIntensity * 0.5)}px)`
+          : customBlurPx > 0 && config.bgType !== 'solid' && config.bgType !== 'gradient'
+            ? `blur(${customBlurPx}px)`
             : '',
         config.bgBrightness !== 100 ? `brightness(${config.bgBrightness}%)` : '',
         config.bgContrast !== 100 ? `contrast(${config.bgContrast}%)` : '',
@@ -580,6 +599,11 @@ export class AiCutoutEngine {
       if (bgFilterParts.length > 0) {
         targetCtx.filter = bgFilterParts.join(' ');
       }
+
+      const bgFitMode = config.bgFitMode ?? 'fill';
+      const bgScale = Math.max(0.4, Math.min(3.0, config.bgScale || 1));
+      const bgOffsetX = config.bgOffsetX ?? 0;
+      const bgOffsetY = config.bgOffsetY ?? 0;
 
       if (config.bgType === 'solid') {
         targetCtx.fillStyle = config.bgSolidColor || '#0f172a';
@@ -594,9 +618,9 @@ export class AiCutoutEngine {
         targetCtx.fillStyle = grad;
         targetCtx.fillRect(0, 0, width, height);
       } else if (config.bgType === 'blur') {
-        const zoomBg = Math.max(1.06, config.bgScale);
+        const zoomBg = Math.max(1.06, bgScale);
         targetCtx.save();
-        targetCtx.translate(width / 2, height / 2);
+        targetCtx.translate(width / 2 + (bgOffsetX / 100) * width, height / 2 + (bgOffsetY / 100) * height);
         targetCtx.scale(zoomBg, zoomBg);
         targetCtx.translate(-width / 2, -height / 2);
         this.drawCoverSource(targetCtx, sourceFrame, width, height, flipH, clipRotateDeg, clipCrop, 'none');
@@ -605,12 +629,34 @@ export class AiCutoutEngine {
         const preset = getBackgroundPresetById(config.bgPresetId || 'studio-minimalist');
         if (preset) {
           const bgCanvas = getBackgroundCanvas(preset);
-          this.drawBgImageCover(targetCtx, bgCanvas, bgCanvas.width, bgCanvas.height, width, height, config.bgScale);
+          this.drawBgImageCover(
+            targetCtx,
+            bgCanvas,
+            bgCanvas.width,
+            bgCanvas.height,
+            width,
+            height,
+            bgScale,
+            bgFitMode,
+            bgOffsetX,
+            bgOffsetY
+          );
         }
       } else if (config.bgType === 'custom-image' && config.bgCustomImageUrl) {
         const img = preloadCutoutBgImage(config.bgCustomImageUrl);
         if (img) {
-          this.drawBgImageCover(targetCtx, img, img.naturalWidth, img.naturalHeight, width, height, config.bgScale);
+          this.drawBgImageCover(
+            targetCtx,
+            img,
+            img.naturalWidth,
+            img.naturalHeight,
+            width,
+            height,
+            bgScale,
+            bgFitMode,
+            bgOffsetX,
+            bgOffsetY
+          );
         }
       } else if (
         config.bgType === 'custom-video' &&
@@ -625,7 +671,10 @@ export class AiCutoutEngine {
           customBgVideo.videoHeight,
           width,
           height,
-          config.bgScale
+          bgScale,
+          bgFitMode,
+          bgOffsetX,
+          bgOffsetY
         );
       }
     }
@@ -795,17 +844,32 @@ export class AiCutoutEngine {
     srcH: number,
     dstW: number,
     dstH: number,
-    scale: number
+    scale: number,
+    fitMode: 'fill' | 'fit' = 'fill',
+    offsetXPct = 0,
+    offsetYPct = 0
   ) {
     const srcAspect = srcW / Math.max(1, srcH);
     const dstAspect = dstW / Math.max(1, dstH);
     let drawW = dstW;
     let drawH = dstH;
-    if (srcAspect > dstAspect) drawW = dstH * srcAspect;
-    else drawH = dstW / srcAspect;
+    if (fitMode === 'fit') {
+      // Contain / Fit to screen: entire image stays visible without cropping
+      if (srcAspect > dstAspect) drawH = dstW / srcAspect;
+      else drawW = dstH * srcAspect;
+    } else {
+      // Cover / Fill complete video frame
+      if (srcAspect > dstAspect) drawW = dstH * srcAspect;
+      else drawH = dstW / srcAspect;
+    }
+
+    const dx = (offsetXPct / 100) * dstW;
+    const dy = (offsetYPct / 100) * dstH;
 
     ctx.save();
-    ctx.translate(dstW / 2, dstH / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(dstW / 2 + dx, dstH / 2 + dy);
     ctx.scale(scale, scale);
     ctx.drawImage(src, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();

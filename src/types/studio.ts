@@ -851,10 +851,14 @@ export interface AiCutoutConfig {
   bgCustomImageName?: string;
   bgCustomVideoUrl: string | null;
   bgCustomVideoName?: string;
-  bgBlurIntensity: number; // 4..36
+  bgBlurIntensity: number; // 4..36 (Blur BG mode)
+  bgCustomBlur?: number; // 0..36 (optional blur for image/cinematic/video, defaults to 0 for crisp native quality)
   bgBrightness: number; // 50..160
   bgContrast: number; // 50..160
-  bgScale: number; // 1.0..2.0
+  bgScale: number; // 0.4..3.0 (zoom in/out)
+  bgFitMode?: 'fill' | 'fit'; // Fill complete video frame vs Fit to screen
+  bgOffsetX?: number; // -100..100 % horizontal shift
+  bgOffsetY?: number; // -100..100 % vertical shift
   // Preview & Analysis
   showBeforeAfter: boolean;
   beforeAfterSplit: number; // 0.1..0.9
@@ -884,9 +888,13 @@ export const DEFAULT_AI_CUTOUT_CONFIG: AiCutoutConfig = {
   bgCustomImageUrl: null,
   bgCustomVideoUrl: null,
   bgBlurIntensity: 18,
+  bgCustomBlur: 0,
   bgBrightness: 100,
   bgContrast: 105,
   bgScale: 1.0,
+  bgFitMode: 'fill',
+  bgOffsetX: 0,
+  bgOffsetY: 0,
   showBeforeAfter: false,
   beforeAfterSplit: 0.5,
 };

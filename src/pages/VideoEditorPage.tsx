@@ -143,6 +143,13 @@ export const VideoEditorPage: React.FC = () => {
     refAnchorX: number;
     refAnchorY: number;
   } | null>(null);
+  const bgPanDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+    moved: boolean;
+  } | null>(null);
 
   const [tab, setTab] = useState<InspectorTab>(() => {
     try {
@@ -951,7 +958,57 @@ export const VideoEditorPage: React.FC = () => {
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
-    if (tab !== 'cutout' || !curCutout.enabled || curCutout.mode !== 'manual' || !selectedClip) return;
+    if (tab !== 'cutout' || !curCutout.enabled || !selectedClip) return;
+
+    // In Auto Mode with Custom Background Image, dragging on preview repositions background picture
+    if (curCutout.mode === 'auto' && curCutout.bgType === 'custom-image' && curCutout.bgCustomImageUrl) {
+      bgPanDragRef.current = {
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startOffsetX: curCutout.bgOffsetX ?? 0,
+        startOffsetY: curCutout.bgOffsetY ?? 0,
+        moved: false,
+      };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // fallback handled cleanly via window listeners below
+      }
+      const onWinMove = (ev: PointerEvent) => {
+        const bgDrag = bgPanDragRef.current;
+        if (!bgDrag || !canvasRef.current) return;
+        const rect = canvasRef.current.getBoundingClientRect();
+        const dxPct = ((ev.clientX - bgDrag.startClientX) / Math.max(1, rect.width)) * 100;
+        const dyPct = ((ev.clientY - bgDrag.startClientY) / Math.max(1, rect.height)) * 100;
+        const shouldRecordFirstUndo = !bgDrag.moved && (Math.abs(dxPct) > 0.25 || Math.abs(dyPct) > 0.25);
+        if (shouldRecordFirstUndo) bgDrag.moved = true;
+        const nextX = Math.max(-100, Math.min(100, Math.round(bgDrag.startOffsetX + dxPct)));
+        const nextY = Math.max(-100, Math.min(100, Math.round(bgDrag.startOffsetY + dyPct)));
+        updateProject(
+          (p) => ({
+            ...p,
+            aiCutout: {
+              ...(p.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG),
+              bgOffsetX: nextX,
+              bgOffsetY: nextY,
+            },
+          }),
+          shouldRecordFirstUndo
+        );
+      };
+      const onWinUp = () => {
+        window.removeEventListener('pointermove', onWinMove);
+        window.removeEventListener('pointerup', onWinUp);
+        window.removeEventListener('pointercancel', onWinUp);
+        bgPanDragRef.current = null;
+      };
+      window.addEventListener('pointermove', onWinMove);
+      window.addEventListener('pointerup', onWinUp);
+      window.addEventListener('pointercancel', onWinUp);
+      return;
+    }
+
+    if (curCutout.mode !== 'manual') return;
     const pt = mapPointerToSourceNorm(e);
     if (!pt) return;
     const anchor = aiCutoutEngine.getLastAnchor();
@@ -986,6 +1043,8 @@ export const VideoEditorPage: React.FC = () => {
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (bgPanDragRef.current) return;
+
     const activeStroke = activeBrushStrokeRef.current;
     if (!activeStroke) return;
     const pt = mapPointerToSourceNorm(e);
@@ -1008,6 +1067,7 @@ export const VideoEditorPage: React.FC = () => {
   };
 
   const handleCanvasPointerUp = () => {
+    if (bgPanDragRef.current) return;
     if (!activeBrushStrokeRef.current) return;
     const finished = {
       ...activeBrushStrokeRef.current,
@@ -1399,14 +1459,21 @@ export const VideoEditorPage: React.FC = () => {
           <div className="relative bg-[#040408] rounded-2xl border border-white/10 flex items-center justify-center min-h-[280px] sm:min-h-[380px] max-h-[480px] overflow-hidden">
             <canvas
               ref={canvasRef}
+              data-testid="video-editor-preview-canvas"
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
               className={`max-w-full max-h-[460px] object-contain ${
                 tab === 'cutout' && project.aiCutout?.enabled && project.aiCutout?.mode === 'manual'
-                  ? 'cursor-crosshair'
-                  : ''
+                  ? 'cursor-crosshair touch-none'
+                  : tab === 'cutout' &&
+                      project.aiCutout?.enabled &&
+                      project.aiCutout?.mode === 'auto' &&
+                      project.aiCutout?.bgType === 'custom-image' &&
+                      project.aiCutout?.bgCustomImageUrl
+                    ? 'cursor-grab active:cursor-grabbing touch-none'
+                    : ''
               }`}
             />
           </div>
