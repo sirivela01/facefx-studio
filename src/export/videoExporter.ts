@@ -769,26 +769,23 @@ function renderTimelineFrameToCanvas(
             }
           }
           if (useAiCutout && extras?.cutoutEngine && input.aiCutout) {
-            if (allowDetect || !extras.lastCutoutMask || frameIndex % 2 === 0) {
-              const cm = extras.cutoutEngine.computeMaskForFrame(
-                active.clip.id,
-                workSource,
-                active.localTime,
-                input.aiCutout,
-                nextFaces,
-                false
-              );
-              if (cm) extras.lastCutoutMask = cm;
-            }
+            const cm = extras.cutoutEngine.computeMaskForFrame(
+              active.clip.id,
+              workSource,
+              active.localTime,
+              input.aiCutout,
+              nextFaces,
+              false
+            );
+            if (cm) extras.lastCutoutMask = cm;
           } else if (useVirtualBg && extras?.bgCompositor) {
-            if (allowDetect || !extras.lastSegMask) {
-              extras.lastSegMask = selfieSegmentationService.segmentFrame(
-                workSource,
-                timelineSec * 1000,
-                input.backgroundConfig!.edgeFeather,
-                nextFaces
-              );
-            }
+            extras.lastSegMask = selfieSegmentationService.segmentFrame(
+              workSource,
+              timelineSec * 1000,
+              input.backgroundConfig!.edgeFeather,
+              nextFaces,
+              true
+            );
           }
         }
 
@@ -1305,7 +1302,8 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
             maskStage,
             smoother,
             lastSmoothedFaces,
-            false
+            false,
+            extras
           );
           const vFrame = new VideoFrame(offscreen, {
             timestamp: nextFrameIdx * frameDurationUs,

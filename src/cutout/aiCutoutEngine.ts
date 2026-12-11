@@ -228,7 +228,8 @@ export class AiCutoutEngine {
       source,
       timeSec * 1000 + performance.now() * 0.001,
       config.edgeFeather,
-      faceAnchors
+      faceAnchors,
+      !allowCacheRead
     );
 
     if (!baseSeg) {

@@ -1,15 +1,22 @@
-import { FilesetResolver, HandLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { FilesetResolver, HandLandmarker, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 const BASE = import.meta.env.BASE_URL || '/';
 const LOCAL_WASM_PATH = `${BASE}mediapipe/wasm`;
 const CDN_WASM_PATH = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-// Use fast float16 selfie_segmenter (250 KB) by default for 10x faster 30-60fps live video!
+// Primary: 6-class full-body human parsing (hair, body skin, face skin, clothes, others)
+const LOCAL_MULTICLASS_MODEL_PATH = `${BASE}mediapipe/selfie_multiclass_256x256.tflite`;
+const CDN_MULTICLASS_MODEL_PATH =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+// Lightweight fallback if multiclass model is unavailable
 const LOCAL_SEG_MODEL_PATH = `${BASE}mediapipe/selfie_segmenter.tflite`;
 const CDN_SEG_MODEL_PATH =
   'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 const LOCAL_HAND_MODEL_PATH = `${BASE}mediapipe/hand_landmarker.task`;
 const CDN_HAND_MODEL_PATH =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const LOCAL_POSE_MODEL_PATH = `${BASE}mediapipe/pose_landmarker_lite.task`;
+const CDN_POSE_MODEL_PATH =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
 
 const HAND_BONES: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -18,6 +25,26 @@ const HAND_BONES: [number, number][] = [
   [0, 13], [13, 14], [14, 15], [15, 16],
   [0, 17], [17, 18], [18, 19], [19, 20],
   [5, 9], [9, 13], [13, 17],
+];
+
+// Full-body skeleton limb segments (arms, elbows, torso, hips, legs, knees, ankles, feet)
+const POSE_LIMB_BONES: [number, number, number][] = [
+  [11, 13, 0.042], // Left upper arm
+  [13, 15, 0.036], // Left forearm -> wrist
+  [12, 14, 0.042], // Right upper arm
+  [14, 16, 0.036], // Right forearm -> wrist
+  [11, 12, 0.055], // Shoulders
+  [23, 24, 0.060], // Hips / waist
+  [11, 23, 0.055], // Left torso
+  [12, 24, 0.055], // Right torso
+  [23, 25, 0.052], // Left thigh
+  [25, 27, 0.042], // Left shin -> ankle
+  [27, 29, 0.036], // Left heel
+  [27, 31, 0.036], // Left foot
+  [24, 26, 0.052], // Right thigh
+  [26, 28, 0.042], // Right shin -> ankle
+  [28, 30, 0.036], // Right heel
+  [28, 32, 0.036], // Right foot
 ];
 
 // Precomputed exp(-d^2 / (2 * 28^2)) LUT for zero-Math.exp() Joint Bilateral Filtering
@@ -85,10 +112,11 @@ function distToSegmentSq(
 export class SelfieSegmentationService {
   private segmenter: ImageSegmenter | null = null;
   private handLandmarker: HandLandmarker | null = null;
+  private poseLandmarker: PoseLandmarker | null = null;
   private loadingPromise: Promise<ImageSegmenter> | null = null;
   private currentDelegate: 'GPU' | 'CPU' = 'GPU';
   private wasmPath = CDN_WASM_PATH;
-  private modelPath = CDN_SEG_MODEL_PATH;
+  private modelPath = CDN_MULTICLASS_MODEL_PATH;
 
   private detCanvas: HTMLCanvasElement | null = null;
   private detCtx: CanvasRenderingContext2D | null = null;
@@ -107,9 +135,11 @@ export class SelfieSegmentationService {
   private prevMask: Float32Array | null = null;
   private lastTimestampMs = -1;
 
-  // Cached hand landmarks + adaptive polling interval (fast when hands visible, low-cost when idle)
+  // Cached hand & full-body pose landmarks
   private cachedHands: { x: number; y: number }[][] = [];
   private lastHandCheckMs = 0;
+  private cachedPoses: { x: number; y: number; visibility?: number }[][] = [];
+  private lastPoseCheckMs = 0;
 
   private skinMeanCb = 112;
   private skinMeanCr = 152;
@@ -126,52 +156,74 @@ export class SelfieSegmentationService {
     if (this.loadingPromise) return this.loadingPromise;
 
     this.loadingPromise = (async () => {
-      onStatus?.('Loading fast AI segmentation...');
+      onStatus?.('Loading Full-Body AI Segmentation...');
       const hasLocalWasm = await assetExists(`${LOCAL_WASM_PATH}/vision_wasm_internal.js`);
       this.wasmPath = hasLocalWasm ? LOCAL_WASM_PATH : CDN_WASM_PATH;
       const vision = await FilesetResolver.forVisionTasks(this.wasmPath);
 
+      const hasLocalMulticlass = await assetExists(LOCAL_MULTICLASS_MODEL_PATH);
       const hasLocalSeg = await assetExists(LOCAL_SEG_MODEL_PATH);
-      this.modelPath = hasLocalSeg ? LOCAL_SEG_MODEL_PATH : CDN_SEG_MODEL_PATH;
+      this.modelPath = hasLocalMulticlass
+        ? LOCAL_MULTICLASS_MODEL_PATH
+        : hasLocalSeg
+          ? LOCAL_SEG_MODEL_PATH
+          : CDN_MULTICLASS_MODEL_PATH;
 
-      const segOpts = {
-        baseOptions: {
-          modelAssetPath: this.modelPath,
-          delegate: 'GPU' as const,
-        },
-        runningMode: 'VIDEO' as const,
-        outputConfidenceMasks: true,
-        outputCategoryMask: false,
-      };
+      const createSeg = async (modelAssetPath: string, delegate: 'GPU' | 'CPU') =>
+        await ImageSegmenter.createFromOptions(vision, {
+          baseOptions: { modelAssetPath, delegate },
+          runningMode: 'VIDEO' as const,
+          outputConfidenceMasks: true,
+          outputCategoryMask: false,
+        });
 
       try {
         this.currentDelegate = 'GPU';
-        this.segmenter = await ImageSegmenter.createFromOptions(vision, segOpts);
+        this.segmenter = await createSeg(this.modelPath, 'GPU');
       } catch {
-        this.currentDelegate = 'CPU';
-        this.segmenter = await ImageSegmenter.createFromOptions(vision, {
-          ...segOpts,
-          baseOptions: { modelAssetPath: this.modelPath, delegate: 'CPU' },
-        });
+        try {
+          this.currentDelegate = 'CPU';
+          this.segmenter = await createSeg(this.modelPath, 'CPU');
+        } catch {
+          const fallbackPath = hasLocalSeg ? LOCAL_SEG_MODEL_PATH : CDN_SEG_MODEL_PATH;
+          this.modelPath = fallbackPath;
+          this.currentDelegate = 'CPU';
+          this.segmenter = await createSeg(fallbackPath, 'CPU');
+        }
       }
 
-      // Load HandLandmarker in background so segmentation starts instantaneously
+      // Load HandLandmarker & Full-Body PoseLandmarker in background so segmentation starts fast
       const hasLocalHand = await assetExists(LOCAL_HAND_MODEL_PATH);
       const handPath = hasLocalHand ? LOCAL_HAND_MODEL_PATH : CDN_HAND_MODEL_PATH;
       void HandLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: handPath, delegate: this.currentDelegate },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.58,
-        minHandPresenceConfidence: 0.55,
-        minTrackingConfidence: 0.55,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
       })
         .then((hl) => {
           this.handLandmarker = hl;
         })
         .catch(() => {});
 
-      onStatus?.('AI Segmentation Active');
+      const hasLocalPose = await assetExists(LOCAL_POSE_MODEL_PATH);
+      const posePath = hasLocalPose ? LOCAL_POSE_MODEL_PATH : CDN_POSE_MODEL_PATH;
+      void PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: posePath, delegate: this.currentDelegate },
+        runningMode: 'VIDEO',
+        numPoses: 2,
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      })
+        .then((pl) => {
+          this.poseLandmarker = pl;
+        })
+        .catch(() => {});
+
+      onStatus?.('Full-Body AI Segmentation Active');
       return this.segmenter;
     })();
 
@@ -205,7 +257,8 @@ export class SelfieSegmentationService {
     source: HTMLVideoElement | HTMLCanvasElement,
     timestampMs: number,
     edgeFeather = 65,
-    faceAnchors?: { centerX: number; centerY: number }[]
+    faceAnchors?: { centerX: number; centerY: number }[],
+    forceFreshDetect = false
   ): SegmentationMaskFrame | null {
     if (!this.segmenter) {
       return this.lastValidMaskFrame;
@@ -225,7 +278,7 @@ export class SelfieSegmentationService {
       srcH = source.height;
     }
 
-    const maxSide = 448;
+    const maxSide = forceFreshDetect ? 512 : 448;
     const scale = maxSide / Math.max(srcW, srcH);
     const detW = Math.max(2, Math.round(srcW * scale));
     const detH = Math.max(2, Math.round(srcH * scale));
@@ -248,15 +301,25 @@ export class SelfieSegmentationService {
         this.detCtx.drawImage(source, 0, 0, detW, detH);
         result = this.segmenter.segmentForVideo(this.detCanvas, ts);
 
-        // Adaptive hand-detection cadence: every 45ms when hand active, every 140ms when idle
-        const handInterval = this.cachedHands.length > 0 ? 45 : 140;
-        if (this.handLandmarker && timestampMs - this.lastHandCheckMs >= handInterval) {
+        const handInterval = forceFreshDetect ? 0 : this.cachedHands.length > 0 ? 35 : 95;
+        if (this.handLandmarker && (forceFreshDetect || timestampMs - this.lastHandCheckMs >= handInterval)) {
           this.lastHandCheckMs = timestampMs;
           try {
             const handRes = this.handLandmarker.detectForVideo(this.detCanvas, ts);
             this.cachedHands = handRes.landmarks ?? [];
           } catch {
             // ignore transient hand glitch
+          }
+        }
+
+        const poseInterval = forceFreshDetect ? 0 : 70;
+        if (this.poseLandmarker && (forceFreshDetect || timestampMs - this.lastPoseCheckMs >= poseInterval)) {
+          this.lastPoseCheckMs = timestampMs;
+          try {
+            const poseRes = this.poseLandmarker.detectForVideo(this.detCanvas, ts);
+            this.cachedPoses = poseRes.landmarks ?? [];
+          } catch {
+            // ignore transient pose glitch
           }
         }
       } else {
@@ -276,13 +339,13 @@ export class SelfieSegmentationService {
       const masks = result.confidenceMasks;
       if (!masks || masks.length === 0) return null;
 
-      const targetMask = masks.length >= 2 ? masks[1] : masks[0];
-      const mw = targetMask.width;
-      const mh = targetMask.height;
-      const raw = targetMask.getAsFloat32Array();
+      const isMulticlass = masks.length >= 6;
+      const refMask = isMulticlass ? masks[0] : masks.length >= 2 ? masks[1] : masks[0];
+      const mw = refMask.width;
+      const mh = refMask.height;
       const total = mw * mh;
 
-      // Sample RGB at mask resolution only when hands or edge refinement need it
+      // Sample RGB at mask resolution for skin/edge refinement
       if (!this.rgbSampleCanvas) {
         this.rgbSampleCanvas = document.createElement('canvas');
         this.rgbSampleCtx = this.rgbSampleCanvas.getContext('2d', { willReadFrequently: true });
@@ -321,12 +384,33 @@ export class SelfieSegmentationService {
       if (!this.ccKeep || this.ccKeep.length !== total) this.ccKeep = new Uint8Array(total);
       if (!this.ccQueue || this.ccQueue.length !== total) this.ccQueue = new Int32Array(total);
       if (!this.bilateralBuf || this.bilateralBuf.length !== total) this.bilateralBuf = new Float32Array(total);
-      if (!this.prevMask || this.prevMask.length !== total) {
-        this.prevMask = new Float32Array(raw);
-      }
 
       const work = this.workBuf;
-      work.set(raw);
+      if (isMulticlass) {
+        // 6-Class Human Parsing Fusion:
+        // [0]=background, [1]=hair, [2]=body-skin, [3]=face-skin, [4]=clothes, [5]=others
+        const bgArr = masks[0].getAsFloat32Array();
+        const hairArr = masks[1].getAsFloat32Array();
+        const bodyArr = masks[2].getAsFloat32Array();
+        const faceArr = masks[3].getAsFloat32Array();
+        const clothArr = masks[4].getAsFloat32Array();
+        const otherArr = masks[5].getAsFloat32Array();
+        for (let i = 0; i < total; i++) {
+          const fgSum = hairArr[i] + bodyArr[i] + faceArr[i] + clothArr[i] + otherArr[i];
+          const invBg = 1 - bgArr[i];
+          // Preserve fine curly/wispy hair strands & similar-color clothing edges
+          const hairBoost = hairArr[i] > 0.18 ? Math.min(1, hairArr[i] * 1.18) : 0;
+          const clothBoost = clothArr[i] > 0.28 ? Math.min(1, clothArr[i] * 1.08) : 0;
+          const skinBoost =
+            bodyArr[i] + faceArr[i] > 0.28 ? Math.min(1, (bodyArr[i] + faceArr[i]) * 1.1) : 0;
+          work[i] = Math.max(invBg, fgSum, hairBoost, clothBoost, skinBoost);
+        }
+      } else {
+        work.set(refMask.getAsFloat32Array());
+      }
+      if (!this.prevMask || this.prevMask.length !== total) {
+        this.prevMask = new Float32Array(work);
+      }
 
       // Step 1: Calibrate user YCbCr skin chroma from high-confidence foreground pixels (sampled 1/16th)
       if (rgbData) {
@@ -355,6 +439,44 @@ export class SelfieSegmentationService {
           this.skinMeanCb = this.hasCalibratedSkin ? 0.82 * this.skinMeanCb + 0.18 * curCb : curCb;
           this.skinMeanCr = this.hasCalibratedSkin ? 0.82 * this.skinMeanCr + 0.18 * curCr : curCr;
           this.hasCalibratedSkin = true;
+        }
+      }
+
+      // Step 1.5: Full-Body 33-Landmark Pose Skeleton Limb & Torso Protection
+      // Prevents missing arms, elbows, chest, waist, legs, knees, and feet during motion or similar clothing color
+      for (const pose of this.cachedPoses) {
+        if (pose.length < 29) continue;
+        const minDim = Math.min(mw, mh);
+        for (let b = 0; b < POSE_LIMB_BONES.length; b++) {
+          const [aIdx, bIdx, radiusFrac] = POSE_LIMB_BONES[b];
+          const la = pose[aIdx];
+          const lb = pose[bIdx];
+          if (!la || !lb) continue;
+          if ((la.visibility ?? 1) < 0.35 || (lb.visibility ?? 1) < 0.35) continue;
+          const ax = la.x * mw;
+          const ay = la.y * mh;
+          const bx = lb.x * mw;
+          const by = lb.y * mh;
+          const rad = Math.max(2.5, radiusFrac * minDim);
+          const radSq = rad * rad;
+          const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - rad));
+          const y0 = Math.max(0, Math.floor(Math.min(ay, by) - rad));
+          const x1 = Math.min(mw - 1, Math.ceil(Math.max(ax, bx) + rad));
+          const y1 = Math.min(mh - 1, Math.ceil(Math.max(ay, by) + rad));
+          for (let y = y0; y <= y1; y++) {
+            const row = y * mw;
+            for (let x = x0; x <= x1; x++) {
+              const idx = row + x;
+              // Reinforce limb region when neural segmenter dipped weakly (preserves elbows, knees, wrists, feet)
+              if (work[idx] >= 0.16 && work[idx] < 0.88) {
+                const d2 = distToSegmentSq(x, y, ax, ay, bx, by);
+                if (d2 <= radSq) {
+                  const falloff = 1 - Math.sqrt(d2 / radSq);
+                  work[idx] = Math.max(work[idx], 0.62 + falloff * 0.32);
+                }
+              }
+            }
+          }
         }
       }
 
@@ -440,23 +562,14 @@ export class SelfieSegmentationService {
         }
       }
 
-      // Step 2.5: Luminance-Aware Background Rejection Gate + Morphological Cleanup + Island Removal
-      // Preserves wispy dark hair fringes while strictly stripping bright wall/curtain bleed
+      // Step 2.5: Non-Destructive Thresholding + Enclosed Interior Hole Flood-Fill + Full-Body Component Isolation
       const featherNorm = Math.max(0, Math.min(1, edgeFeather / 100));
-      const lowEdge = 0.42 + (1 - featherNorm) * 0.14;
-      const highEdge = Math.min(0.92, lowEdge + 0.16 + featherNorm * 0.14);
-      const fgGate = Math.max(0.38, lowEdge - 0.04);
+      const lowEdge = 0.38 + (1 - featherNorm) * 0.12;
+      const highEdge = Math.min(0.90, lowEdge + 0.16 + featherNorm * 0.14);
+      const fgGate = Math.max(0.32, lowEdge - 0.05);
 
       for (let i = 0; i < total; i++) {
-        const conf = work[i];
-        if (conf < 0.24) {
-          work[i] = 0;
-        } else if (conf < 0.38 && rgbData) {
-          const i4 = i * 4;
-          const yPx = 0.2126 * rgbData[i4] + 0.7152 * rgbData[i4 + 1] + 0.0722 * rgbData[i4 + 2];
-          // Bright pixels in weak confidence band belong to curtains/walls; keep dark hair strands intact
-          if (yPx > 102) work[i] = 0;
-        } else if (conf < 0.36) {
+        if (work[i] < 0.20) {
           work[i] = 0;
         }
       }
@@ -465,7 +578,7 @@ export class SelfieSegmentationService {
       const morphMask = this.morphMask;
       morphBuf.set(work);
 
-      // Morphological speckle opening (suppress isolated pillow/wall clusters)
+      // Gentle 1-pixel isolated noise removal (preserves thin fingers, curly hair strands, and clothing edges)
       for (let y = 0; y < mh; y++) {
         const y0 = y > 0 ? y - 1 : 0;
         const y1 = y < mh - 1 ? y + 1 : mh - 1;
@@ -485,57 +598,84 @@ export class SelfieSegmentationService {
               if (morphBuf[rowOff + nx] >= fgGate) countFg++;
             }
           }
-          if (countFg <= 4 && v < 0.9) {
-            work[cIdx] = 0;
-          } else if (countFg <= 2) {
+          if (countFg <= 1 && v < 0.85) {
             work[cIdx] = 0;
           }
         }
       }
 
-      // Interior hole fill for dark clothing folds inside solid body
-      morphBuf.set(work);
-      for (let y = 1; y < mh - 1; y++) {
-        const row = y * mw;
-        for (let x = 1; x < mw - 1; x++) {
-          const cIdx = row + x;
-          if (morphBuf[cIdx] < fgGate) {
-            let solidNeighbors = 0;
-            let sum = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-              const nRow = (y + dy) * mw;
-              for (let dx = -1; dx <= 1; dx++) {
-                if (dx === 0 && dy === 0) continue;
-                const nv = morphBuf[nRow + x + dx];
-                if (nv >= 0.72) {
-                  solidNeighbors++;
-                  sum += nv;
-                }
-              }
-            }
-            if (solidNeighbors >= 6) {
-              work[cIdx] = sum / solidNeighbors;
-            }
-          }
-        }
-      }
-
-      // Connected-component isolation: remove ALL background clothes/wall/pillow blobs.
-      // Only keep components anchored by a detected Face (when faces present) or HandLandmarker hand,
-      // falling back to the single largest body component when no face is temporarily tracked.
-      const ccKeep = this.ccKeep;
+      // Border-Seeded Flood-Fill Interior Hole Closing:
+      // Any low-confidence pocket completely enclosed inside the body/clothes (cannot reach frame edges)
+      // is filled solidly so shirts, skin, and folds never show transparent holes!
       const ccQueue = this.ccQueue;
       morphMask.fill(0);
+      let bHead = 0;
+      let bTail = 0;
+      for (let x = 0; x < mw; x++) {
+        if (work[x] < fgGate && morphMask[x] === 0) {
+          morphMask[x] = 1;
+          ccQueue[bTail++] = x;
+        }
+        const bot = (mh - 1) * mw + x;
+        if (work[bot] < fgGate && morphMask[bot] === 0) {
+          morphMask[bot] = 1;
+          ccQueue[bTail++] = bot;
+        }
+      }
+      for (let y = 1; y < mh - 1; y++) {
+        const left = y * mw;
+        if (work[left] < fgGate && morphMask[left] === 0) {
+          morphMask[left] = 1;
+          ccQueue[bTail++] = left;
+        }
+        const right = y * mw + (mw - 1);
+        if (work[right] < fgGate && morphMask[right] === 0) {
+          morphMask[right] = 1;
+          ccQueue[bTail++] = right;
+        }
+      }
+      while (bHead < bTail) {
+        const cur = ccQueue[bHead++];
+        const cy = Math.floor(cur / mw);
+        const cx = cur - cy * mw;
+        if (cx > 0 && morphMask[cur - 1] === 0 && work[cur - 1] < fgGate) {
+          morphMask[cur - 1] = 1;
+          ccQueue[bTail++] = cur - 1;
+        }
+        if (cx < mw - 1 && morphMask[cur + 1] === 0 && work[cur + 1] < fgGate) {
+          morphMask[cur + 1] = 1;
+          ccQueue[bTail++] = cur + 1;
+        }
+        if (cy > 0 && morphMask[cur - mw] === 0 && work[cur - mw] < fgGate) {
+          morphMask[cur - mw] = 1;
+          ccQueue[bTail++] = cur - mw;
+        }
+        if (cy < mh - 1 && morphMask[cur + mw] === 0 && work[cur + mw] < fgGate) {
+          morphMask[cur + mw] = 1;
+          ccQueue[bTail++] = cur + mw;
+        }
+      }
+      for (let i = 0; i < total; i++) {
+        if (morphMask[i] === 0 && work[i] < 0.92) {
+          work[i] = Math.max(work[i], 0.95);
+        }
+      }
+
+      // Full-Body Connected-Component Isolation:
+      // Keeps ALL components anchored by Face, Pose (shoulders, torso, hips, knees, ankles, feet), or Hand landmarks,
+      // as well as the primary body region when anchors are momentarily occluded.
+      const ccKeep = this.ccKeep;
+      morphMask.fill(0);
       ccKeep.fill(0);
-      const minPersonArea = Math.max(24, Math.floor(total * 0.015));
-      const minHandArea = Math.max(12, Math.floor(total * 0.004));
+      const minPersonArea = Math.max(20, Math.floor(total * 0.012));
+      const minHandArea = Math.max(10, Math.floor(total * 0.003));
+      const hasPoseAnchors = this.cachedPoses.length > 0;
       const hasFaceAnchors = Boolean(faceAnchors && faceAnchors.length > 0);
 
       const compIndices: number[] = [];
       const compOffsets: number[] = [];
       const compLengths: number[] = [];
-      const compIsFace: boolean[] = [];
-      const compIsHand: boolean[] = [];
+      const compIsAnchored: boolean[] = [];
       let bestFallbackIdx = -1;
       let bestFallbackScore = 0;
 
@@ -544,8 +684,7 @@ export class SelfieSegmentationService {
           let head = 0;
           let tail = 0;
           let maxPeak = 0;
-          let hitsHandAnchor = false;
-          let hitsFaceAnchor = false;
+          let hitsBodyAnchor = false;
           morphMask[i] = 1;
           ccQueue[tail++] = i;
 
@@ -556,68 +695,70 @@ export class SelfieSegmentationService {
             const cy = Math.floor(cur / mw);
             const cx = cur - cy * mw;
 
-            if (!hitsFaceAnchor && faceAnchors && faceAnchors.length > 0) {
+            if (!hitsBodyAnchor && faceAnchors && faceAnchors.length > 0) {
               for (let fIdx = 0; fIdx < faceAnchors.length; fIdx++) {
                 const fa = faceAnchors[fIdx];
-                if (Math.abs(cx - fa.centerX * mw) < 12 && Math.abs(cy - fa.centerY * mh) < 12) {
-                  hitsFaceAnchor = true;
+                if (Math.abs(cx - fa.centerX * mw) < 14 && Math.abs(cy - fa.centerY * mh) < 14) {
+                  hitsBodyAnchor = true;
                   break;
                 }
               }
             }
 
-            if (!hitsHandAnchor && this.cachedHands.length > 0) {
+            if (!hitsBodyAnchor && hasPoseAnchors) {
+              for (let pIdx = 0; pIdx < this.cachedPoses.length; pIdx++) {
+                const pose = this.cachedPoses[pIdx];
+                for (let lmIdx = 0; lmIdx < pose.length; lmIdx++) {
+                  const lm = pose[lmIdx];
+                  if ((lm.visibility ?? 1) < 0.35) continue;
+                  if (Math.abs(cx - lm.x * mw) < 10 && Math.abs(cy - lm.y * mh) < 10) {
+                    hitsBodyAnchor = true;
+                    break;
+                  }
+                }
+                if (hitsBodyAnchor) break;
+              }
+            }
+
+            if (!hitsBodyAnchor && this.cachedHands.length > 0) {
               for (let hIdx = 0; hIdx < this.cachedHands.length; hIdx++) {
                 const palm = this.cachedHands[hIdx][9];
-                if (palm && Math.abs(cx - palm.x * mw) < 6 && Math.abs(cy - palm.y * mh) < 6) {
-                  hitsHandAnchor = true;
+                if (palm && Math.abs(cx - palm.x * mw) < 8 && Math.abs(cy - palm.y * mh) < 8) {
+                  hitsBodyAnchor = true;
                   break;
                 }
               }
             }
 
-            if (cx > 0) {
-              const n = cur - 1;
-              if (morphMask[n] === 0 && work[n] >= fgGate) {
-                morphMask[n] = 1;
-                ccQueue[tail++] = n;
-              }
+            if (cx > 0 && morphMask[cur - 1] === 0 && work[cur - 1] >= fgGate) {
+              morphMask[cur - 1] = 1;
+              ccQueue[tail++] = cur - 1;
             }
-            if (cx < mw - 1) {
-              const n = cur + 1;
-              if (morphMask[n] === 0 && work[n] >= fgGate) {
-                morphMask[n] = 1;
-                ccQueue[tail++] = n;
-              }
+            if (cx < mw - 1 && morphMask[cur + 1] === 0 && work[cur + 1] >= fgGate) {
+              morphMask[cur + 1] = 1;
+              ccQueue[tail++] = cur + 1;
             }
-            if (cy > 0) {
-              const n = cur - mw;
-              if (morphMask[n] === 0 && work[n] >= fgGate) {
-                morphMask[n] = 1;
-                ccQueue[tail++] = n;
-              }
+            if (cy > 0 && morphMask[cur - mw] === 0 && work[cur - mw] >= fgGate) {
+              morphMask[cur - mw] = 1;
+              ccQueue[tail++] = cur - mw;
             }
-            if (cy < mh - 1) {
-              const n = cur + mw;
-              if (morphMask[n] === 0 && work[n] >= fgGate) {
-                morphMask[n] = 1;
-                ccQueue[tail++] = n;
-              }
+            if (cy < mh - 1 && morphMask[cur + mw] === 0 && work[cur + mw] >= fgGate) {
+              morphMask[cur + mw] = 1;
+              ccQueue[tail++] = cur + mw;
             }
           }
 
-          if (tail >= minHandArea && maxPeak >= 0.84) {
+          if (tail >= minHandArea && maxPeak >= 0.80) {
             const cIdx = compOffsets.length;
             compOffsets.push(compIndices.length);
             compLengths.push(tail);
             for (let k = 0; k < tail; k++) {
               compIndices.push(ccQueue[k]);
             }
-            compIsFace.push(hitsFaceAnchor);
-            compIsHand.push(hitsHandAnchor);
+            compIsAnchored.push(hitsBodyAnchor);
             const score = tail * maxPeak;
 
-            if (tail >= minPersonArea && maxPeak >= 0.88 && score > bestFallbackScore) {
+            if (tail >= minPersonArea && maxPeak >= 0.84 && score > bestFallbackScore) {
               bestFallbackScore = score;
               bestFallbackIdx = cIdx;
             }
@@ -625,14 +766,15 @@ export class SelfieSegmentationService {
         }
       }
 
-      const anyCompHasFace = hasFaceAnchors && compIsFace.some(Boolean);
+      const anyAnchored = (hasFaceAnchors || hasPoseAnchors || this.cachedHands.length > 0) && compIsAnchored.some(Boolean);
       for (let c = 0; c < compOffsets.length; c++) {
-        const keep = anyCompHasFace
-          ? compIsFace[c] || compIsHand[c]
-          : c === bestFallbackIdx || compIsHand[c];
+        const len = compLengths[c];
+        // Keep anchored components, the largest body fallback, OR substantial foreground limbs/clothing (> 3% frame)
+        const keep = anyAnchored
+          ? compIsAnchored[c] || c === bestFallbackIdx || len >= minPersonArea * 2.2
+          : c === bestFallbackIdx || len >= minPersonArea;
         if (keep) {
           const off = compOffsets[c];
-          const len = compLengths[c];
           for (let k = 0; k < len; k++) {
             ccKeep[compIndices[off + k]] = 1;
           }
@@ -725,14 +867,28 @@ export class SelfieSegmentationService {
         filtered.set(work);
       }
 
-      // Step 4: Motion-Adaptive Temporal EMA + Tight Smoothstep Feathering
+      // Step 4: Self-Healing Motion-Adaptive Temporal EMA + Tight Smoothstep Feathering
       const data = this.outImageData.data;
       const prev = this.prevMask;
+
+      let sumDelta = 0;
+      for (let i = 0; i < total; i += 8) {
+        sumDelta += Math.abs(filtered[i] - prev[i]);
+      }
+      const meanDelta = sumDelta / Math.max(1, Math.ceil(total / 8));
+      // When sudden motion, camera jump, or lighting shift occurs, adapt immediately instead of ghosting
+      const rapidReset = forceFreshDetect || meanDelta > 0.14;
 
       for (let i = 0; i < total; i++) {
         const personVal = filtered[i];
         const delta = Math.abs(personVal - prev[i]);
-        const emaWeight = delta > 0.25 ? 0.90 : personVal > prev[i] ? 0.68 : 0.56;
+        const emaWeight = rapidReset
+          ? 0.94
+          : delta > 0.22
+            ? 0.90
+            : personVal > prev[i]
+              ? 0.72
+              : 0.60;
         const smoothed = emaWeight * personVal + (1 - emaWeight) * prev[i];
         prev[i] = smoothed;
         const alpha = smoothed < lowEdge ? 0 : Math.round(smoothstep(lowEdge, highEdge, smoothed) * 255);
@@ -754,6 +910,7 @@ export class SelfieSegmentationService {
   resetSmoothing() {
     this.prevMask = null;
     this.cachedHands = [];
+    this.cachedPoses = [];
     this.hasCalibratedSkin = false;
     this.lastValidMaskFrame = null;
   }
@@ -761,8 +918,10 @@ export class SelfieSegmentationService {
   dispose() {
     this.segmenter?.close();
     this.handLandmarker?.close();
+    this.poseLandmarker?.close();
     this.segmenter = null;
     this.handLandmarker = null;
+    this.poseLandmarker = null;
     this.loadingPromise = null;
     this.prevMask = null;
     this.cachedHands = [];
