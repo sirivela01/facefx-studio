@@ -1033,6 +1033,116 @@ export const DEFAULT_COVER_DESIGN_CONFIG: CoverDesignConfig = {
   openingCardDurationSec: 2.0,
 };
 
+export type AiCutoutBgType =
+  | 'transparent'
+  | 'solid'
+  | 'custom-image'
+  | 'custom-video'
+  | 'blur'
+  | 'cinematic'
+  | 'gradient';
+
+export type AiCutoutManualTool =
+  | 'add-point'
+  | 'remove-point'
+  | 'add-brush'
+  | 'remove-brush';
+
+export interface AiCutoutPoint {
+  id: string;
+  x: number; // normalized [0..1] in source frame space
+  y: number;
+  type: 'include' | 'exclude';
+  refTimeSec: number;
+  refAnchorX?: number;
+  refAnchorY?: number;
+}
+
+export interface AiCutoutBrushStroke {
+  id: string;
+  type: 'include' | 'exclude';
+  radius: number; // px relative to 320px mask grid (6..48)
+  points: { x: number; y: number }[]; // normalized [0..1]
+  refAnchorX?: number;
+  refAnchorY?: number;
+}
+
+export type AiCutoutGradientId =
+  | 'cyber-aurora'
+  | 'sunset-gold'
+  | 'crimson-noir'
+  | 'emerald-mist'
+  | 'royal-violet'
+  | 'midnight-ocean';
+
+export interface AiCutoutConfig {
+  enabled: boolean;
+  mode: 'auto' | 'manual';
+  trackSubject: boolean;
+  manualTool: AiCutoutManualTool;
+  brushRadius: number; // 8..54
+  points: AiCutoutPoint[];
+  strokes: AiCutoutBrushStroke[];
+  // Edge & Matte Refinement
+  edgeFeather: number; // 0..100
+  edgeSmooth: number; // 0..100
+  edgeShift: number; // -15..15 (contract/expand)
+  hairDetailBoost: number; // 0..100
+  // Subject Transform & Separation
+  subjectScale: number; // 0.4..2.4
+  subjectX: number; // -60..60 %
+  subjectY: number; // -60..60 %
+  subjectDropShadow: number; // 0..100
+  layerOrder: 'subject-front' | 'soft-blend';
+  // Background Replacement
+  bgType: AiCutoutBgType;
+  bgSolidColor: string;
+  bgGradientId: AiCutoutGradientId;
+  bgPresetId: string | null;
+  bgCustomImageUrl: string | null;
+  bgCustomImageName?: string;
+  bgCustomVideoUrl: string | null;
+  bgCustomVideoName?: string;
+  bgBlurIntensity: number; // 4..36
+  bgBrightness: number; // 50..160
+  bgContrast: number; // 50..160
+  bgScale: number; // 1.0..2.0
+  // Preview & Analysis
+  showBeforeAfter: boolean;
+  beforeAfterSplit: number; // 0.1..0.9
+}
+
+export const DEFAULT_AI_CUTOUT_CONFIG: AiCutoutConfig = {
+  enabled: false,
+  mode: 'auto',
+  trackSubject: true,
+  manualTool: 'add-point',
+  brushRadius: 22,
+  points: [],
+  strokes: [],
+  edgeFeather: 52,
+  edgeSmooth: 48,
+  edgeShift: 0,
+  hairDetailBoost: 68,
+  subjectScale: 1.0,
+  subjectX: 0,
+  subjectY: 0,
+  subjectDropShadow: 18,
+  layerOrder: 'subject-front',
+  bgType: 'transparent',
+  bgSolidColor: '#0f172a',
+  bgGradientId: 'cyber-aurora',
+  bgPresetId: 'studio-minimalist',
+  bgCustomImageUrl: null,
+  bgCustomVideoUrl: null,
+  bgBlurIntensity: 18,
+  bgBrightness: 100,
+  bgContrast: 105,
+  bgScale: 1.0,
+  showBeforeAfter: false,
+  beforeAfterSplit: 0.5,
+};
+
 export interface StudioProject {
   id: string;
   name: string;
@@ -1046,6 +1156,7 @@ export interface StudioProject {
   activeMaskId: string | null;
   maskCustomization: MaskCustomization;
   backgroundConfig?: VirtualBackgroundConfig;
+  aiCutout?: AiCutoutConfig;
   microphoneConfig?: MicrophoneConfig;
   cameraEnhance?: CameraEnhanceConfig;
   activeFilterId: string | null;

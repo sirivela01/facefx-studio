@@ -1,5 +1,6 @@
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import {
+  AiCutoutConfig,
   AspectRatio,
   AudioTrack,
   CameraEnhanceConfig,
@@ -45,6 +46,7 @@ import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
 import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
 import { selfieSegmentationService, SegmentationMaskFrame } from '@/backgrounds/selfieSegmentationService';
 import { drawMicrophoneOnCanvas } from '@/microphone/microphoneRenderer';
+import { AiCutoutEngine, CutoutMaskResult, preloadCutoutBgImage } from '@/cutout/aiCutoutEngine';
 
 export interface ExportJobInput {
   settings: ExportSettings;
@@ -57,6 +59,7 @@ export interface ExportJobInput {
   maskCustomization: MaskCustomization;
   cameraEnhance?: CameraEnhanceConfig;
   backgroundConfig?: VirtualBackgroundConfig;
+  aiCutout?: AiCutoutConfig;
   microphoneConfig?: MicrophoneConfig;
   mirrored?: boolean;
   zoom?: number;
@@ -81,6 +84,9 @@ interface ExportPipelineExtras {
   bgCompositor: VirtualBackgroundCompositor | null;
   useSegmentation: boolean;
   lastSegMask: SegmentationMaskFrame | null;
+  cutoutEngine: AiCutoutEngine | null;
+  lastCutoutMask: CutoutMaskResult | null;
+  cutoutBgVideo: HTMLVideoElement | null;
 }
 
 export interface ExportJobResult {
@@ -756,15 +762,17 @@ function renderTimelineFrameToCanvas(
           drawH = width / vidAspect;
         }
 
+        const useAiCutout = Boolean(input.aiCutout?.enabled && extras?.cutoutEngine);
         const useVirtualBg = Boolean(
-          extras?.useSegmentation &&
+          !useAiCutout &&
+            extras?.useSegmentation &&
             extras.bgCompositor &&
             input.backgroundConfig?.enabled &&
             input.backgroundConfig.mode !== 'none'
         );
 
         // Adaptive AI detection runs on the prepared source frame (aligned with live camera coords when cover-cropped)
-        if ((activeMask && maskStage && smoother) || useVirtualBg) {
+        if ((activeMask && maskStage && smoother) || useVirtualBg || useAiCutout) {
           const stride = input.highPrecisionMaskTracking ? 1 : fps >= 48 ? 6 : 4;
           if (allowDetect && (frameIndex % stride === 0 || nextFaces.length === 0)) {
             const detected = faceLandmarkerService.detectVideoFrame(workSource, timelineSec * 1000, {
@@ -777,7 +785,19 @@ function renderTimelineFrameToCanvas(
               nextFaces = held ? [held] : [];
             }
           }
-          if (useVirtualBg && extras?.bgCompositor) {
+          if (useAiCutout && extras?.cutoutEngine && input.aiCutout) {
+            if (allowDetect || !extras.lastCutoutMask || frameIndex % 2 === 0) {
+              const cm = extras.cutoutEngine.computeMaskForFrame(
+                active.clip.id,
+                workSource,
+                active.localTime,
+                input.aiCutout,
+                nextFaces,
+                false
+              );
+              if (cm) extras.lastCutoutMask = cm;
+            }
+          } else if (useVirtualBg && extras?.bgCompositor) {
             if (allowDetect || !extras.lastSegMask) {
               extras.lastSegMask = selfieSegmentationService.segmentFrame(
                 workSource,
@@ -790,7 +810,36 @@ function renderTimelineFrameToCanvas(
         }
 
         let drewViaVirtualBg = false;
-        if (useVirtualBg && extras?.bgCompositor && input.backgroundConfig) {
+        if (useAiCutout && extras?.cutoutEngine && input.aiCutout) {
+          const bgVid = extras.cutoutBgVideo;
+          if (bgVid && input.aiCutout.bgType === 'custom-video' && bgVid.readyState >= 2) {
+            const bgDur = Number.isFinite(bgVid.duration) && bgVid.duration > 0.2 ? bgVid.duration : 0;
+            if (bgDur > 0) {
+              const targetBgT = active.localTime % bgDur;
+              if (!bgVid.seeking && Math.abs(bgVid.currentTime - targetBgT) > 0.08) {
+                bgVid.currentTime = targetBgT;
+              }
+            }
+          }
+          extras.cutoutEngine.renderComposite(
+            offCtx,
+            workSource,
+            width,
+            height,
+            { ...input.aiCutout, showBeforeAfter: false },
+            extras.lastCutoutMask,
+            {
+              drawCheckerboard: false,
+              alphaOpaqueBase: settings.format === 'mp4',
+              customBgVideo: bgVid,
+              cssFilter,
+              flipH: mirrorFrame,
+              clipRotateDeg: active.clip.rotate,
+              clipCrop: active.clip.crop,
+            }
+          );
+          drewViaVirtualBg = true;
+        } else if (useVirtualBg && extras?.bgCompositor && input.backgroundConfig) {
           drewViaVirtualBg = extras.bgCompositor.render(
             offCtx,
             workSource,
@@ -866,7 +915,18 @@ function renderTimelineFrameToCanvas(
             timelineSec
           );
           if (maskCanvas) {
-            offCtx.drawImage(maskCanvas, 0, 0, width, height);
+            if (useAiCutout && input.aiCutout) {
+              offCtx.save();
+              const dx = (input.aiCutout.subjectX / 100) * width;
+              const dy = (input.aiCutout.subjectY / 100) * height;
+              const sc = Math.max(0.35, Math.min(2.5, input.aiCutout.subjectScale));
+              offCtx.translate(width / 2 + dx, height / 2 + dy);
+              offCtx.scale(sc, sc);
+              offCtx.drawImage(maskCanvas, -width / 2, -height / 2, width, height);
+              offCtx.restore();
+            } else {
+              offCtx.drawImage(maskCanvas, 0, 0, width, height);
+            }
           }
         }
 
@@ -975,24 +1035,53 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     })
   );
 
-  // Optional 3D Face Mask Stage, Pro HD Enhancer, Virtual BG Segmentation & offline audio mix prepared in parallel
+  // Optional 3D Face Mask Stage, Pro HD Enhancer, AI Cutout / Virtual BG Segmentation & offline audio mix prepared in parallel
   const activeMask = settings.includeMasks ? getMaskById(input.activeMaskId) : null;
-  const useSeg = Boolean(input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none');
+  const useCutout = Boolean(input.aiCutout?.enabled);
+  const useSeg = Boolean(
+    !useCutout && input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none'
+  );
+  if (useCutout && input.aiCutout?.bgType === 'custom-image' && input.aiCutout.bgCustomImageUrl) {
+    preloadCutoutBgImage(input.aiCutout.bgCustomImageUrl);
+  }
+
+  let cutoutBgVideo: HTMLVideoElement | null = null;
+  if (useCutout && input.aiCutout?.bgType === 'custom-video' && input.aiCutout.bgCustomVideoUrl) {
+    const bv = document.createElement('video');
+    bv.src = input.aiCutout.bgCustomVideoUrl;
+    bv.muted = true;
+    bv.playsInline = true;
+    bv.preload = 'auto';
+    await new Promise<void>((resolve) => {
+      if (bv.readyState >= 2) {
+        resolve();
+        return;
+      }
+      bv.onloadeddata = () => resolve();
+      bv.onerror = () => resolve();
+      setTimeout(resolve, 2500);
+    });
+    cutoutBgVideo = bv;
+  }
+
   const extras: ExportPipelineExtras = {
     enhancer: input.cameraEnhance?.enabled ? new CameraQualityEnhancer() : null,
     bgCompositor: useSeg ? new VirtualBackgroundCompositor() : null,
     useSegmentation: useSeg,
     lastSegMask: null,
+    cutoutEngine: useCutout ? new AiCutoutEngine() : null,
+    lastCutoutMask: null,
+    cutoutBgVideo,
   };
 
   const [mixedAudioBuffer, maskResources] = await Promise.all([
     renderOfflineAudioMix(input, totalDuration, 48000, introDur),
-    activeMask || useSeg
+    activeMask || useSeg || useCutout
       ? (async (): Promise<{ maskStage: ThreeMaskStage | null; smoother: ExpressionSmoother | null }> => {
           try {
             await Promise.all([
               faceLandmarkerService.init(),
-              useSeg ? selfieSegmentationService.init() : Promise.resolve(null),
+              useSeg || useCutout ? selfieSegmentationService.init() : Promise.resolve(null),
             ]);
             return {
               maskStage: activeMask ? new ThreeMaskStage() : null,
@@ -1304,6 +1393,11 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
         }
         maskStage?.dispose();
         extras.enhancer?.dispose();
+        extras.cutoutEngine?.dispose();
+        if (extras.cutoutBgVideo) {
+          extras.cutoutBgVideo.pause();
+          extras.cutoutBgVideo.removeAttribute('src');
+        }
       }
     }
   }
@@ -1432,6 +1526,11 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
     await audioCtx.close().catch(() => {});
     maskStage?.dispose();
     extras.enhancer?.dispose();
+    extras.cutoutEngine?.dispose();
+    if (extras.cutoutBgVideo) {
+      extras.cutoutBgVideo.pause();
+      extras.cutoutBgVideo.removeAttribute('src');
+    }
   }
 
   let rawBlob = await stoppedPromise;

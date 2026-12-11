@@ -33,8 +33,11 @@ import {
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
 import {
+  AiCutoutConfig,
+  AiCutoutPoint,
   AspectRatio,
   ColorAdjustments,
+  DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_FRAME_CONFIG,
   DEFAULT_VISUAL_EFFECTS,
@@ -74,8 +77,10 @@ import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { CanvasFrameStabilizer } from '@/camera/frameBuffer';
+import { aiCutoutEngine, CutoutMaskResult, preloadCutoutBgImage } from '@/cutout/aiCutoutEngine';
+import { AiCutoutPanel } from '@/components/AiCutoutPanel';
 
-type InspectorTab = 'clips' | 'filters' | 'frames' | 'text' | 'fx';
+type InspectorTab = 'clips' | 'cutout' | 'filters' | 'frames' | 'text' | 'fx';
 
 const ASPECT_RATIOS: { id: AspectRatio; label: string }[] = [
   { id: '16:9', label: '16:9' },
@@ -128,8 +133,37 @@ export const VideoEditorPage: React.FC = () => {
   const seekPendingSegRef = useRef<string | null>(null);
   const lastFaceDetectAtRef = useRef(0);
   const lastDetectedFacesRef = useRef<SmoothedExpressionState[]>([]);
+  const customBgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const lastCutoutMaskRef = useRef<CutoutMaskResult | null>(null);
+  const lastCutoutAtRef = useRef(0);
+  const cutoutAnalyzeAbortRef = useRef<AbortController | null>(null);
+  const activeBrushStrokeRef = useRef<{
+    id: string;
+    type: 'include' | 'exclude';
+    radius: number;
+    points: { x: number; y: number }[];
+    refAnchorX: number;
+    refAnchorY: number;
+  } | null>(null);
 
-  const [tab, setTab] = useState<InspectorTab>('clips');
+  const [tab, setTab] = useState<InspectorTab>(() => {
+    try {
+      if (sessionStorage.getItem('facefx_open_cutout') === '1') {
+        sessionStorage.removeItem('facefx_open_cutout');
+        return 'cutout';
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'clips';
+  });
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const [cutoutProcessing, setCutoutProcessing] = useState<{
+    active: boolean;
+    progress: number;
+    stage: string;
+  }>({ active: false, progress: 0, stage: '' });
   const [filterCat, setFilterCat] = useState<FilterCategory | 'all'>('all');
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     project.clips[0]?.id ?? null
@@ -181,9 +215,55 @@ export const VideoEditorPage: React.FC = () => {
   useEffect(() => {
     threeStageRef.current = new ThreeMaskStage();
     return () => {
+      cutoutAnalyzeAbortRef.current?.abort();
+      if (customBgVideoRef.current) {
+        customBgVideoRef.current.pause();
+        customBgVideoRef.current.removeAttribute('src');
+        customBgVideoRef.current = null;
+      }
       threeStageRef.current?.dispose();
     };
   }, []);
+
+  // Warm up AI Cutout neural segmentation whenever enabled
+  useEffect(() => {
+    if (project.aiCutout?.enabled) {
+      void aiCutoutEngine.ensureInitialized().then(() => renderPreviewRef.current());
+    }
+  }, [project.aiCutout?.enabled]);
+
+  // Preload custom background image for AI Cutout and redraw immediately once decoded
+  const cutoutBgImageUrl = project.aiCutout?.bgCustomImageUrl ?? null;
+  useEffect(() => {
+    if (!cutoutBgImageUrl) return;
+    const loaded = preloadCutoutBgImage(cutoutBgImageUrl, () => renderPreviewRef.current());
+    if (loaded) renderPreviewRef.current();
+  }, [cutoutBgImageUrl]);
+
+  // Manage looping/synced custom background video element for AI Cutout
+  const cutoutBgVideoUrl = project.aiCutout?.bgCustomVideoUrl ?? null;
+  useEffect(() => {
+    if (!cutoutBgVideoUrl) {
+      if (customBgVideoRef.current) {
+        customBgVideoRef.current.pause();
+        customBgVideoRef.current.removeAttribute('src');
+        customBgVideoRef.current = null;
+      }
+      return;
+    }
+    const bv = document.createElement('video');
+    bv.src = cutoutBgVideoUrl;
+    bv.muted = true;
+    bv.loop = true;
+    bv.playsInline = true;
+    bv.preload = 'auto';
+    bv.onloadeddata = () => renderPreviewRef.current();
+    customBgVideoRef.current = bv;
+    return () => {
+      bv.pause();
+      bv.removeAttribute('src');
+    };
+  }, [cutoutBgVideoUrl]);
 
   // Preload hidden <video> elements for clips
   useEffect(() => {
@@ -528,71 +608,139 @@ export const VideoEditorPage: React.FC = () => {
       transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
     const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
 
-    ctx.save();
-    ctx.globalAlpha = active.clip.opacity * tr.alpha;
-    ctx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
-
-    let shakeX = 0;
-    let shakeY = 0;
-    if (!curCompare && curProj.visualEffects.cameraShake.enabled) {
-      const amp = (curProj.visualEffects.cameraShake.intensity / 100) * 12;
-      shakeX = Math.sin(curTime * 33) * amp;
-      shakeY = Math.cos(curTime * 29) * amp;
-    }
-
-    ctx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
-    ctx.rotate((active.clip.rotate * Math.PI) / 180 + tr.rotateRad);
-    ctx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
-
-    const crop = active.clip.crop;
-    const sx = crop.x * frameSource.width;
-    const sy = crop.y * frameSource.height;
-    const sw = Math.max(1, crop.width * frameSource.width);
-    const sh = Math.max(1, crop.height * frameSource.height);
-
-    const vidAspect = sw / sh;
-    const outAspect = width / height;
-    let drawW = width;
-    let drawH = height;
-    if (vidAspect > outAspect) drawW = height * vidAspect;
-    else drawH = width / vidAspect;
-
-    ctx.drawImage(frameSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.restore();
-
-    if (tr.flashAlpha > 0.01) {
-      ctx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
-      ctx.fillRect(0, 0, width, height);
-    }
-
-    // Apply 3D Mask preview on video with adaptive detection stride during playback
     const mask = getMaskById(curProj.activeMaskId);
-    if (!curCompare && mask && active.clip.appliedMaskId === mask.id && threeStageRef.current) {
+    const hasActiveMask = Boolean(!curCompare && mask && active.clip.appliedMaskId === mask.id && threeStageRef.current);
+    const curCutout: AiCutoutConfig = curProj.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+    const cutoutEnabled = Boolean(!curCompare && curCutout.enabled);
+
+    // Detect face landmarks if either AR Mask or Tracked AI Cutout needs face anchors
+    if (hasActiveMask || (cutoutEnabled && curCutout.trackSubject)) {
       const nowMs = performance.now();
       const shouldDetect =
         !playing ||
-        nowMs - lastFaceDetectAtRef.current >= 65 ||
+        nowMs - lastFaceDetectAtRef.current >= 55 ||
         lastDetectedFacesRef.current.length === 0;
       if (shouldDetect) {
         lastFaceDetectAtRef.current = nowMs;
-        const detected = faceLandmarkerService.detectVideoFrame(frameSource, curTime * 1000);
+        const detected = faceLandmarkerService.detectVideoFrame(frameSource, curTime * 1000, {
+          mouthThreshold: curProj.maskCustomization.mouthThreshold,
+        });
         if (detected.length > 0) {
           lastDetectedFacesRef.current = detected.map((f) => smootherRef.current.update(f, curTime * 1000));
         } else if (!playing) {
           lastDetectedFacesRef.current = [];
         }
       }
-      if (lastDetectedFacesRef.current.length > 0) {
-        const mc = threeStageRef.current.renderMasks(
-          mask,
+    }
+
+    if (cutoutEnabled) {
+      const bgVid = customBgVideoRef.current;
+      if (bgVid && curCutout.bgType === 'custom-video' && bgVid.readyState >= 2) {
+        const bgDur = Number.isFinite(bgVid.duration) && bgVid.duration > 0.2 ? bgVid.duration : 0;
+        if (playing) {
+          if (bgVid.paused) void bgVid.play().catch(() => {});
+        } else if (bgDur > 0) {
+          if (!bgVid.paused) bgVid.pause();
+          const targetBgT = active.localTime % bgDur;
+          if (!bgVid.seeking && Math.abs(bgVid.currentTime - targetBgT) > 0.08) {
+            bgVid.currentTime = targetBgT;
+          }
+        }
+      }
+
+      const nowMs = performance.now();
+      if (!playing || nowMs - lastCutoutAtRef.current >= 22 || !lastCutoutMaskRef.current) {
+        lastCutoutAtRef.current = nowMs;
+        const computed = aiCutoutEngine.computeMaskForFrame(
+          active.clip.id,
+          frameSource,
+          active.localTime,
+          curCutout,
           lastDetectedFacesRef.current,
-          curProj.maskCustomization,
-          width,
-          height,
-          false,
-          curTime
+          !playing
         );
-        if (mc) ctx.drawImage(mc, 0, 0, width, height);
+        if (computed) lastCutoutMaskRef.current = computed;
+      }
+
+      aiCutoutEngine.renderComposite(
+        ctx,
+        frameSource,
+        width,
+        height,
+        curCutout,
+        lastCutoutMaskRef.current,
+        {
+          drawCheckerboard: true,
+          customBgVideo: bgVid,
+          cssFilter,
+          flipH: active.clip.flipH,
+          clipRotateDeg: active.clip.rotate,
+          clipCrop: active.clip.crop,
+        }
+      );
+    } else {
+      ctx.save();
+      ctx.globalAlpha = active.clip.opacity * tr.alpha;
+      ctx.filter = tr.blurPx > 0 ? `${cssFilter === 'none' ? '' : cssFilter + ' '}blur(${tr.blurPx}px)` : cssFilter;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (!curCompare && curProj.visualEffects.cameraShake.enabled) {
+        const amp = (curProj.visualEffects.cameraShake.intensity / 100) * 12;
+        shakeX = Math.sin(curTime * 33) * amp;
+        shakeY = Math.cos(curTime * 29) * amp;
+      }
+
+      ctx.translate(width / 2 + tr.translateX + shakeX, height / 2 + tr.translateY + shakeY);
+      ctx.rotate((active.clip.rotate * Math.PI) / 180 + tr.rotateRad);
+      ctx.scale((active.clip.flipH ? -1 : 1) * tr.scale, tr.scale);
+
+      const crop = active.clip.crop;
+      const sx = crop.x * frameSource.width;
+      const sy = crop.y * frameSource.height;
+      const sw = Math.max(1, crop.width * frameSource.width);
+      const sh = Math.max(1, crop.height * frameSource.height);
+
+      const vidAspect = sw / sh;
+      const outAspect = width / height;
+      let drawW = width;
+      let drawH = height;
+      if (vidAspect > outAspect) drawW = height * vidAspect;
+      else drawH = width / vidAspect;
+
+      ctx.drawImage(frameSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+
+      if (tr.flashAlpha > 0.01) {
+        ctx.fillStyle = `rgba(255,255,255,${tr.flashAlpha})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
+
+    // Apply 3D Mask preview (follows cutout subject transform if AI Cutout moved/zoomed subject)
+    if (hasActiveMask && mask && threeStageRef.current && lastDetectedFacesRef.current.length > 0) {
+      const mc = threeStageRef.current.renderMasks(
+        mask,
+        lastDetectedFacesRef.current,
+        curProj.maskCustomization,
+        width,
+        height,
+        false,
+        curTime
+      );
+      if (mc) {
+        if (cutoutEnabled) {
+          ctx.save();
+          const dx = (curCutout.subjectX / 100) * width;
+          const dy = (curCutout.subjectY / 100) * height;
+          const sc = Math.max(0.35, Math.min(2.5, curCutout.subjectScale));
+          ctx.translate(width / 2 + dx, height / 2 + dy);
+          ctx.scale(sc, sc);
+          ctx.drawImage(mc, -width / 2, -height / 2, width, height);
+          ctx.restore();
+        } else {
+          ctx.drawImage(mc, 0, 0, width, height);
+        }
       }
     }
 
@@ -602,6 +750,10 @@ export const VideoEditorPage: React.FC = () => {
       renderFrameOnCanvas(ctx, width, height, curProj.frameConfig, curTime);
       renderOverlaysOnCanvas(ctx, width, height, curProj.overlays, curTime);
       renderSubtitlesOnCanvas(ctx, width, height, curProj.subtitleCues, curProj.subtitles, curTime);
+    }
+
+    if (tabRef.current === 'cutout' && cutoutEnabled) {
+      aiCutoutEngine.drawInteractiveOverlay(ctx, width, height, curCutout, active.clip.flipH);
     }
 
     blitToDisplay();
@@ -771,6 +923,185 @@ export const VideoEditorPage: React.FC = () => {
     redo,
     undo,
   ]);
+
+  const updateAiCutout = useCallback(
+    (next: AiCutoutConfig, recordUndo = false) => {
+      updateProject((p) => ({ ...p, aiCutout: next }), recordUndo);
+    },
+    [updateProject]
+  );
+
+  const mapPointerToSourceNorm = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+    const uDisp = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const vDisp = (e.clientY - rect.top) / Math.max(1, rect.height);
+
+    // Invert subject position & zoom so manual clicks map directly onto source frame coordinates
+    const sc = Math.max(0.35, Math.min(2.5, curCutout.subjectScale));
+    const dxNorm = curCutout.subjectX / 100;
+    const dyNorm = curCutout.subjectY / 100;
+    let srcX = 0.5 + (uDisp - 0.5 - dxNorm) / sc;
+    const srcY = 0.5 + (vDisp - 0.5 - dyNorm) / sc;
+    if (selectedClip?.flipH) srcX = 1 - srcX;
+    return {
+      x: Math.max(0.01, Math.min(0.99, srcX)),
+      y: Math.max(0.01, Math.min(0.99, srcY)),
+    };
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+    if (tab !== 'cutout' || !curCutout.enabled || curCutout.mode !== 'manual' || !selectedClip) return;
+    const pt = mapPointerToSourceNorm(e);
+    if (!pt) return;
+    const anchor = aiCutoutEngine.getLastAnchor();
+
+    if (curCutout.manualTool === 'add-point' || curCutout.manualTool === 'remove-point') {
+      const nextPt: AiCutoutPoint = {
+        id: `cpt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        x: pt.x,
+        y: pt.y,
+        type: curCutout.manualTool === 'add-point' ? 'include' : 'exclude',
+        refTimeSec: playheadRef.current,
+        refAnchorX: anchor.x,
+        refAnchorY: anchor.y,
+      };
+      updateAiCutout(
+        { ...curCutout, points: [...curCutout.points, nextPt] },
+        true
+      );
+      showToast(nextPt.type === 'include' ? 'Added subject selection point' : 'Excluded area point');
+      return;
+    }
+
+    activeBrushStrokeRef.current = {
+      id: `cst_${Date.now()}`,
+      type: curCutout.manualTool === 'add-brush' ? 'include' : 'exclude',
+      radius: curCutout.brushRadius,
+      points: [pt],
+      refAnchorX: anchor.x,
+      refAnchorY: anchor.y,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const activeStroke = activeBrushStrokeRef.current;
+    if (!activeStroke) return;
+    const pt = mapPointerToSourceNorm(e);
+    if (!pt) return;
+    const prev = activeStroke.points[activeStroke.points.length - 1];
+    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.008) return;
+    activeStroke.points.push(pt);
+    const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+    aiCutoutEngine.clearCache();
+    updateAiCutout(
+      {
+        ...curCutout,
+        strokes: [
+          ...curCutout.strokes.filter((s) => s.id !== activeStroke.id),
+          { ...activeStroke, points: [...activeStroke.points] },
+        ],
+      },
+      false
+    );
+  };
+
+  const handleCanvasPointerUp = () => {
+    if (!activeBrushStrokeRef.current) return;
+    const finished = {
+      ...activeBrushStrokeRef.current,
+      points: [...activeBrushStrokeRef.current.points],
+    };
+    activeBrushStrokeRef.current = null;
+    const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+    updateAiCutout(
+      {
+        ...curCutout,
+        strokes: [...curCutout.strokes.filter((s) => s.id !== finished.id), finished],
+      },
+      true
+    );
+    showToast('Applied manual brush refinement');
+  };
+
+  const handleAnalyzeFullVideoCutout = async () => {
+    const clip = selectedClip;
+    if (!clip) return;
+    const v = videoElementsRef.current.get(clip.objectUrl);
+    if (!v) return;
+
+    setIsPlaying(false);
+    cutoutAnalyzeAbortRef.current?.abort();
+    const abortCtrl = new AbortController();
+    cutoutAnalyzeAbortRef.current = abortCtrl;
+    setCutoutProcessing({ active: true, progress: 2, stage: 'Initializing AI Cutout model...' });
+
+    try {
+      await Promise.all([aiCutoutEngine.ensureInitialized(), faceLandmarkerService.init()]);
+      const curCutout = projectRef.current.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
+      const startT = clip.trimStart;
+      const endT = clip.trimEnd;
+      const stepSec = 1 / 12; // 12 tracking keyframes/sec (fast + smooth!)
+      const totalSteps = Math.max(1, Math.ceil((endT - startT) / stepSec));
+
+      const probeCanvas = document.createElement('canvas');
+      const pw = Math.max(2, v.videoWidth || 1280);
+      const ph = Math.max(2, v.videoHeight || 720);
+      probeCanvas.width = pw;
+      probeCanvas.height = ph;
+      const pCtx = probeCanvas.getContext('2d');
+      if (!pCtx) throw new Error('Canvas unavailable for cutout analysis');
+
+      for (let i = 0; i <= totalSteps; i++) {
+        if (abortCtrl.signal.aborted) {
+          showToast('Cutout tracking analysis stopped');
+          return;
+        }
+        const t = Math.min(endT, startT + i * stepSec);
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            v.removeEventListener('seeked', done);
+            resolve();
+          };
+          if (Math.abs(v.currentTime - t) < 0.02 && v.readyState >= 2) {
+            resolve();
+            return;
+          }
+          v.addEventListener('seeked', done);
+          v.currentTime = t;
+          setTimeout(done, 220);
+        });
+
+        pCtx.drawImage(v, 0, 0, pw, ph);
+        const faces = faceLandmarkerService.detectVideoFrame(probeCanvas, performance.now());
+        aiCutoutEngine.computeMaskForFrame(clip.id, probeCanvas, t, curCutout, faces, false);
+
+        const pct = Math.min(100, Math.round(((i + 1) / (totalSteps + 1)) * 100));
+        setCutoutProcessing({
+          active: true,
+          progress: pct,
+          stage: `Tracking subject (${t.toFixed(1)}s / ${endT.toFixed(1)}s)...`,
+        });
+        await new Promise((r) => setTimeout(r, 0));
+      }
+
+      setCutoutProcessing({ active: false, progress: 100, stage: 'Tracking complete' });
+      renderPreviewRef.current();
+      showToast('AI Cutout analyzed & tracked across the entire video!');
+    } catch (err) {
+      setCutoutProcessing({ active: false, progress: 0, stage: '' });
+      showToast(err instanceof Error ? err.message : 'Cutout processing failed');
+    } finally {
+      cutoutAnalyzeAbortRef.current = null;
+    }
+  };
 
   const handleCreateDemoClip = async () => {
     const c = document.createElement('canvas');
@@ -1011,6 +1342,30 @@ export const VideoEditorPage: React.FC = () => {
           </div>
 
           <button
+            onClick={() => {
+              setTab('cutout');
+              if (!(project.aiCutout?.enabled)) {
+                updateProject(
+                  (p) => ({
+                    ...p,
+                    aiCutout: { ...(p.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG), enabled: true },
+                  }),
+                  true
+                );
+              }
+            }}
+            data-testid="toolbar-ai-cutout-btn"
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition ${
+              tab === 'cutout' || project.aiCutout?.enabled
+                ? 'bg-cyan-500/25 border-cyan-400/60 text-white shadow-neon'
+                : 'bg-white/5 hover:bg-white/10 border-white/15 text-cyan-200'
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5 text-cyan-400" />
+            AI Cutout
+          </button>
+
+          <button
             onClick={() => setNav('audio')}
             className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center gap-1.5"
           >
@@ -1053,7 +1408,18 @@ export const VideoEditorPage: React.FC = () => {
           </div>
 
           <div className="relative bg-[#040408] rounded-2xl border border-white/10 flex items-center justify-center min-h-[280px] sm:min-h-[380px] max-h-[480px] overflow-hidden">
-            <canvas ref={canvasRef} className="max-w-full max-h-[460px] object-contain" />
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              className={`max-w-full max-h-[460px] object-contain ${
+                tab === 'cutout' && project.aiCutout?.enabled && project.aiCutout?.mode === 'manual'
+                  ? 'cursor-crosshair'
+                  : ''
+              }`}
+            />
           </div>
 
           {/* Playback & Precision Frame Controls */}
@@ -1121,12 +1487,13 @@ export const VideoEditorPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Inspector Panel (Filters, Frames, Text/Stickers, Transitions/FX, Clip Props) */}
+        {/* Right Inspector Panel (Clip, AI Cutout, Filters, Frames, Text/FX, Trans) */}
         <div className="lg:col-span-5 xl:col-span-4 glass-panel rounded-2xl p-4 flex flex-col max-h-[580px]">
-          <div className="grid grid-cols-5 gap-1 bg-white/5 p-1 rounded-xl border border-white/10 mb-3 shrink-0">
+          <div className="grid grid-cols-6 gap-1 bg-white/5 p-1 rounded-xl border border-white/10 mb-3 shrink-0">
             {(
               [
                 ['clips', 'Clip', Sliders],
+                ['cutout', 'Cutout', Scissors],
                 ['filters', 'Filters', Palette],
                 ['frames', 'Frames', Frame],
                 ['text', 'Text/FX', Type],
@@ -1135,8 +1502,9 @@ export const VideoEditorPage: React.FC = () => {
             ).map(([id, label, Icon]) => (
               <button
                 key={id}
+                data-testid={`inspector-tab-${id}`}
                 onClick={() => setTab(id)}
-                className={`py-1.5 px-1 rounded-lg text-[11px] font-semibold flex flex-col items-center gap-0.5 transition ${
+                className={`py-1.5 px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold flex flex-col items-center gap-0.5 transition ${
                   tab === id ? 'bg-violet-600 text-white' : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -1163,6 +1531,29 @@ export const VideoEditorPage: React.FC = () => {
                 AI Cover Page
               </button>
             </div>
+            {/* AI CUTOUT TAB */}
+            {tab === 'cutout' && (
+              <AiCutoutPanel
+                value={project.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG}
+                hasClip={Boolean(selectedClip)}
+                processingState={cutoutProcessing}
+                onChange={updateAiCutout}
+                onRecalculateMask={() => {
+                  aiCutoutEngine.clearCache();
+                  lastCutoutMaskRef.current = null;
+                  renderPreviewRef.current();
+                  showToast('Cutout segmentation mask recalculated');
+                }}
+                onAnalyzeFullVideo={() => void handleAnalyzeFullVideoCutout()}
+                onCancelAnalyze={() => cutoutAnalyzeAbortRef.current?.abort()}
+                onOpenExport={() => setExportModalOpen(true)}
+                onUndo={undo}
+                onRedo={redo}
+                canUndo={canUndo}
+                canRedo={canRedo}
+              />
+            )}
+
             {/* CLIP PROPERTIES TAB */}
             {tab === 'clips' && (
               <>

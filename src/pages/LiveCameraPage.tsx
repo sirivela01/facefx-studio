@@ -39,6 +39,7 @@ import {
   AspectRatio,
   CameraEnhanceConfig,
   ColorAdjustments,
+  DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_COVER_DESIGN_CONFIG,
@@ -1037,8 +1038,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }
   };
 
-  const handleSaveUploadedToEditor = async () => {
+  const handleSaveUploadedToEditor = async (openCutoutTab = false) => {
     if (!uploadedVideo) return;
+    if (openCutoutTab) {
+      setPipCollapsed(true);
+      if (videoRef.current && inputMode === 'upload' && !videoRef.current.paused) {
+        videoRef.current.pause();
+        setUploadPlaying(false);
+      }
+      try {
+        sessionStorage.setItem('facefx_open_cutout', '1');
+      } catch {
+        // ignore storage error
+      }
+    }
     const clip = await addRecordedClip(
       uploadedVideo.file,
       uploadedVideo.duration || 5,
@@ -1048,6 +1061,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     updateProject((p) => ({
       ...p,
       clips: p.clips.map((c) => (c.id === clip.id ? { ...c, flipH: mirrored } : c)),
+      ...(openCutoutTab
+        ? {
+            aiCutout: {
+              ...(p.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG),
+              enabled: true,
+            },
+          }
+        : {}),
     }));
   };
 
@@ -2340,7 +2361,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                       : 'Export Processed Video'}
                   </button>
                   <button
-                    onClick={() => void handleSaveUploadedToEditor()}
+                    onClick={() => void handleSaveUploadedToEditor(true)}
+                    disabled={!uploadedVideo || uploadExportState.active}
+                    data-testid="upload-open-ai-cutout-btn"
+                    className="px-4 py-2.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 disabled:opacity-40 text-cyan-100 text-xs sm:text-sm font-semibold flex items-center gap-2 transition"
+                  >
+                    <Sparkles className="w-4 h-4 text-cyan-400" />
+                    AI Cutout
+                  </button>
+                  <button
+                    onClick={() => void handleSaveUploadedToEditor(false)}
                     disabled={!uploadedVideo || uploadExportState.active}
                     className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition"
                   >

@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  AiCutoutConfig,
   AspectRatio,
   AudioTrack,
   ColorAdjustments,
+  DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_COVER_DESIGN_CONFIG,
@@ -38,6 +40,7 @@ import { CleanedAudioResult } from '@/noise-removal/aiNoiseRemover';
 interface EditorSnapshot {
   clips: VideoClip[];
   aspectRatio: AspectRatio;
+  aiCutout?: AiCutoutConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;
@@ -62,6 +65,7 @@ function createBlankProject(name = 'Untitled Studio Project'): StudioProject {
     activeMaskId: 'golden-warrior',
     maskCustomization: { ...DEFAULT_MASK_CUSTOMIZATION },
     backgroundConfig: { ...DEFAULT_VIRTUAL_BACKGROUND },
+    aiCutout: JSON.parse(JSON.stringify(DEFAULT_AI_CUTOUT_CONFIG)),
     microphoneConfig: { ...DEFAULT_MICROPHONE_CONFIG },
     cameraEnhance: { ...DEFAULT_CAMERA_ENHANCE_CONFIG },
     activeFilterId: null,
@@ -142,6 +146,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toSnapshot = (p: StudioProject): EditorSnapshot => ({
     clips: p.clips,
     aspectRatio: p.aspectRatio,
+    aiCutout: p.aiCutout ? JSON.parse(JSON.stringify(p.aiCutout)) : JSON.parse(JSON.stringify(DEFAULT_AI_CUTOUT_CONFIG)),
     activeFilterId: p.activeFilterId,
     colorAdjustments: p.colorAdjustments,
     frameConfig: p.frameConfig,

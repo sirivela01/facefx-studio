@@ -117,6 +117,10 @@ export class SelfieSegmentationService {
   private errorStreak = 0;
   private lastValidMaskFrame: SegmentationMaskFrame | null = null;
 
+  isReady(): boolean {
+    return Boolean(this.segmenter);
+  }
+
   async init(onStatus?: (msg: string) => void): Promise<ImageSegmenter> {
     if (this.segmenter) return this.segmenter;
     if (this.loadingPromise) return this.loadingPromise;

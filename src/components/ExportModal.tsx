@@ -82,6 +82,8 @@ export const ExportModal: React.FC = () => {
         audioTracks: project.audioTracks,
         activeMaskId: project.activeMaskId,
         maskCustomization: project.maskCustomization,
+        cameraEnhance: project.cameraEnhance,
+        aiCutout: project.aiCutout,
         activeFilterId: project.activeFilterId,
         colorAdjustments: project.colorAdjustments,
         frameConfig: project.frameConfig,
