@@ -3,7 +3,6 @@ import {
   Camera,
   Eye,
   Film,
-  Languages,
   Layers,
   Mic,
   Play,
@@ -180,22 +179,6 @@ export const HomeDashboard: React.FC = () => {
               <Layers className="w-6 h-6 text-emerald-400 mb-2 group-hover:scale-110 transition-transform" />
               <div className="font-semibold text-sm text-white">AI Backgrounds</div>
               <div className="text-xs text-zinc-400 mt-0.5">Space, Palace, Neon &amp; Studio</div>
-            </button>
-
-            <button
-              onClick={() => setNav('translate')}
-              className="col-span-2 glass-card rounded-2xl p-4 text-left hover:border-cyan-500/40 transition group flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3">
-                <Languages className="w-6 h-6 text-cyan-400 shrink-0 group-hover:scale-110 transition-transform" />
-                <div>
-                  <div className="font-semibold text-sm text-white">Multi-Language AI Dubbing</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    Telugu, English, Hindi, Tamil, Kannada, Malayalam &amp; Bengali • Single Player + Multi-Track MKV/MP4
-                  </div>
-                </div>
-              </div>
-              <span className="text-xs font-semibold text-cyan-300 shrink-0">Open →</span>
             </button>
           </div>
         </div>

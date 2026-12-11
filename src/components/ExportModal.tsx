@@ -39,8 +39,6 @@ export const ExportModal: React.FC = () => {
     includeBackgroundMusic: true,
     includeOriginalAudio: true,
     includeCleanedAudio: Boolean(cleanedAudio || project.cleanedAudioUrl || project.noiseRemoval.enabled),
-    includeSubtitles: Boolean((project.subtitleCues?.length ?? 0) > 0 && project.subtitles?.enabled !== false),
-    includeCoverIntro: Boolean(project.coverDesign?.openingCardEnabled),
     filename: project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'facefx-studio-export',
   });
 
@@ -56,8 +54,6 @@ export const ExportModal: React.FC = () => {
       setExportCfg((prev) => ({
         ...prev,
         includeCleanedAudio: Boolean(cleanedAudio || project.cleanedAudioUrl || project.noiseRemoval.enabled),
-        includeSubtitles: Boolean((project.subtitleCues?.length ?? 0) > 0 && project.subtitles?.enabled !== false),
-        includeCoverIntro: Boolean(project.coverDesign?.openingCardEnabled),
         filename: project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'facefx-studio-export',
       }));
     }
@@ -89,9 +85,6 @@ export const ExportModal: React.FC = () => {
         frameConfig: project.frameConfig,
         visualEffects: project.visualEffects,
         overlays: project.overlays,
-        subtitles: project.subtitles,
-        subtitleCues: project.subtitleCues,
-        coverDesign: project.coverDesign,
         noiseRemoval: project.noiseRemoval,
         cleanedAudioUrl: cleanedAudio?.wavUrl ?? project.cleanedAudioUrl ?? null,
         muteOriginalVideoAudio: project.muteOriginalVideoAudio,
@@ -245,14 +238,12 @@ export const ExportModal: React.FC = () => {
                     ['includeMasks', 'Applied Face Masks'],
                     ['includeFilters', 'Filters & Effects'],
                     ['includeFrames', 'Frames & Borders'],
-                    ['includeText', 'Text & Subtitles'],
+                    ['includeText', 'Text Overlays'],
                     ['includeStickers', 'Stickers & Logos'],
                     ['includeTransitions', 'Transitions'],
                     ['includeBackgroundMusic', 'Background Music'],
                     ['includeOriginalAudio', 'Original Audio'],
                     ['includeCleanedAudio', 'AI Cleaned Audio'],
-                    ['includeSubtitles', 'Telugu Auto Subtitles'],
-                    ['includeCoverIntro', 'Opening Cover Card'],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center gap-2 text-zinc-300 cursor-pointer">

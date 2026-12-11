@@ -42,7 +42,6 @@ import {
   DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
-  DEFAULT_COVER_DESIGN_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
   VideoClip,
@@ -1136,8 +1135,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           includeBackgroundMusic: false,
           includeOriginalAudio: !uploadMuted,
           includeCleanedAudio: false,
-          includeSubtitles: false,
-          includeCoverIntro: false,
           filename: `facefx-${uploadedVideo.name.replace(/\.[^.]+$/, '')}`,
         },
         aspectRatio: curProj.aspectRatio,
@@ -1267,17 +1264,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       setLastRecording(result);
       // Immediately persist recorded clip into project & IndexedDB so switching tabs or clicking Save never loses it
       try {
-        const snapUrl = canvasRef.current?.toDataURL('image/jpeg', 0.9);
-        if (snapUrl) {
-          updateProject((p) => ({
-            ...p,
-            coverDesign: {
-              ...(p.coverDesign ?? { ...DEFAULT_COVER_DESIGN_CONFIG }),
-              subjectFrameDataUrl: snapUrl,
-              subjectVisible: true,
-            },
-          }));
-        }
         const clip = await addRecordedClip(result.blob, result.durationSec, project.activeMaskId, false);
         setLastRecordedClipId(clip.id);
         setSavedToProject(true);
@@ -2470,35 +2456,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   >
                     <Download className="w-3.5 h-3.5 text-cyan-400" />
                     Download
-                  </button>
-                  <button
-                    onClick={() => setNav('subtitles')}
-                    className="py-2 px-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-400/35 text-red-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    Telugu Subtitles
-                  </button>
-                  <button
-                    onClick={() => {
-                      const snapUrl = canvasRef.current?.toDataURL('image/jpeg', 0.9);
-                      if (snapUrl) {
-                        updateProject((p) => ({
-                          ...p,
-                          coverDesign: {
-                            ...(p.coverDesign ?? {
-                              ...DEFAULT_COVER_DESIGN_CONFIG,
-                            }),
-                            subjectFrameDataUrl: snapUrl,
-                            subjectVisible: true,
-                          },
-                        }));
-                      }
-                      setNav('cover');
-                    }}
-                    className="py-2 px-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition"
-                  >
-                    <Film className="w-3 h-3" />
-                    AI Cover Page
                   </button>
                   <button
                     onClick={() => void handleDeleteRecordedVideo()}

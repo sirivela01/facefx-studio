@@ -10,7 +10,6 @@ import {
   Eye,
   FlipHorizontal2,
   Frame,
-  Languages,
   Merge,
   Palette,
   Pause,
@@ -57,7 +56,6 @@ import {
 } from '@/filters/filterPresets';
 import { FRAME_TEMPLATES, renderFrameOnCanvas } from '@/frames/frameRenderer';
 import { renderOverlaysOnCanvas } from '@/stickers/overlayRenderer';
-import { renderSubtitlesOnCanvas } from '@/subtitles/subtitleRenderer';
 import { computeTransitionTransform, renderVisualEffectsOnCanvas } from '@/rendering/effectsRenderer';
 import {
   findClipAtTimelineTime,
@@ -749,7 +747,6 @@ export const VideoEditorPage: React.FC = () => {
       renderVisualEffectsOnCanvas(ctx, width, height, curProj.visualEffects, curTime);
       renderFrameOnCanvas(ctx, width, height, curProj.frameConfig, curTime);
       renderOverlaysOnCanvas(ctx, width, height, curProj.overlays, curTime);
-      renderSubtitlesOnCanvas(ctx, width, height, curProj.subtitleCues, curProj.subtitles, curTime);
     }
 
     if (tabRef.current === 'cutout' && cutoutEnabled) {
@@ -1154,13 +1151,13 @@ export const VideoEditorPage: React.FC = () => {
       startTime: Math.max(0, playhead),
       endTime: Math.min(totalDuration, Math.max(playhead + 3, 3)),
       x: 50,
-      y: kind === 'subtitle' ? 84 : kind === 'watermark' ? 88 : 48,
+      y: kind === 'watermark' ? 88 : 48,
       scale: 1,
       rotation: 0,
       fontFamily: 'Outfit',
-      fontSize: kind === 'watermark' ? 16 : kind === 'subtitle' ? 24 : 34,
+      fontSize: kind === 'watermark' ? 16 : 34,
       color: '#ffffff',
-      bgColor: kind === 'subtitle' ? 'rgba(0,0,0,0.65)' : 'transparent',
+      bgColor: 'transparent',
       opacity: kind === 'watermark' ? 0.65 : 1,
       animation: kind === 'text' ? 'pop' : 'none',
     };
@@ -1372,14 +1369,6 @@ export const VideoEditorPage: React.FC = () => {
             <Volume2 className="w-3.5 h-3.5" />
             CLEAN AUDIO (AI)
           </button>
-
-          <button
-            onClick={() => setNav('translate')}
-            className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            MULTI-LANG AUDIO
-          </button>
         </div>
       </div>
 
@@ -1515,22 +1504,6 @@ export const VideoEditorPage: React.FC = () => {
           </div>
 
           <div className="flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setNav('subtitles')}
-                className="py-2 px-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-400/35 text-red-200 font-semibold text-[11px] flex items-center justify-center gap-1.5"
-              >
-                <Languages className="w-3.5 h-3.5" />
-                Telugu Subtitles
-              </button>
-              <button
-                onClick={() => setNav('cover')}
-                className="py-2 px-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 font-semibold text-[11px] flex items-center justify-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                AI Cover Page
-              </button>
-            </div>
             {/* AI CUTOUT TAB */}
             {tab === 'cutout' && (
               <AiCutoutPanel
@@ -2038,21 +2011,15 @@ export const VideoEditorPage: React.FC = () => {
               </div>
             )}
 
-            {/* TEXT, SUBTITLES & STICKERS TAB */}
+            {/* TEXT & STICKERS TAB */}
             {tab === 'text' && (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => handleAddOverlay('text', 'FaceFX Studio')}
-                    className="p-2.5 rounded-xl bg-violet-500/20 border border-violet-400/30 text-white font-semibold flex items-center justify-center gap-1.5"
+                    className="col-span-2 p-2.5 rounded-xl bg-violet-500/20 border border-violet-400/30 text-white font-semibold flex items-center justify-center gap-1.5"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Text
-                  </button>
-                  <button
-                    onClick={() => handleAddOverlay('subtitle', 'Live AI Subtitle')}
-                    className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-400/30 text-white font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <Type className="w-3.5 h-3.5" /> Subtitle
                   </button>
                   <button
                     onClick={() => handleAddOverlay('watermark', '© FaceFX Creator')}

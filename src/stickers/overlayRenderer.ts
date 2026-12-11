@@ -100,7 +100,7 @@ export function renderOverlaysOnCanvas(
       continue;
     }
 
-    // Text, Subtitle, Watermark, Timestamp
+    // Text, Watermark, Timestamp
     const fontWeight = ov.kind === 'watermark' ? 600 : 700;
     const fontSize = Math.max(12, ov.fontSize);
     ctx.font = `${fontWeight} ${fontSize}px "${ov.fontFamily}", Inter, sans-serif`;

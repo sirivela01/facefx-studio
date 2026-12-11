@@ -5,10 +5,7 @@ export type NavSection =
   | 'backgrounds'
   | 'mic'
   | 'editor'
-  | 'subtitles'
-  | 'cover'
   | 'audio'
-  | 'translate'
   | 'projects'
   | 'settings';
 
@@ -449,7 +446,6 @@ export const DEFAULT_VISUAL_EFFECTS: VisualEffectsState = {
 
 export type OverlayKind =
   | 'text'
-  | 'subtitle'
   | 'emoji'
   | 'animated-sticker'
   | 'watermark'
@@ -569,8 +565,6 @@ export interface ExportSettings {
   includeBackgroundMusic: boolean;
   includeOriginalAudio: boolean;
   includeCleanedAudio: boolean;
-  includeSubtitles?: boolean;
-  includeCoverIntro?: boolean;
   filename: string;
 }
 
@@ -787,252 +781,6 @@ export const DEFAULT_MICROPHONE_CONFIG: MicrophoneConfig = {
   autoGainControl: true,
 };
 
-// ===================== AI TELUGU AUTO SUBTITLES & CINEMATIC COVER STUDIO =====================
-
-export type SubtitleLanguageCode = 'te' | 'en' | 'hi' | 'ta' | 'kn' | 'ml' | 'te-en';
-
-export type SubtitleTemplateId =
-  | 'cinematic-telugu'
-  | 'instagram-reels'
-  | 'youtube-shorts'
-  | 'mass-elevation'
-  | 'professional-white'
-  | 'golden-highlight'
-  | 'bold-motivational'
-  | 'minimal-clean';
-
-export type SubtitleHighlightColor = 'gold' | 'yellow' | 'red' | 'white' | 'custom';
-
-export type SubtitleAnimationStyle = 'none' | 'pop' | 'fade' | 'karaoke' | 'slide';
-
-export interface SubtitleWordTimestamp {
-  word: string;
-  start: number;
-  end: number;
-}
-
-export interface SubtitleCue {
-  id: string;
-  start: number;
-  end: number;
-  text: string;
-  secondaryText?: string; // English companion line for Telugu + English mode
-  spokenText?: string;
-  words?: SubtitleWordTimestamp[];
-}
-
-export interface SubtitleConfig {
-  enabled: boolean;
-  language: SubtitleLanguageCode;
-  bilingualMode: boolean; // Telugu + English dual subtitles
-  templateId: SubtitleTemplateId;
-  fontFamily: string;
-  fontSize: number; // px on 1080p ref canvas (24..76)
-  fontWeight: 600 | 700 | 800 | 900;
-  textColor: string;
-  bgColor: string;
-  outlineColor: string;
-  outlineWidth: number; // 0..12
-  shadowColor: string;
-  shadowBlur: number; // 0..24
-  position: 'bottom' | 'center' | 'top';
-  offsetYPercent: number; // 10..92
-  lineSpacing: number; // 1.05..1.65
-  wordHighlightEnabled: boolean;
-  highlightColor: SubtitleHighlightColor;
-  highlightCustomColor: string;
-  animationStyle: SubtitleAnimationStyle;
-}
-
-export const DEFAULT_SUBTITLE_CONFIG: SubtitleConfig = {
-  enabled: true,
-  language: 'te',
-  bilingualMode: false,
-  templateId: 'cinematic-telugu',
-  fontFamily: 'Noto Sans Telugu',
-  fontSize: 42,
-  fontWeight: 800,
-  textColor: '#ffffff',
-  bgColor: 'rgba(6, 6, 14, 0.52)',
-  outlineColor: '#000000',
-  outlineWidth: 5,
-  shadowColor: 'rgba(0, 0, 0, 0.88)',
-  shadowBlur: 10,
-  position: 'bottom',
-  offsetYPercent: 84,
-  lineSpacing: 1.28,
-  wordHighlightEnabled: true,
-  highlightColor: 'gold',
-  highlightCustomColor: '#fbbf24',
-  animationStyle: 'karaoke',
-};
-
-export type CoverTemplateId =
-  | 'dark-red-mass'
-  | 'cinematic-black-gold'
-  | 'telugu-historical'
-  | 'powerful-motivational'
-  | 'emotional-inspirational'
-  | 'futuristic-superhero'
-  | 'professional-podcast'
-  | 'warrior-cinematic'
-  | 'royal-red-gold'
-  | 'dark-blue-cinematic'
-  | 'minimal-professional'
-  | 'instagram-reel-impact';
-
-export type CoverAspectRatio = '9:16' | '1:1' | '16:9';
-
-export type CoverBackgroundStyle =
-  | 'dark-red-cinema'
-  | 'black-red-gradient'
-  | 'black-gold-luxury'
-  | 'dark-blue-futuristic'
-  | 'royal-red'
-  | 'dramatic-historical'
-  | 'smoke-atmosphere'
-  | 'fire-embers'
-  | 'pro-studio'
-  | 'custom-image';
-
-export interface CoverTextLayer {
-  id: string;
-  role: 'headline' | 'subtitle' | 'brand' | 'custom';
-  text: string;
-  x: number; // 0..100 %
-  y: number; // 0..100 %
-  fontSize: number; // px on 1080p target height
-  fontFamily: string;
-  fontWeight: 600 | 700 | 800 | 900;
-  color: string;
-  highlightColor: string;
-  highlightWords: string[];
-  outlineColor: string;
-  outlineWidth: number;
-  shadowBlur: number;
-  rotation: number; // -45..45 deg
-  align: 'left' | 'center' | 'right';
-  lineSpacing: number;
-  maxWidthPct: number; // 40..96
-  visible: boolean;
-}
-
-export interface CoverHeadlineSuggestion {
-  category: string;
-  teluguHeadline: string;
-  englishSubtitle: string;
-  recommendedTemplateId?: CoverTemplateId;
-  highlightWords?: string[];
-}
-
-export interface CoverDesignConfig {
-  id: string;
-  name: string;
-  templateId: CoverTemplateId;
-  aspect: CoverAspectRatio;
-  backgroundStyle: CoverBackgroundStyle;
-  customBgDataUrl?: string;
-  bgBrightness: number; // 40..160 %
-  bgContrast: number; // 50..180 %
-  bgBlur: number; // 0..24 px
-  vignette: number; // 0..100 %
-  glowStrength: number; // 0..100 %
-  subjectFrameDataUrl?: string;
-  subjectVisible: boolean;
-  subjectZoom: number; // 0.5..2.4
-  subjectX: number; // -40..40 %
-  subjectY: number; // -40..40 %
-  subjectBrightness: number; // 60..150 %
-  subjectContrast: number; // 70..160 %
-  subjectShadow: number; // 0..100 %
-  layers: CoverTextLayer[];
-  brandEnabled: boolean;
-  brandText: string;
-  brandPosition: 'top-center' | 'top-left' | 'top-right' | 'bottom-center';
-  brandColor: string;
-  brandFont: string;
-  brandSize: number; // 18..54
-  gridCropPreview: boolean;
-  safeAreaOffsetY: number; // -15..15 %
-  openingCardEnabled: boolean;
-  openingCardDurationSec: number; // 0.5..5.0
-  headlineSuggestions?: CoverHeadlineSuggestion[];
-}
-
-export const DEFAULT_COVER_DESIGN_CONFIG: CoverDesignConfig = {
-  id: 'cover_default',
-  name: 'Cinematic Telugu Cover',
-  templateId: 'dark-red-mass',
-  aspect: '9:16',
-  backgroundStyle: 'dark-red-cinema',
-  bgBrightness: 100,
-  bgContrast: 112,
-  bgBlur: 2,
-  vignette: 72,
-  glowStrength: 78,
-  subjectVisible: true,
-  subjectZoom: 1.0,
-  subjectX: 0,
-  subjectY: 0,
-  subjectBrightness: 105,
-  subjectContrast: 110,
-  subjectShadow: 75,
-  layers: [
-    {
-      id: 'layer_headline',
-      role: 'headline',
-      text: 'నీ శ్రమకు ఫలితం\nఒకరోజు చరిత్ర రాస్తుంది',
-      x: 50,
-      y: 67,
-      fontSize: 82,
-      fontFamily: 'Noto Sans Telugu',
-      fontWeight: 900,
-      color: '#ffffff',
-      highlightColor: '#fbbf24',
-      highlightWords: ['చరిత్ర', 'ఫలితం'],
-      outlineColor: '#090205',
-      outlineWidth: 10,
-      shadowBlur: 22,
-      rotation: 0,
-      align: 'center',
-      lineSpacing: 1.18,
-      maxWidthPct: 86,
-      visible: true,
-    },
-    {
-      id: 'layer_subtitle',
-      role: 'subtitle',
-      text: 'HARD WORK CREATES HISTORY',
-      x: 50,
-      y: 80,
-      fontSize: 34,
-      fontFamily: 'Outfit',
-      fontWeight: 700,
-      color: '#fcd34d',
-      highlightColor: '#ffffff',
-      highlightWords: [],
-      outlineColor: '#000000',
-      outlineWidth: 5,
-      shadowBlur: 12,
-      rotation: 0,
-      align: 'center',
-      lineSpacing: 1.2,
-      maxWidthPct: 82,
-      visible: true,
-    },
-  ],
-  brandEnabled: true,
-  brandText: 'MITRAMA SPEAKS',
-  brandPosition: 'top-center',
-  brandColor: '#fbbf24',
-  brandFont: 'Outfit',
-  brandSize: 28,
-  gridCropPreview: true,
-  safeAreaOffsetY: 0,
-  openingCardEnabled: false,
-  openingCardDurationSec: 2.0,
-};
-
 export type AiCutoutBgType =
   | 'transparent'
   | 'solid'
@@ -1164,10 +912,6 @@ export interface StudioProject {
   frameConfig: FrameConfig;
   visualEffects: VisualEffectsState;
   overlays: EditorOverlay[];
-  subtitles?: SubtitleConfig;
-  subtitleCues?: SubtitleCue[];
-  coverDesign?: CoverDesignConfig;
-  savedCovers?: CoverDesignConfig[];
   noiseRemoval: NoiseRemovalConfig;
   muteOriginalVideoAudio: boolean;
   cleanedAudioMediaKey?: string;

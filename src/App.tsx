@@ -16,17 +16,8 @@ const BackgroundStudioPage = lazy(() =>
 const VideoEditorPage = lazy(() =>
   import('@/pages/VideoEditorPage').then((m) => ({ default: m.VideoEditorPage }))
 );
-const SubtitlesStudioPage = lazy(() =>
-  import('@/pages/SubtitlesStudioPage').then((m) => ({ default: m.SubtitlesStudioPage }))
-);
-const CoverStudioPage = lazy(() =>
-  import('@/pages/CoverStudioPage').then((m) => ({ default: m.CoverStudioPage }))
-);
 const AudioStudioPage = lazy(() =>
   import('@/pages/AudioStudioPage').then((m) => ({ default: m.AudioStudioPage }))
-);
-const VideoTranslationPage = lazy(() =>
-  import('@/pages/VideoTranslationPage').then((m) => ({ default: m.VideoTranslationPage }))
 );
 const MicrophoneStudioPage = lazy(() =>
   import('@/pages/MicrophoneStudioPage').then((m) => ({ default: m.MicrophoneStudioPage }))
@@ -61,10 +52,7 @@ const ActiveWorkspace: React.FC = () => {
           {nav === 'backgrounds' && <BackgroundStudioPage />}
           {nav === 'mic' && <MicrophoneStudioPage />}
           {nav === 'editor' && <VideoEditorPage />}
-          {nav === 'subtitles' && <SubtitlesStudioPage />}
-          {nav === 'cover' && <CoverStudioPage />}
           {nav === 'audio' && <AudioStudioPage />}
-          {nav === 'translate' && <VideoTranslationPage />}
           {nav === 'projects' && <ProjectsPage />}
           {nav === 'settings' && <SettingsPage />}
         </Suspense>

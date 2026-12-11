@@ -1,12 +1,9 @@
 import React, { useState } from 'react';
 import {
   Camera,
-  Captions,
   FolderKanban,
   Home,
   Image as ImageIcon,
-  Languages,
-  LayoutTemplate,
   Mic,
   Palette,
   Redo2,
@@ -28,10 +25,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
   { id: 'mic', label: 'Mic Studio', icon: Mic },
   { id: 'editor', label: 'Video Editor', icon: Video },
-  { id: 'subtitles', label: 'Telugu Subtitles', icon: Captions },
-  { id: 'cover', label: 'AI Cover Studio', icon: LayoutTemplate },
   { id: 'audio', label: 'Audio Studio', icon: Volume2 },
-  { id: 'translate', label: 'AI Dubbing', icon: Languages },
   { id: 'projects', label: 'My Projects', icon: FolderKanban },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -206,19 +200,13 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     ? 'Mic'
                     : item.id === 'editor'
                     ? 'Editor'
-                    : item.id === 'subtitles'
-                      ? 'Subtitles'
-                      : item.id === 'cover'
-                        ? 'Cover'
-                        : item.id === 'audio'
+                    : item.id === 'audio'
                       ? 'Audio'
-                      : item.id === 'translate'
-                        ? 'Dubbing'
-                        : item.id === 'projects'
-                          ? 'Projects'
-                          : item.id === 'settings'
-                            ? 'Settings'
-                            : 'Home';
+                      : item.id === 'projects'
+                        ? 'Projects'
+                        : item.id === 'settings'
+                          ? 'Settings'
+                          : 'Home';
           return (
             <button
               key={item.id}
