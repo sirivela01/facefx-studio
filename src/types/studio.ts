@@ -632,6 +632,29 @@ export interface VirtualBackgroundPreset {
   accentColor?: string;
 }
 
+export interface UploadedBackgroundItem {
+  id: string;
+  name: string;
+  imageUrl: string;
+  width?: number;
+  height?: number;
+  createdAt: number;
+}
+
+export interface BackgroundLayer {
+  id: string;
+  name: string;
+  sourceId?: string;
+  imageUrl: string;
+  visible: boolean;
+  fitMode: 'fill' | 'fit';
+  zoom: number; // 0.25 to 3.5
+  offsetX: number; // -100 to 100 (%)
+  offsetY: number; // -100 to 100 (%)
+  rotation: number; // -180 to 180 deg
+  opacity: number; // 0 to 100 (%)
+}
+
 export interface VirtualBackgroundConfig {
   enabled: boolean;
   mode: 'none' | 'transparent' | 'blur' | 'preset' | 'custom-color' | 'custom-image';
@@ -639,12 +662,15 @@ export interface VirtualBackgroundConfig {
   customColor: string;
   customImageUrl: string | null;
   customImageName?: string;
+  uploadedImages?: UploadedBackgroundItem[];
+  layers?: BackgroundLayer[];
+  activeLayerId?: string | null;
   fitMode?: 'fill' | 'fit';
   intensity: number; // 0 to 100 (%)
   blur: number; // 0 to 24 (px)
   brightness: number; // 40 to 180 (%)
   contrast: number; // 40 to 180 (%)
-  zoom: number; // 0.4 to 3.0
+  zoom: number; // 0.25 to 3.5
   offsetX: number; // -100 to 100 (%)
   offsetY: number; // -100 to 100 (%)
   edgeFeather: number; // 0 to 100
@@ -656,6 +682,9 @@ export const DEFAULT_VIRTUAL_BACKGROUND: VirtualBackgroundConfig = {
   presetId: null,
   customColor: '#1e1b4b',
   customImageUrl: null,
+  uploadedImages: [],
+  layers: [],
+  activeLayerId: null,
   fitMode: 'fill',
   intensity: 100,
   blur: 0,

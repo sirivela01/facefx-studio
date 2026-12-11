@@ -38,7 +38,7 @@ import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
-import { VirtualBackgroundCompositor } from '@/backgrounds/backgroundCompositor';
+import { VirtualBackgroundCompositor, ensureVirtualBgImagesLoaded } from '@/backgrounds/backgroundCompositor';
 import { selfieSegmentationService, SegmentationMaskFrame } from '@/backgrounds/selfieSegmentationService';
 import { drawMicrophoneOnCanvas } from '@/microphone/microphoneRenderer';
 import { AiCutoutEngine, CutoutMaskResult, ensureCutoutBgImageLoaded } from '@/cutout/aiCutoutEngine';
@@ -1010,6 +1010,12 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   const useSeg = Boolean(
     !useCutout && input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none'
   );
+  if (useSeg && input.backgroundConfig?.mode === 'custom-image') {
+    await ensureVirtualBgImagesLoaded([
+      input.backgroundConfig.customImageUrl,
+      ...(input.backgroundConfig.layers ?? []).map((l) => l.imageUrl),
+    ]);
+  }
   if (useCutout && input.aiCutout?.bgType === 'custom-image' && input.aiCutout.bgCustomImageUrl) {
     await ensureCutoutBgImageLoaded(input.aiCutout.bgCustomImageUrl);
   }

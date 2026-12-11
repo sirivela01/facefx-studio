@@ -134,7 +134,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }
   }, [isActiveView]);
 
-  // Pre-warm AI person segmentation & decode custom background image BEFORE recording starts
+  // Pre-warm AI person segmentation & decode ALL custom background gallery & layer images BEFORE recording starts
   const activeBgCfg = project.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
   useEffect(() => {
     if (activeBgCfg.enabled && activeBgCfg.mode !== 'none' && !segInitTriggeredRef.current) {
@@ -144,7 +144,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     if (activeBgCfg.customImageUrl) {
       preloadVirtualBgImage(activeBgCfg.customImageUrl);
     }
-  }, [activeBgCfg.enabled, activeBgCfg.mode, activeBgCfg.customImageUrl]);
+    (activeBgCfg.uploadedImages ?? []).forEach((item) => preloadVirtualBgImage(item.imageUrl));
+    (activeBgCfg.layers ?? []).forEach((layer) => preloadVirtualBgImage(layer.imageUrl));
+  }, [
+    activeBgCfg.enabled,
+    activeBgCfg.mode,
+    activeBgCfg.customImageUrl,
+    activeBgCfg.uploadedImages,
+    activeBgCfg.layers,
+  ]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1479,19 +1487,25 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       }
     }
 
-    // Allow direct mouse/touch drag on live camera canvas to reposition custom/preset background BEFORE recording
+    // Allow direct mouse/touch drag on live camera canvas to reposition active background layer BEFORE recording
     const curBg = projectRef.current.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
     if (
       curBg.enabled &&
       (curBg.mode === 'custom-image' || curBg.mode === 'preset') &&
       !previewOriginalBgRef.current
     ) {
+      const layers = curBg.layers ?? [];
+      const activeLyr =
+        curBg.mode === 'custom-image' && layers.length > 0
+          ? layers.find((l) => l.id === curBg.activeLayerId) ?? layers[layers.length - 1]
+          : null;
       bgDragRef.current = {
         startClientX: e.clientX,
         startClientY: e.clientY,
-        startOffsetX: curBg.offsetX ?? 0,
-        startOffsetY: curBg.offsetY ?? 0,
+        startOffsetX: activeLyr ? activeLyr.offsetX : curBg.offsetX ?? 0,
+        startOffsetY: activeLyr ? activeLyr.offsetY : curBg.offsetY ?? 0,
       };
+      const targetLayerId = activeLyr?.id ?? null;
       const onWinMove = (ev: PointerEvent) => {
         const drag = bgDragRef.current;
         if (!drag || !canvasRef.current) return;
@@ -1500,14 +1514,28 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         const dyPct = ((ev.clientY - drag.startClientY) / Math.max(1, r.height)) * 100;
         const nextX = Math.max(-100, Math.min(100, Math.round(drag.startOffsetX + dxPct)));
         const nextY = Math.max(-100, Math.min(100, Math.round(drag.startOffsetY + dyPct)));
-        updateProject((p) => ({
-          ...p,
-          backgroundConfig: {
-            ...(p.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND),
-            offsetX: nextX,
-            offsetY: nextY,
-          },
-        }));
+        updateProject((p) => {
+          const prevBg = p.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND;
+          if (targetLayerId && (prevBg.layers?.length ?? 0) > 0) {
+            return {
+              ...p,
+              backgroundConfig: {
+                ...prevBg,
+                layers: (prevBg.layers ?? []).map((l) =>
+                  l.id === targetLayerId ? { ...l, offsetX: nextX, offsetY: nextY } : l
+                ),
+              },
+            };
+          }
+          return {
+            ...p,
+            backgroundConfig: {
+              ...prevBg,
+              offsetX: nextX,
+              offsetY: nextY,
+            },
+          };
+        });
       };
       const onWinUp = () => {
         window.removeEventListener('pointermove', onWinMove);
@@ -2118,15 +2146,34 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
             {!previewActive && isActiveView && (
               <>
-                {activeBgCfg.enabled && activeBgCfg.mode === 'custom-image' && activeBgCfg.customImageUrl && (
-                  <img
-                    src={activeBgCfg.customImageUrl}
-                    alt={activeBgCfg.customImageName || 'Selected Pre-Recording Background'}
-                    className={`absolute inset-0 w-full h-full pointer-events-none opacity-85 ${
-                      activeBgCfg.fitMode === 'fit' ? 'object-contain' : 'object-cover'
-                    }`}
-                  />
-                )}
+                {activeBgCfg.enabled && activeBgCfg.mode === 'custom-image' && (activeBgCfg.layers?.length ?? 0) > 0
+                  ? (activeBgCfg.layers ?? [])
+                      .filter((l) => l.visible && l.imageUrl)
+                      .map((layer) => (
+                        <img
+                          key={layer.id}
+                          src={layer.imageUrl}
+                          alt={layer.name}
+                          className={`absolute inset-0 w-full h-full pointer-events-none ${
+                            layer.fitMode === 'fit' ? 'object-contain' : 'object-cover'
+                          }`}
+                          style={{
+                            opacity: (layer.opacity / 100) * 0.9,
+                            transform: `translate(${layer.offsetX}%, ${layer.offsetY}%) rotate(${layer.rotation}deg) scale(${layer.zoom})`,
+                          }}
+                        />
+                      ))
+                  : activeBgCfg.enabled &&
+                      activeBgCfg.mode === 'custom-image' &&
+                      activeBgCfg.customImageUrl && (
+                        <img
+                          src={activeBgCfg.customImageUrl}
+                          alt={activeBgCfg.customImageName || 'Selected Pre-Recording Background'}
+                          className={`absolute inset-0 w-full h-full pointer-events-none opacity-85 ${
+                            activeBgCfg.fitMode === 'fit' ? 'object-contain' : 'object-cover'
+                          }`}
+                        />
+                      )}
                 {activeBgCfg.enabled && activeBgCfg.mode === 'custom-color' && (
                   <div
                     className="absolute inset-0 pointer-events-none"

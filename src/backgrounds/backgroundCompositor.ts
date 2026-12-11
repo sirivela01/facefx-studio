@@ -21,6 +21,20 @@ export function preloadVirtualBgImage(url: string, onLoad?: () => void): HTMLIma
   return null;
 }
 
+export async function ensureVirtualBgImagesLoaded(urls: (string | null | undefined)[]): Promise<void> {
+  const unique = Array.from(new Set(urls.filter((u): u is string => Boolean(u))));
+  await Promise.all(
+    unique.map(
+      (url) =>
+        new Promise<void>((resolve) => {
+          const ready = preloadVirtualBgImage(url, () => resolve());
+          if (ready) resolve();
+          else setTimeout(resolve, 3500);
+        })
+    )
+  );
+}
+
 function getLoadedCustomImage(url: string): HTMLImageElement | null {
   return preloadVirtualBgImage(url);
 }
@@ -137,28 +151,53 @@ export class VirtualBackgroundCompositor {
       }
 
       const fitMode = config.fitMode ?? 'fill';
-      const bgZoom = Math.max(0.4, Math.min(3.0, config.zoom || 1)) * (config.blur > 0 ? 1.04 : 1);
+      const bgZoom = Math.max(0.25, Math.min(3.5, config.zoom || 1)) * (config.blur > 0 ? 1.04 : 1);
       const shiftX = (config.offsetX / 100) * width;
       const shiftY = (config.offsetY / 100) * height;
 
       if (config.mode === 'custom-color') {
         targetCtx.fillStyle = config.customColor || '#1e1b4b';
         targetCtx.fillRect(0, 0, width, height);
-      } else if (config.mode === 'custom-image' && config.customImageUrl) {
-        customImg = getLoadedCustomImage(config.customImageUrl);
-        if (customImg) {
-          this.drawCoverImage(
-            targetCtx,
-            customImg,
-            customImg.naturalWidth,
-            customImg.naturalHeight,
-            width,
-            height,
-            bgZoom,
-            shiftX,
-            shiftY,
-            fitMode
-          );
+      } else if (config.mode === 'custom-image') {
+        const layers = config.layers ?? [];
+        if (layers.length > 0) {
+          for (const layer of layers) {
+            if (!layer.visible || !layer.imageUrl) continue;
+            const layerImg = getLoadedCustomImage(layer.imageUrl);
+            if (!layerImg) continue;
+            targetCtx.save();
+            targetCtx.globalAlpha = intensity * Math.max(0, Math.min(1, layer.opacity / 100));
+            this.drawCoverImage(
+              targetCtx,
+              layerImg,
+              layerImg.naturalWidth,
+              layerImg.naturalHeight,
+              width,
+              height,
+              Math.max(0.25, Math.min(3.5, layer.zoom || 1)),
+              (layer.offsetX / 100) * width,
+              (layer.offsetY / 100) * height,
+              layer.fitMode ?? 'fill',
+              layer.rotation || 0
+            );
+            targetCtx.restore();
+          }
+        } else if (config.customImageUrl) {
+          customImg = getLoadedCustomImage(config.customImageUrl);
+          if (customImg) {
+            this.drawCoverImage(
+              targetCtx,
+              customImg,
+              customImg.naturalWidth,
+              customImg.naturalHeight,
+              width,
+              height,
+              bgZoom,
+              shiftX,
+              shiftY,
+              fitMode
+            );
+          }
         }
       } else if (config.mode === 'preset' && config.presetId) {
         const preset = getBackgroundPresetById(config.presetId);
@@ -233,7 +272,8 @@ export class VirtualBackgroundCompositor {
     zoom: number,
     shiftX: number,
     shiftY: number,
-    fitMode: 'fill' | 'fit' = 'fill'
+    fitMode: 'fill' | 'fit' = 'fill',
+    rotationDeg = 0
   ) {
     const srcAspect = srcW / Math.max(1, srcH);
     const dstAspect = dstW / Math.max(1, dstH);
@@ -250,6 +290,9 @@ export class VirtualBackgroundCompositor {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(dstW / 2 + shiftX, dstH / 2 + shiftY);
+    if (rotationDeg !== 0) {
+      ctx.rotate((rotationDeg * Math.PI) / 180);
+    }
     ctx.scale(zoom, zoom);
     ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
