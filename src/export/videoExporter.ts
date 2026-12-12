@@ -9,7 +9,7 @@ import {
   EditorOverlay,
   ExportSettings,
   FrameConfig,
-  CharacterHeadCustomization,
+  MaskCustomization,
   MicrophoneConfig,
   NoiseRemovalConfig,
   VideoClip,
@@ -33,8 +33,8 @@ import {
   getMainTrackClips,
 } from '@/video-editor/timelineUtils';
 import { getBestSupportedRecorderMimeType } from '@/recording/videoRecorder';
-import { getCharacterById } from '@/characters/characterCatalog';
-import { ThreeCharacterStage } from '@/characters/threeCharacterStage';
+import { getMaskById } from '@/masks/maskCatalog';
+import { ThreeMaskStage } from '@/rendering/threeMaskStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
@@ -50,8 +50,8 @@ export interface ExportJobInput {
   customHeight?: number;
   clips: VideoClip[];
   audioTracks: AudioTrack[];
-  activeCharacterId: string | null;
-  characterCustomization: CharacterHeadCustomization;
+  activeMaskId: string | null;
+  maskCustomization: MaskCustomization;
   cameraEnhance?: CameraEnhanceConfig;
   backgroundConfig?: VirtualBackgroundConfig;
   aiCutout?: AiCutoutConfig;
@@ -148,8 +148,8 @@ async function exportForwardClipContinuous(
   preset: ReturnType<typeof getFilterPresetById>,
   effectiveAdj: ColorAdjustments,
   cssFilter: string,
-  activeMask: ReturnType<typeof getCharacterById>,
-  maskStage: ThreeCharacterStage | null,
+  activeMask: ReturnType<typeof getMaskById>,
+  maskStage: ThreeMaskStage | null,
   smoother: ExpressionSmoother | null,
   lastSmoothedFaces: SmoothedExpressionState[],
   videoEncoder: VideoEncoder,
@@ -679,8 +679,8 @@ function renderTimelineFrameToCanvas(
   preset: ReturnType<typeof getFilterPresetById>,
   effectiveAdj: ColorAdjustments,
   cssFilter: string,
-  activeMask: ReturnType<typeof getCharacterById>,
-  maskStage: ThreeCharacterStage | null,
+  activeMask: ReturnType<typeof getMaskById>,
+  maskStage: ThreeMaskStage | null,
   smoother: ExpressionSmoother | null,
   lastSmoothedFaces: SmoothedExpressionState[],
   allowDetect = true,
@@ -759,7 +759,7 @@ function renderTimelineFrameToCanvas(
           const stride = input.highPrecisionMaskTracking ? 1 : fps >= 48 ? 6 : 4;
           if (allowDetect && (frameIndex % stride === 0 || nextFaces.length === 0)) {
             const detected = faceLandmarkerService.detectVideoFrame(workSource, timelineSec * 1000, {
-              mouthThreshold: input.characterCustomization.mouthThreshold,
+              mouthThreshold: input.maskCustomization.mouthThreshold,
             });
             if (detected.length > 0) {
               nextFaces = detected.map((f) => smoother!.update(f, timelineSec * 1000));
@@ -885,10 +885,10 @@ function renderTimelineFrameToCanvas(
                   eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * frameZoom : undefined,
                 }))
               : nextFaces;
-          const maskCanvas = maskStage.renderCharacters(
+          const maskCanvas = maskStage.renderMasks(
             activeMask,
             maskFaces,
-            input.characterCustomization,
+            input.maskCustomization,
             width,
             height,
             mirrorFrame,
@@ -1002,7 +1002,7 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   );
 
   // Optional 3D Face Mask Stage, Pro HD Enhancer, AI Cutout / Virtual BG Segmentation & offline audio mix prepared in parallel
-  const activeMask = settings.includeCharacters ? getCharacterById(input.activeCharacterId) : null;
+  const activeMask = settings.includeMasks ? getMaskById(input.activeMaskId) : null;
   const useCutout = Boolean(input.aiCutout?.enabled);
   const useSeg = Boolean(
     !useCutout && input.backgroundConfig?.enabled && input.backgroundConfig.mode !== 'none'
@@ -1049,21 +1049,21 @@ export async function exportEditedVideo(input: ExportJobInput): Promise<ExportJo
   const [mixedAudioBuffer, maskResources] = await Promise.all([
     renderOfflineAudioMix(input, totalDuration, 48000),
     activeMask || useSeg || useCutout
-      ? (async (): Promise<{ maskStage: ThreeCharacterStage | null; smoother: ExpressionSmoother | null }> => {
+      ? (async (): Promise<{ maskStage: ThreeMaskStage | null; smoother: ExpressionSmoother | null }> => {
           try {
             await Promise.all([
               faceLandmarkerService.init(),
               useSeg || useCutout ? selfieSegmentationService.init() : Promise.resolve(null),
             ]);
             return {
-              maskStage: activeMask ? new ThreeCharacterStage() : null,
+              maskStage: activeMask ? new ThreeMaskStage() : null,
               smoother: new ExpressionSmoother(),
             };
           } catch {
             return { maskStage: null, smoother: null };
           }
         })()
-      : Promise.resolve<{ maskStage: ThreeCharacterStage | null; smoother: ExpressionSmoother | null }>({
+      : Promise.resolve<{ maskStage: ThreeMaskStage | null; smoother: ExpressionSmoother | null }>({
           maskStage: null,
           smoother: null,
         }),

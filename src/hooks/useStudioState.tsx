@@ -6,9 +6,9 @@ import {
   ColorAdjustments,
   DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_CAMERA_ENHANCE_CONFIG,
-  DEFAULT_CHARACTER_CUSTOMIZATION,
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_FRAME_CONFIG,
+  DEFAULT_MASK_CUSTOMIZATION,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_NOISE_REMOVAL,
   DEFAULT_VIRTUAL_BACKGROUND,
@@ -60,8 +60,8 @@ function createBlankProject(name = 'Untitled Studio Project'): StudioProject {
     aspectRatio: '16:9',
     clips: [],
     audioTracks: [],
-    activeCharacterId: 'spartan-warlord',
-    characterCustomization: { ...DEFAULT_CHARACTER_CUSTOMIZATION },
+    activeMaskId: 'golden-warrior',
+    maskCustomization: { ...DEFAULT_MASK_CUSTOMIZATION },
     backgroundConfig: { ...DEFAULT_VIRTUAL_BACKGROUND },
     aiCutout: JSON.parse(JSON.stringify(DEFAULT_AI_CUTOUT_CONFIG)),
     microphoneConfig: { ...DEFAULT_MICROPHONE_CONFIG },
@@ -212,8 +212,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       setProject({
         ...loaded,
-        activeCharacterId: loaded.activeCharacterId ?? null,
-        characterCustomization: loaded.characterCustomization ?? { ...DEFAULT_CHARACTER_CUSTOMIZATION },
+        activeMaskId:
+          loaded.activeMaskId === 'cyber-ai-mask' ||
+          loaded.activeMaskId === 'golden-cyber-ai-mask' ||
+          loaded.activeMaskId === 'red-demon-cyber-ai-mask' ||
+          loaded.activeMaskId === 'farmer-guardian-cyber-ai'
+            ? loaded.activeMaskId
+            : loaded.activeMaskId
+              ? 'golden-warrior'
+              : null,
       });
       setUndoStack([]);
       setRedoStack([]);
@@ -303,7 +310,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         opacity: 1,
         transitionIn: 'none',
         transitionDuration: 0.5,
-        appliedCharacterId: appliedMaskId ?? null,
+        appliedMaskId: appliedMaskId ?? null,
       };
 
       let savedProject: StudioProject | null = null;

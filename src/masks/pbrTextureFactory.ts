@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MaskTextureKind } from '@/types/studio';
 
 export interface PBRTextureBundle {
   map: THREE.CanvasTexture;
@@ -34,7 +35,7 @@ function finalizeTexture(canvas: HTMLCanvasElement, isColor: boolean, repeat = 2
  * symbiote skin, carbon cowls, reptile scales, fur pelts, and weathered bone.
  */
 export function getPBRTextureBundle(
-  kind: string,
+  kind: MaskTextureKind,
   primaryHex: string,
   secondaryHex: string,
   accentHex: string
@@ -336,7 +337,7 @@ export function getPBRTextureBundle(
     rough.fillRect(0, 0, S, S);
   }
 
-  const singleRepeatKinds: string[] = ['web-hex', 'fox-kitsune', 'joker-paint', 'divine-blue'];
+  const singleRepeatKinds: MaskTextureKind[] = ['web-hex', 'fox-kitsune', 'joker-paint', 'divine-blue'];
   const repeat = singleRepeatKinds.includes(kind) ? 1 : 2;
   const bundle: PBRTextureBundle = {
     map: finalizeTexture(diffC, true, repeat),

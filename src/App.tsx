@@ -7,8 +7,8 @@ import { ExportModal } from '@/components/ExportModal';
 const LiveCameraPage = lazy(() =>
   import('@/pages/LiveCameraPage').then((m) => ({ default: m.LiveCameraPage }))
 );
-const CharacterGalleryPage = lazy(() =>
-  import('@/pages/CharacterGalleryPage').then((m) => ({ default: m.CharacterGalleryPage }))
+const MaskGalleryPage = lazy(() =>
+  import('@/pages/MaskGalleryPage').then((m) => ({ default: m.MaskGalleryPage }))
 );
 const BackgroundStudioPage = lazy(() =>
   import('@/pages/BackgroundStudioPage').then((m) => ({ default: m.BackgroundStudioPage }))
@@ -40,7 +40,7 @@ const ActiveWorkspace: React.FC = () => {
 
   return (
     <>
-      {/* Keep LiveCameraPage mounted in its own Suspense boundary so switching to Full Head Characters or any other tab never unmounts the live camera */}
+      {/* Keep LiveCameraPage mounted in its own Suspense boundary so switching to AI Masks or any other tab never unmounts the live camera */}
       <Suspense fallback={nav === 'camera' ? <PageLoader /> : null}>
         <LiveCameraPage isActiveView={nav === 'camera'} currentNav={nav} />
       </Suspense>
@@ -48,7 +48,7 @@ const ActiveWorkspace: React.FC = () => {
       {nav !== 'camera' && (
         <Suspense fallback={<PageLoader />}>
           {nav === 'home' && <HomeDashboard />}
-          {nav === 'characters' && <CharacterGalleryPage />}
+          {nav === 'masks' && <MaskGalleryPage />}
           {nav === 'backgrounds' && <BackgroundStudioPage />}
           {nav === 'mic' && <MicrophoneStudioPage />}
           {nav === 'editor' && <VideoEditorPage />}

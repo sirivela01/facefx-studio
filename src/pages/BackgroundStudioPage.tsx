@@ -33,8 +33,8 @@ import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
 import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
-import { ThreeCharacterStage } from '@/characters/threeCharacterStage';
-import { getCharacterById } from '@/characters/characterCatalog';
+import { ThreeMaskStage } from '@/rendering/threeMaskStage';
+import { getMaskById } from '@/masks/maskCatalog';
 import {
   selfieSegmentationService,
   SegmentationMaskFrame,
@@ -56,7 +56,7 @@ export const BackgroundStudioPage: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const threeStageRef = useRef<ThreeCharacterStage | null>(null);
+  const threeStageRef = useRef<ThreeMaskStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
   const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
@@ -95,7 +95,7 @@ export const BackgroundStudioPage: React.FC = () => {
   };
 
   useEffect(() => {
-    threeStageRef.current = new ThreeCharacterStage();
+    threeStageRef.current = new ThreeMaskStage();
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
@@ -179,8 +179,8 @@ export const BackgroundStudioPage: React.FC = () => {
 
               // Synchronized AI processing: detect face anchor first, then segment active frame cleanly
               const needSeg = curBg.enabled && curBg.mode !== 'none';
-              const needFace = Boolean(curProj.activeCharacterId) || needSeg;
-              if (needFace && now - lastAiMs >= (curProj.activeCharacterId ? 20 : 45)) {
+              const needFace = Boolean(curProj.activeMaskId) || needSeg;
+              if (needFace && now - lastAiMs >= (curProj.activeMaskId ? 20 : 45)) {
                 lastAiMs = now;
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now);
                 if (rawFaces.length > 0) {
@@ -227,18 +227,18 @@ export const BackgroundStudioPage: React.FC = () => {
                 ctx.restore();
               }
 
-              const activeChar = getCharacterById(curProj.activeCharacterId);
-              if (activeChar && cachedFaces.length > 0) {
-                const charCanvas = stage.renderCharacters(
-                  activeChar,
+              const activeMask = getMaskById(curProj.activeMaskId);
+              if (activeMask && cachedFaces.length > 0) {
+                const maskCanvas = stage.renderMasks(
+                  activeMask,
                   cachedFaces,
-                  curProj.characterCustomization,
+                  curProj.maskCustomization,
                   w,
                   h,
                   isMirrored,
                   timeSec
                 );
-                if (charCanvas) ctx.drawImage(charCanvas, 0, 0, w, h);
+                if (maskCanvas) ctx.drawImage(maskCanvas, 0, 0, w, h);
               }
 
               const curMic = curProj.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
@@ -373,7 +373,7 @@ export const BackgroundStudioPage: React.FC = () => {
       setRecState('idle');
       setLastRecording(res);
       try {
-        const clip = await addRecordedClip(res.blob, res.durationSec, project.activeCharacterId, false);
+        const clip = await addRecordedClip(res.blob, res.durationSec, project.activeMaskId, false);
         setLastRecordedClipId(clip.id);
         setSavedToProject(true);
         showToast('Recording saved to project! Ready to edit or download.');
@@ -651,7 +651,7 @@ export const BackgroundStudioPage: React.FC = () => {
               <button
                 onClick={async () => {
                   if (!savedToProject) {
-                    await addRecordedClip(lastRecording.blob, lastRecording.durationSec, project.activeCharacterId, true);
+                    await addRecordedClip(lastRecording.blob, lastRecording.durationSec, project.activeMaskId, true);
                     setSavedToProject(true);
                   } else {
                     setNav('editor');

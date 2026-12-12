@@ -12,34 +12,34 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
-import { CHARACTER_CATALOG } from '@/characters/characterCatalog';
-import { CharacterThumbnail3D } from '@/components/CharacterThumbnail3D';
+import { MASK_CATALOG } from '@/masks/maskCatalog';
+import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
 import { FILTER_PRESETS } from '@/filters/filterPresets';
 
 const FEATURED_TEMPLATES = [
   {
     id: 'neon-cyber-reel',
-    name: 'Mecha Robot Neon Reel',
+    name: 'Cyber AI Neon Reel',
     aspect: '9:16' as const,
-    characterId: 'titan-mecha',
+    maskId: 'cyber-ai-mask',
     filterId: 'neon',
     frameId: 'neon' as const,
     tag: '9:16 Vertical',
   },
   {
     id: 'vintage-warrior-film',
-    name: 'Spartan Warlord Cinema',
+    name: 'Ancient Warrior Cinema',
     aspect: '16:9' as const,
-    characterId: 'spartan-warlord',
+    maskId: 'golden-warrior',
     filterId: '1970s-vintage',
     frameId: 'vintage-35mm' as const,
     tag: '16:9 Cinema',
   },
   {
-    id: 'teal-lion-vlog',
-    name: 'Apex Lion Social Cut',
+    id: 'teal-warrior-vlog',
+    name: 'Golden Warrior Social Cut',
     aspect: '1:1' as const,
-    characterId: 'african-lion',
+    maskId: 'golden-warrior',
     filterId: 'teal-orange',
     frameId: 'instagram' as const,
     tag: '1:1 Social',
@@ -58,7 +58,7 @@ export const HomeDashboard: React.FC = () => {
   } = useStudio();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const popularCharacters = CHARACTER_CATALOG.filter((c) => c.popular).slice(0, 6);
+  const popularMasks = MASK_CATALOG.filter((m) => m.popular).slice(0, 6);
   const trendingFilters = FILTER_PRESETS.filter((f) => f.trending);
 
   const handleUploadChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -77,7 +77,7 @@ export const HomeDashboard: React.FC = () => {
       ...p,
       name: tpl.name,
       aspectRatio: tpl.aspect,
-      activeCharacterId: tpl.characterId,
+      activeMaskId: tpl.maskId,
       activeFilterId: tpl.filterId,
       frameConfig: { ...p.frameConfig, id: tpl.frameId },
     }));
@@ -107,7 +107,7 @@ export const HomeDashboard: React.FC = () => {
               Real-Time 3D Face Tracking &amp; Independent Eye Synchronization
             </div>
             <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
-              Transform Into <span className="gradient-text">Full 3D Character Heads</span> &amp; Pro Videos
+              Create Next-Gen <span className="gradient-text">AI Face Masks</span> &amp; Pro Videos
             </h1>
             <p className="text-zinc-300 text-sm sm:text-base leading-relaxed">
               Transform your face with animated 3D Lion, Tiger, Anime, Superhero, and Robot masks
@@ -164,12 +164,12 @@ export const HomeDashboard: React.FC = () => {
             </button>
 
             <button
-              onClick={() => setNav('characters')}
+              onClick={() => setNav('masks')}
               className="glass-card rounded-2xl p-4 text-left hover:border-purple-500/40 transition group"
             >
               <Sparkles className="w-6 h-6 text-violet-400 mb-2 group-hover:scale-110 transition-transform" />
-              <div className="font-semibold text-sm text-white">Full Head 3D</div>
-              <div className="text-xs text-zinc-400 mt-0.5">Warriors, Lions, Robots &amp; Anime</div>
+              <div className="font-semibold text-sm text-white">32+ AI Masks</div>
+              <div className="text-xs text-zinc-400 mt-0.5">Animals, Anime &amp; Robots</div>
             </button>
 
             <button
@@ -184,47 +184,47 @@ export const HomeDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* Featured Full Head 3D Characters */}
+      {/* Featured Custom 3D AR Masks */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-cyan-400" />
-              Full Head Characters (3D)
+              Featured 3D AI Face Masks
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Click any 3D character to transform your entire head in Live Camera
+              Click any mask to launch Live Camera with real-time 3D face alignment
             </p>
           </div>
           <button
-            onClick={() => setNav('characters')}
+            onClick={() => setNav('masks')}
             className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 px-3 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/20"
           >
-            Open Full Head Gallery ({CHARACTER_CATALOG.length})
+            Open Mask Gallery ({MASK_CATALOG.length})
           </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {popularCharacters.map((charDef) => (
+          {popularMasks.map((mask) => (
             <button
-              key={charDef.id}
+              key={mask.id}
               onClick={() => {
-                updateProject((p) => ({ ...p, activeCharacterId: charDef.id }));
+                updateProject((p) => ({ ...p, activeMaskId: mask.id }));
                 setNav('camera');
-                showToast(`Selected ${charDef.name}`);
+                showToast(`Selected ${mask.name}`);
               }}
               className="glass-card rounded-2xl p-3 text-left hover:border-cyan-500/50 hover:-translate-y-0.5 transition-all group flex items-center gap-3.5"
             >
               <div className="w-20 h-20 rounded-xl overflow-hidden bg-[#0b0b12] border border-white/5 shrink-0">
-                <CharacterThumbnail3D
-                  character={charDef}
+                <MaskThumbnailImage
+                  mask={mask}
                   className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform"
                 />
               </div>
               <div className="min-w-0">
-                <div className="font-semibold text-sm text-white truncate">{charDef.name}</div>
+                <div className="font-semibold text-sm text-white truncate">{mask.name}</div>
                 <div className="text-[11px] text-cyan-300 mt-0.5">
-                  360° 3D Head · Speech &amp; Blink Sync
+                  {mask.supportsEyeSync ? 'Eye, Brow & Mouth Sync' : '3D Eye & Nose Aligned'}
                 </div>
                 <div className="text-[11px] text-zinc-400 truncate mt-0.5">Open in Live Camera →</div>
               </div>
@@ -288,7 +288,7 @@ export const HomeDashboard: React.FC = () => {
                 <div>
                   <div className="font-semibold text-sm text-white">{tpl.name}</div>
                   <div className="text-xs text-zinc-400 mt-0.5">
-                    {tpl.tag} • 3D Head + Filter + Frame Preset
+                    {tpl.tag} • Mask + Filter + Frame Preset
                   </div>
                 </div>
                 <button

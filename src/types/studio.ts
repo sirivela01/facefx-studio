@@ -1,7 +1,7 @@
 export type NavSection =
   | 'home'
   | 'camera'
-  | 'characters'
+  | 'masks'
   | 'backgrounds'
   | 'mic'
   | 'editor'
@@ -9,51 +9,149 @@ export type NavSection =
   | 'projects'
   | 'settings';
 
-export type CharacterCategory =
-  | 'warriors'
-  | 'mythological'
-  | 'gods-legends'
-  | 'lions-tigers'
-  | 'animals'
-  | 'superheroes'
-  | 'robots'
-  | 'futuristic'
+export type MaskCategory =
+  | 'superhero'
+  | 'anime'
+  | 'animal'
+  | 'robot'
+  | 'demon'
+  | 'farmer'
   | 'fantasy'
-  | 'anime';
+  | 'horror';
 
-export type CharacterTextureKind =
-  | 'bronze-armor'
-  | 'samurai-lacquer'
-  | 'feathered-gold'
-  | 'obsidian-demon'
-  | 'celestial-gold'
-  | 'lion-fur'
-  | 'tiger-stripes'
-  | 'wolf-fur'
-  | 'super-alloy'
-  | 'titanium-mecha'
-  | 'cyber-carbon'
-  | 'dragon-scales'
-  | 'anime-cel';
+export type MaskTextureKind =
+  | 'web-hex'
+  | 'brushed-alloy'
+  | 'vibranium-weave'
+  | 'tactical-kevlar'
+  | 'carbon-cowl'
+  | 'symbiote-organic'
+  | 'scale-armor'
+  | 'fur-pelt'
+  | 'lacquer-oni'
+  | 'bone-weathered'
+  | 'chrome-panel'
+  | 'paisley-bandana'
+  | 'fox-kitsune'
+  | 'joker-paint'
+  | 'gold-filigree'
+  | 'bronze-engraved'
+  | 'porcelain-gloss'
+  | 'divine-blue';
 
-export type CharacterArchetype =
-  | 'spartan-warrior'
-  | 'samurai-shogun'
-  | 'garuda-mythic'
-  | 'rakshasa-demon'
-  | 'surya-deva'
-  | 'african-lion'
-  | 'bengal-tiger'
-  | 'arctic-wolf'
-  | 'quantum-hero'
-  | 'titan-robot'
-  | 'neon-android'
-  | 'forest-dragon'
-  | 'kitsune-anime';
+export interface MaskAnchorProfile {
+  aspect: number;
+  eyeLeftU: number;
+  eyeLeftVFromTop: number;
+  eyeRightU: number;
+  eyeRightVFromTop: number;
+  noseTipU: number;
+  noseTipVFromTop: number;
+  mouthU: number;
+  mouthVFromTop: number;
+  chinU: number;
+  chinVFromTop: number;
+  foreheadVFromTop: number;
+  faceWidthNorm: number;
+}
 
-export interface CharacterGeometryFeatures {
-  archetype: CharacterArchetype;
-  textureKind: CharacterTextureKind;
+export interface MaskAlignmentConfig {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  scaleMultiplier: number;
+  eyeSpacing: number;
+  eyeY: number;
+  jawPivotY: number;
+  anchorProfile?: MaskAnchorProfile;
+}
+
+export interface MaskEyeAnimConfig {
+  mode:
+    | 'spider-lens'
+    | 'iron-slit'
+    | 'panther-glow'
+    | 'venom-organic'
+    | 'anime-iris'
+    | 'cyber-aperture'
+    | 'predator-slit';
+  blinkScaleY: number;
+  winkIndependent: boolean;
+  glowResponsive: boolean;
+  trackPupil: boolean;
+}
+
+export interface MaskMouthAnimConfig {
+  mode: 'none' | 'venom-jaw' | 'armored-vent' | 'predator-jaw' | 'anime-lip';
+  maxJawAngle: number;
+  smileSpread: number;
+}
+
+export interface MaskBlendshapeMap {
+  leftBlink: string;
+  rightBlink: string;
+  jawOpen: string;
+  smileLeft: string;
+  smileRight: string;
+  browDownLeft: string;
+  browDownRight: string;
+  browInnerUp: string;
+}
+
+export interface MaskGeometryFeatures {
+  silhouette:
+    | 'spider-cowl'
+    | 'iron-helm'
+    | 'panther-cowl'
+    | 'deadpool-cowl'
+    | 'bat-cowl'
+    | 'venom-symbiote'
+    | 'tactical-helm'
+    | 'armored-helm'
+    | 'shinobi-mask'
+    | 'samurai-kabuto'
+    | 'oni-half'
+    | 'hollow-reaper'
+    | 'robot-chassis'
+    | 'android-plate'
+    | 'feline-predator'
+    | 'canine-predator'
+    | 'ursine-predator'
+    | 'dragon-helm'
+    | 'avian-crest'
+    | 'skull-cranium'
+    | 'king-royal'
+    | 'ninja-hood'
+    | 'cyber-half'
+    | 'shiva-divine'
+    | 'warrior-helm'
+    | 'anonymous-guy'
+    | 'cool-bandana'
+    | 'led-purge'
+    | 'lion-head'
+    | 'joker-clown'
+    | 'fox-kitsune'
+    | 'mystery-hood'
+    | 'royal-venetian'
+    | 'golden-warrior-image'
+    | 'cyber-ai-image'
+    | 'golden-cyber-ai-image'
+    | 'red-demon-cyber-ai-image'
+    | 'farmer-guardian-cyber-ai-image';
+  textureKind: MaskTextureKind;
+  ears?: 'bat-pointed' | 'panther-short' | 'lion-mane' | 'wolf-pointed' | 'cat-pointed' | 'bear-round' | 'oni-horns' | 'dragon-horns' | 'antlers' | 'mech-fins' | 'wing-crest' | 'none';
+  hasFaceplateSeams?: boolean;
+  hasHalfCowlCutout?: boolean;
+  openEyes?: boolean;
+  openLowerFace?: boolean;
+  hasVisorShield?: boolean;
+  hasCrest?: boolean;
+  hasBeak?: boolean;
+  hasSnout?: boolean;
+  hasFangs?: boolean;
+  hasTongue?: boolean;
+  hasStripes?: boolean;
+  hasCircuitGlow?: boolean;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -62,70 +160,64 @@ export interface CharacterGeometryFeatures {
   metalness: number;
   roughness: number;
   clearcoat: number;
-  hasMane?: boolean;
-  hasHorns?: boolean;
-  hasCrown?: boolean;
-  hasCrest?: boolean;
-  hasBeak?: boolean;
-  hasSnout?: boolean;
-  hasFangs?: boolean;
-  hasPointedEars?: boolean;
-  hasVisor?: boolean;
-  hasAntennae?: boolean;
-  isRobotic?: boolean;
+  bumpScale: number;
 }
 
-export interface CharacterHeadDefinition {
+export interface MaskDefinition {
   id: string;
   name: string;
-  category: CharacterCategory;
+  category: MaskCategory;
   tagline: string;
   popular?: boolean;
-  modelUrl?: string;
   supportsEyeSync: boolean;
   supportsMouthSync: boolean;
   supportsBrowSync: boolean;
-  scaleMultiplier: number;
-  offsetY: number;
-  offsetZ: number;
-  features: CharacterGeometryFeatures;
+  modelUrl?: string;
+  textureUrl?: string;
+  alignment: MaskAlignmentConfig;
+  eyeAnimation: MaskEyeAnimConfig;
+  mouthAnimation: MaskMouthAnimConfig;
+  blendshapeMap: MaskBlendshapeMap;
+  features: MaskGeometryFeatures;
 }
 
-export type CharacterRenderQuality = 'standard' | 'high' | 'ultra';
-
-export interface CharacterHeadCustomization {
-  size: number; // 0.6 to 1.8
+export interface MaskCustomization {
+  size: number; // 0.5 to 1.8
   offsetX: number; // -0.5 to 0.5
   offsetY: number; // -0.5 to 0.5
-  depthOffset: number; // -0.5 to 0.5
-  rotationX: number; // -30 to 30 deg
-  rotationY: number; // -45 to 45 deg
-  rotationZ: number; // -45 to 45 deg
-  neckAlignment: number; // -0.35 to 0.35
-  lightingIntensity: number; // 0.4 to 2.0
-  renderQuality: CharacterRenderQuality;
-  expressionIntensity: number; // 0 to 2.0
+  rotation: number; // -45 to 45 deg
+  depthOffset?: number; // -0.5 to 0.5
+  eyeAlignY?: number; // -0.25 to 0.25
+  opacity: number; // 0.1 to 1.0
+  brightness: number; // 0.4 to 1.8
+  tintColor: string; // '#ffffff' for neutral
   eyeIntensity: number; // 0 to 2.0
-  mouthEnabled: boolean;
-  mouthThreshold: number; // 0.01 to 0.22
+  eyeGlow: number; // 0 to 2.0
+  mouthIntensity: number; // 0 to 2.0
+  mouthEnabled?: boolean;
+  mouthThreshold?: number; // 0.01 to 0.22 normalized aperture threshold
+  lipSensitivity?: number; // 0 to 2.0
+  jawSensitivity?: number; // 0 to 2.0
   visible: boolean;
 }
 
-export const DEFAULT_CHARACTER_CUSTOMIZATION: CharacterHeadCustomization = {
+export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   size: 1.0,
   offsetX: 0,
   offsetY: 0,
+  rotation: 0,
   depthOffset: 0,
-  rotationX: 0,
-  rotationY: 0,
-  rotationZ: 0,
-  neckAlignment: 0,
-  lightingIntensity: 1.0,
-  renderQuality: 'high',
-  expressionIntensity: 1.0,
+  eyeAlignY: 0,
+  opacity: 1.0,
+  brightness: 1.0,
+  tintColor: '#ffffff',
   eyeIntensity: 1.0,
+  eyeGlow: 0.7,
+  mouthIntensity: 1.0,
   mouthEnabled: true,
   mouthThreshold: 0.06,
+  lipSensitivity: 1.0,
+  jawSensitivity: 1.0,
   visible: true,
 };
 
@@ -410,7 +502,7 @@ export interface VideoClip {
   opacity: number; // 0..1
   transitionIn: TransitionType;
   transitionDuration: number; // seconds
-  appliedCharacterId?: string | null;
+  appliedMaskId?: string | null;
 }
 
 export interface AudioTrack {
@@ -464,7 +556,7 @@ export interface ExportSettings {
   fps: 24 | 30 | 60;
   format: 'mp4' | 'webm';
   quality: 'low' | 'medium' | 'high' | 'ultra';
-  includeCharacters: boolean;
+  includeMasks: boolean;
   includeFilters: boolean;
   includeFrames: boolean;
   includeText: boolean;
@@ -851,8 +943,8 @@ export interface StudioProject {
   aspectRatio: AspectRatio;
   clips: VideoClip[];
   audioTracks: AudioTrack[];
-  activeCharacterId: string | null;
-  characterCustomization: CharacterHeadCustomization;
+  activeMaskId: string | null;
+  maskCustomization: MaskCustomization;
   backgroundConfig?: VirtualBackgroundConfig;
   aiCutout?: AiCutoutConfig;
   microphoneConfig?: MicrophoneConfig;
