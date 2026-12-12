@@ -67,6 +67,7 @@ export interface MouthCalibrationStatus {
 
 export interface DetectFrameOptions {
   mouthThreshold?: number;
+  maxSide?: number;
 }
 
 export class FaceLandmarkerService {
@@ -213,9 +214,10 @@ export class FaceLandmarkerService {
       srcH = source.height;
     }
 
-    // Downscale frame max dimension to 512px for crisp face lock even at distance or under dim light
+    // Downscale frame max dimension cleanly (512px default; 384/448px in Performance/Balanced modes)
     const maxDim = Math.max(srcW, srcH);
-    const detScale = Math.min(1, 512 / maxDim);
+    const maxSide = Math.max(256, options?.maxSide ?? 512);
+    const detScale = Math.min(1, maxSide / maxDim);
     const targetW = Math.max(2, Math.round(srcW * detScale));
     const targetH = Math.max(2, Math.round(srcH * detScale));
     if (!this.detCanvas) {

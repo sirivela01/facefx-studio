@@ -568,6 +568,8 @@ export interface ExportSettings {
   filename: string;
 }
 
+export type PerformanceMode = 'performance' | 'balanced' | 'high';
+
 export interface StudioSettings {
   theme: 'obsidian' | 'midnight' | 'cyberpunk';
   defaultResolution: '480p' | '720p' | '1080p';
@@ -578,6 +580,7 @@ export interface StudioSettings {
   autoSaveProjects: boolean;
   localOnlyPrivacy: boolean;
   hardwareAcceleration: boolean;
+  performanceMode?: PerformanceMode;
 }
 
 export interface CameraEnhanceConfig {

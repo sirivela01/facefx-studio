@@ -108,7 +108,7 @@ export class CompositedVideoRecorder {
 
     this.combinedStream = new MediaStream(tracks);
     this.mimeType = getBestSupportedRecorderMimeType(preferMp4, hasAudio);
-    const pixelFloorBps = Math.round(canvas.width * canvas.height * fps * 0.22);
+    const pixelFloorBps = Math.round(canvas.width * canvas.height * fps * 0.14);
     const options: MediaRecorderOptions = {
       videoBitsPerSecond: Math.max(videoBitsPerSecond, pixelFloorBps),
     };
@@ -155,6 +155,14 @@ export class CompositedVideoRecorder {
     if (!this.recorder) return 0;
     const now = this.pauseStartMs > 0 ? this.pauseStartMs : performance.now();
     return Math.max(0, (now - this.startTimeMs - this.accumulatedPauseMs) / 1000);
+  }
+
+  getRecordedStats(): { chunkCount: number; elapsedSec: number; mimeType: string } {
+    return {
+      chunkCount: this.chunks.length,
+      elapsedSec: this.getElapsedSeconds(),
+      mimeType: this.mimeType,
+    };
   }
 
   stop(): Promise<RecordingResult> {

@@ -95,11 +95,23 @@ export class CanvasFrameStabilizer {
       !video.seeking;
 
     if (canSample) {
-      const rawPair = this.ensureSize(this.rawCanvas, this.rawCtx, targetW, targetH);
-      this.rawCanvas = rawPair.canvas;
-      this.rawCtx = rawPair.ctx;
+      // Probe for pure-zero dropped decoder frames only at startup and ~0.7Hz (avoids 60Hz double-copy + GPU readback)
+      const shouldProbe = !this.hasValid || this.probeCounter < 2 || this.probeCounter % 45 === 0;
+      this.probeCounter += 1;
 
-      if (this.rawCtx) {
+      const targetPair = shouldProbe
+        ? this.ensureSize(this.rawCanvas, this.rawCtx, targetW, targetH)
+        : this.ensureSize(this.validCanvas, this.validCtx, targetW, targetH);
+      if (shouldProbe) {
+        this.rawCanvas = targetPair.canvas;
+        this.rawCtx = targetPair.ctx;
+      } else {
+        this.validCanvas = targetPair.canvas;
+        this.validCtx = targetPair.ctx;
+      }
+
+      const drawCtx = targetPair.ctx;
+      if (drawCtx) {
         try {
           const vw = video.videoWidth;
           const vh = video.videoHeight;
@@ -117,24 +129,27 @@ export class CanvasFrameStabilizer {
               sh = Math.round(vw / dstAspect);
               sy = Math.round((vh - sh) / 2);
             }
-            this.rawCtx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+            drawCtx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
           } else {
-            this.rawCtx.drawImage(video, 0, 0, targetW, targetH);
+            drawCtx.drawImage(video, 0, 0, targetW, targetH);
           }
-          // Probe for pure-zero dropped decoder frames at startup and ~2Hz instead of every frame (avoids 60Hz GPU readback stalls)
-          const shouldProbe = !this.hasValid || this.probeCounter < 3 || this.probeCounter % 30 === 0;
-          this.probeCounter += 1;
-          const blank = this.hasValid && shouldProbe && this.isBlankFrame(this.rawCanvas);
-          if (!blank) {
-            const validPair = this.ensureSize(this.validCanvas, this.validCtx, targetW, targetH);
-            this.validCanvas = validPair.canvas;
-            this.validCtx = validPair.ctx;
-            if (this.validCtx) {
-              this.validCtx.drawImage(this.rawCanvas, 0, 0, targetW, targetH);
-              this.validWidth = targetW;
-              this.validHeight = targetH;
-              this.hasValid = true;
+          if (shouldProbe && this.rawCanvas) {
+            const blank = this.hasValid && this.isBlankFrame(this.rawCanvas);
+            if (!blank) {
+              const validPair = this.ensureSize(this.validCanvas, this.validCtx, targetW, targetH);
+              this.validCanvas = validPair.canvas;
+              this.validCtx = validPair.ctx;
+              if (this.validCtx) {
+                this.validCtx.drawImage(this.rawCanvas, 0, 0, targetW, targetH);
+                this.validWidth = targetW;
+                this.validHeight = targetH;
+                this.hasValid = true;
+              }
             }
+          } else {
+            this.validWidth = targetW;
+            this.validHeight = targetH;
+            this.hasValid = true;
           }
         } catch {
           // Keep existing validCanvas when transient GPU upload/read error occurs

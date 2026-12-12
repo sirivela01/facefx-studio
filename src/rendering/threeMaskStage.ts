@@ -100,9 +100,8 @@ export class ThreeMaskStage {
     this.createRenderer();
   }
 
-  resize(width: number, height: number) {
+  resize(width: number, height: number, maxW = 960) {
     if (width <= 0 || height <= 0) return;
-    const maxW = 960;
     const scale = width > maxW ? maxW / width : 1;
     const rw = Math.max(2, Math.round(width * scale));
     const rh = Math.max(2, Math.round(height * scale));
@@ -163,7 +162,8 @@ export class ThreeMaskStage {
     width: number,
     height: number,
     mirrored: boolean,
-    timeSec: number
+    timeSec: number,
+    maxRenderW = 960
   ): HTMLCanvasElement | null {
     if (!mask || !customization.visible || faces.length === 0) {
       return null;
@@ -180,7 +180,7 @@ export class ThreeMaskStage {
       }
     }
 
-    this.resize(width, height);
+    this.resize(width, height, maxRenderW);
 
     // Smooth glossy highlight sweep across curved metallic armor during live video & recording
     this.glintLight.position.set(

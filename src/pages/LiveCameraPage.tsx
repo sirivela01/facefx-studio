@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Camera,
   CameraOff,
   CheckCircle2,
+  Cpu,
   Crosshair,
   Download,
   ExternalLink,
   Eye,
   Film,
   FlipHorizontal2,
+  Gauge,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -44,6 +47,7 @@ import {
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
+  PerformanceMode,
   VideoClip,
 } from '@/types/studio';
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
@@ -75,6 +79,12 @@ import {
 } from '@/camera/cameraManager';
 import { CanvasFrameStabilizer, isStreamVideoLive } from '@/camera/frameBuffer';
 import { CameraQualityEnhancer } from '@/camera/cameraQualityEnhancer';
+import {
+  detectDeviceCapabilities,
+  DeviceCapabilityReport,
+  getLiveHeapMb,
+  resolvePerformanceProfile,
+} from '@/camera/performanceOptimizer';
 import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
@@ -249,6 +259,37 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [showTrackingDebug, setShowTrackingDebug] = useState(false);
+  const [deviceCaps] = useState<DeviceCapabilityReport>(() => detectDeviceCapabilities());
+  const [performanceMode, setPerformanceMode] = useState<PerformanceMode>(
+    settings.performanceMode ?? detectDeviceCapabilities().recommendedMode
+  );
+  const perfModeRef = useRef<PerformanceMode>(performanceMode);
+  perfModeRef.current = performanceMode;
+  const [showPerfPanel, setShowPerfPanel] = useState(false);
+  const [perfTelemetry, setPerfTelemetry] = useState<{
+    previewFps: number;
+    recordingFps: number;
+    aiMs: number;
+    faceMs: number;
+    segMs: number;
+    droppedFrames: number;
+    heapMb: number | null;
+    delegate: 'GPU' | 'CPU';
+    throttled: boolean;
+  }>({
+    previewFps: 0,
+    recordingFps: 0,
+    aiMs: 0,
+    faceMs: 0,
+    segMs: 0,
+    droppedFrames: 0,
+    heapMb: null,
+    delegate: 'GPU',
+    throttled: false,
+  });
+  const camFrameSeqRef = useRef<number>(0);
+  const lastPresentedSeqRef = useRef<number>(-1);
+  const missedFramesRef = useRef<number>(0);
   const [micLevel, setMicLevel] = useState(0);
   const [micTesting, setMicTesting] = useState(false);
   const [micMonitoring, setMicMonitoring] = useState(false);
@@ -274,6 +315,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   zoomRef.current = zoom;
   const recStateRef = useRef(recState);
   recStateRef.current = recState;
+  const recFpsRef = useRef(recFps);
+  recFpsRef.current = recFps;
   const recResolutionRef = useRef(recResolution);
   recResolutionRef.current = recResolution;
   const showTrackingDebugRef = useRef(showTrackingDebug);
@@ -421,11 +464,52 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     return () => clearInterval(id);
   }, [recState]);
 
+  useEffect(() => {
+    const v = videoRef.current as (HTMLVideoElement & {
+      requestVideoFrameCallback?: (
+        cb: (now: number, meta: { presentedFrames?: number }) => void
+      ) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    }) | null;
+    if (!v || typeof v.requestVideoFrameCallback !== 'function' || inputMode === 'idle') {
+      camFrameSeqRef.current = 0;
+      lastPresentedSeqRef.current = -1;
+      return;
+    }
+    let active = true;
+    let cbId = 0;
+    const onFrame = (_now: number, meta: { presentedFrames?: number }) => {
+      if (!active) return;
+      camFrameSeqRef.current += 1;
+      if (typeof meta?.presentedFrames === 'number') {
+        if (lastPresentedSeqRef.current >= 0) {
+          const gap = Math.max(0, meta.presentedFrames - lastPresentedSeqRef.current - 1);
+          missedFramesRef.current += gap;
+        }
+        lastPresentedSeqRef.current = meta.presentedFrames;
+      }
+      cbId = v.requestVideoFrameCallback!(onFrame);
+    };
+    cbId = v.requestVideoFrameCallback(onFrame);
+    return () => {
+      active = false;
+      if (typeof v.cancelVideoFrameCallback === 'function' && cbId) {
+        v.cancelVideoFrameCallback(cbId);
+      }
+    };
+  }, [inputMode, cameraActive, uploadedVideo]);
+
   const startRenderLoop = useCallback(() => {
     const myToken = ++loopTokenRef.current;
     cancelAnimationFrame(rafRef.current);
     let lastTelemetryPush = 0;
+    let lastPerfTelemetryPush = 0;
     let lastDetectMs = 0;
+    let lastSegMs = 0;
+    let lastAiCamSeq = -1;
+    let rollingAiMs = 10;
+    let lastFaceCostMs = 0;
+    let lastSegCostMs = 0;
     let lastProcessedVideoTime = -1;
     let cachedFaces: SmoothedExpressionState[] = [];
     let cachedSegMask: SegmentationMaskFrame | null = null;
@@ -505,23 +589,60 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 void selfieSegmentationService.init();
               }
 
-              // 1. Synchronized AI Pipeline: detect face first so segmentation anchors onto real person
+              // 1. Coordinated & Frame-Deduplicated AI Pipeline (skip duplicate webcam frames + adaptive throttling)
+              const profile = resolvePerformanceProfile(perfModeRef.current, rollingAiMs, isRecording);
               const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
               const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
               const needFace = Boolean(curProj.activeMaskId) || needSeg;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
+              const rvfcActive = camFrameSeqRef.current > 0;
+              const hasNewCameraFrame = isUploadMode
+                ? videoTimeChanged
+                : !rvfcActive || camFrameSeqRef.current !== lastAiCamSeq;
+
+              let ranAiThisTick = false;
+              const faceCooldownMs =
+                lastFaceCostMs > 35
+                  ? Math.max(
+                      profile.faceIntervalMs,
+                      Math.min(200, lastFaceCostMs * (perfModeRef.current === 'performance' ? 1.5 : 0.9))
+                    )
+                  : profile.faceIntervalMs;
+              const segCooldownMs =
+                lastSegCostMs > 45
+                  ? Math.max(
+                      profile.segIntervalMs,
+                      Math.min(
+                        420,
+                        lastSegCostMs *
+                          (perfModeRef.current === 'performance'
+                            ? 1.8
+                            : perfModeRef.current === 'balanced'
+                              ? 1.2
+                              : 0.7)
+                      )
+                    )
+                  : profile.segIntervalMs;
+
               if (
                 needFace &&
-                (videoTimeChanged || now - lastDetectMs >= (curProj.activeMaskId ? 20 : 45))
+                (videoTimeChanged ||
+                  (hasNewCameraFrame && now - lastDetectMs >= faceCooldownMs) ||
+                  (!rvfcActive && now - lastDetectMs >= faceCooldownMs))
               ) {
-                lastDetectMs = now;
                 if (isUploadMode) {
                   lastProcessedVideoTime = video.currentTime || 0;
                 }
+                const f0 = performance.now();
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now, {
                   mouthThreshold: curProj.maskCustomization.mouthThreshold,
+                  maxSide: profile.faceMaxSide,
                 });
+                const fEnd = performance.now();
+                lastFaceCostMs = fEnd - f0;
+                lastDetectMs = fEnd;
+                ranAiThisTick = true;
                 if (rawFaces.length > 0) {
                   cachedFaces = rawFaces.map((f) => smootherRef.current.update(f, now));
                   lastRawCount = rawFaces.length;
@@ -533,16 +654,47 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               } else if (!needFace) {
                 cachedFaces = [];
                 lastRawCount = 0;
+                lastFaceCostMs = 0;
               }
-              if (needSeg) {
+
+              if (
+                needSeg &&
+                (cachedSegMask === null ||
+                  videoTimeChanged ||
+                  (hasNewCameraFrame && now - lastSegMs >= segCooldownMs) ||
+                  (!rvfcActive && now - lastSegMs >= segCooldownMs))
+              ) {
+                if (rvfcActive) {
+                  lastAiCamSeq = camFrameSeqRef.current;
+                }
+                const s0 = performance.now();
                 cachedSegMask = selfieSegmentationService.segmentFrame(
                   stabilizedVideo,
                   now,
                   curBg.edgeFeather,
-                  cachedFaces
+                  cachedFaces,
+                  false,
+                  {
+                    maxSide: profile.segMaxSide,
+                    handIntervalMs: profile.handIntervalMs,
+                    poseIntervalMs: profile.poseIntervalMs,
+                    skipBilateral: profile.skipBilateral,
+                  }
                 );
-              } else {
+                const sEnd = performance.now();
+                lastSegCostMs = sEnd - s0;
+                lastSegMs = sEnd;
+                ranAiThisTick = true;
+              } else if (!needSeg) {
                 cachedSegMask = null;
+                lastSegCostMs = 0;
+                if (rvfcActive && ranAiThisTick) {
+                  lastAiCamSeq = camFrameSeqRef.current;
+                }
+              }
+
+              if (ranAiThisTick) {
+                rollingAiMs = rollingAiMs * 0.8 + (lastFaceCostMs + lastSegCostMs) * 0.2;
               }
 
               // 2. Apply active filter CSS + Virtual Background Segmentation or stabilized Camera draw
@@ -603,7 +755,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   w,
                   h,
                   isMirrored,
-                  timeSec
+                  timeSec,
+                  profile.maskMaxW
                 );
                 if (maskCanvas) {
                   ctx.drawImage(maskCanvas, 0, 0, w, h);
@@ -660,6 +813,25 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   faces: lastRawCount,
                   faceState: cachedFaces[0] ?? null,
                   mouthCalib: calib,
+                });
+              }
+
+              if (now - lastPerfTelemetryPush > 260) {
+                lastPerfTelemetryPush = now;
+                const recStats = isRecording ? recorderRef.current.getRecordedStats() : null;
+                setPerfTelemetry({
+                  previewFps: Math.round(smoothFps),
+                  recordingFps:
+                    isRecording && recStats
+                      ? Math.min(recFpsRef.current, Math.round(smoothFps))
+                      : 0,
+                  aiMs: Number((lastFaceCostMs + lastSegCostMs).toFixed(1)),
+                  faceMs: Number(lastFaceCostMs.toFixed(1)),
+                  segMs: Number(lastSegCostMs.toFixed(1)),
+                  droppedFrames: missedFramesRef.current,
+                  heapMb: getLiveHeapMb(),
+                  delegate: selfieSegmentationService.getDelegate(),
+                  throttled: profile.throttled,
                 });
               }
             }
@@ -1265,7 +1437,10 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     setSavedToProject(false);
     try {
       const processedAudioStream = micAudioEngineRef.current.getRecordingAudioStream(streamRef.current);
-      recorderRef.current.start(canvas, processedAudioStream, recFps, REC_BITRATE_MAP[recResolution], true);
+      const profile = resolvePerformanceProfile(perfModeRef.current, 10, true);
+      const targetBitrate = Math.round(REC_BITRATE_MAP[recResolution] * profile.bitrateScale);
+      missedFramesRef.current = 0;
+      recorderRef.current.start(canvas, processedAudioStream, recFps, targetBitrate, true);
       setRecState('recording');
       setRecElapsed(0);
       showToast(
@@ -1833,6 +2008,25 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             >
               <Eye className="w-4 h-4" />
               <span className="hidden md:inline">Eye Sync HUD</span>
+            </button>
+
+            <button
+              data-testid="performance-settings-btn"
+              onClick={() => setShowPerfPanel((p) => !p)}
+              title="Smart Performance Settings & Live Telemetry"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showPerfPanel
+                  ? 'bg-violet-500/20 border-violet-400/45 text-violet-100'
+                  : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+              }`}
+            >
+              <Gauge className="w-4 h-4 text-violet-300" />
+              <span className="hidden sm:inline">Performance</span>
+              {previewActive && perfTelemetry.previewFps > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-black/40 text-[10px] font-mono text-emerald-300">
+                  {perfTelemetry.previewFps}fps
+                </span>
+              )}
             </button>
 
             <button
@@ -2746,6 +2940,130 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Smart Performance Settings & Live Telemetry Panel */}
+      {isActiveView && showPerfPanel && (
+        <div
+          data-testid="performance-settings-panel"
+          className="glass-panel rounded-2xl p-4 border border-violet-500/35 bg-violet-950/15 space-y-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-violet-300" />
+              <span className="text-sm font-display font-bold text-white">
+                Smart Performance Settings
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/35 text-[11px] text-violet-200">
+                Recommended: {deviceCaps.recommendedMode === 'performance' ? 'Performance' : deviceCaps.recommendedMode === 'high' ? 'High Quality' : 'Balanced'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+              <Cpu className="w-3.5 h-3.5 text-cyan-300" />
+              <span>
+                {deviceCaps.cores} cores{deviceCaps.memoryGb ? ` • ${deviceCaps.memoryGb}GB RAM` : ''} • {perfTelemetry.delegate} Delegate
+              </span>
+              <button
+                onClick={() => setShowPerfPanel(false)}
+                className="ml-2 text-zinc-400 hover:text-white"
+              >
+                Hide
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {(
+              [
+                {
+                  id: 'performance' as PerformanceMode,
+                  title: 'Performance Mode',
+                  desc: 'Smooth 30+ FPS priority, fast AI resolution, zero main-thread stutter',
+                },
+                {
+                  id: 'balanced' as PerformanceMode,
+                  title: 'Balanced Mode',
+                  desc: 'Optimal balance of smooth recording FPS and full-body/hand AI precision',
+                },
+                {
+                  id: 'high' as PerformanceMode,
+                  title: 'High Quality Mode',
+                  desc: 'Maximum AI hair/hand edge fidelity & high-bitrate HD recording',
+                },
+              ] as const
+            ).map((opt) => {
+              const active = performanceMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  data-testid={`perf-mode-${opt.id}`}
+                  onClick={() => {
+                    setPerformanceMode(opt.id);
+                    showToast(`Switched to ${opt.title}`);
+                  }}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    active
+                      ? 'bg-violet-500/25 border-violet-400/60 text-white shadow-neon'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold text-xs">
+                    <span>{opt.title}</span>
+                    {deviceCaps.recommendedMode === opt.id && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                        Auto
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1 leading-snug">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            data-testid="perf-telemetry-readout"
+            className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1"
+          >
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">Preview FPS</div>
+              <div className="font-mono font-bold text-sm text-emerald-300 flex items-center gap-1">
+                <Activity className="w-3.5 h-3.5" />
+                {perfTelemetry.previewFps} fps
+              </div>
+            </div>
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">Recording FPS</div>
+              <div className="font-mono font-bold text-sm text-cyan-300">
+                {recState !== 'idle' ? `${perfTelemetry.recordingFps} fps` : 'Idle'}
+              </div>
+            </div>
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">AI Inference</div>
+              <div className="font-mono font-bold text-sm text-amber-300">
+                {perfTelemetry.aiMs.toFixed(1)} ms
+              </div>
+            </div>
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">Dropped Frames</div>
+              <div className="font-mono font-bold text-sm text-zinc-200">
+                {perfTelemetry.droppedFrames}
+              </div>
+            </div>
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">Memory Heap</div>
+              <div className="font-mono font-bold text-sm text-zinc-200">
+                {perfTelemetry.heapMb !== null ? `${perfTelemetry.heapMb} MB` : 'N/A'}
+              </div>
+            </div>
+            <div className="bg-black/35 border border-white/10 rounded-xl p-2">
+              <div className="text-[10px] text-zinc-400">Scheduler</div>
+              <div className="font-mono font-bold text-sm text-violet-300">
+                {perfTelemetry.throttled ? 'Adaptive' : 'Nominal'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Developer Tracking Debug & Test Feed Strip */}
       {isActiveView && showTrackingDebug && (

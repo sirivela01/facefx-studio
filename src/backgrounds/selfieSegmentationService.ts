@@ -67,6 +67,13 @@ async function assetExists(url: string): Promise<boolean> {
   }
 }
 
+export interface SegPerfOptions {
+  maxSide?: number;
+  handIntervalMs?: number;
+  poseIntervalMs?: number;
+  skipBilateral?: boolean;
+}
+
 export interface SegmentationMaskFrame {
   maskCanvas: HTMLCanvasElement;
   width: number;
@@ -146,9 +153,18 @@ export class SelfieSegmentationService {
   private hasCalibratedSkin = false;
   private errorStreak = 0;
   private lastValidMaskFrame: SegmentationMaskFrame | null = null;
+  private lastInferenceMs = 0;
 
   isReady(): boolean {
     return Boolean(this.segmenter);
+  }
+
+  getLastInferenceMs(): number {
+    return this.lastInferenceMs;
+  }
+
+  getDelegate(): 'GPU' | 'CPU' {
+    return this.currentDelegate;
   }
 
   async init(onStatus?: (msg: string) => void): Promise<ImageSegmenter> {
@@ -258,12 +274,14 @@ export class SelfieSegmentationService {
     timestampMs: number,
     edgeFeather = 65,
     faceAnchors?: { centerX: number; centerY: number }[],
-    forceFreshDetect = false
+    forceFreshDetect = false,
+    perfOptions?: SegPerfOptions
   ): SegmentationMaskFrame | null {
     if (!this.segmenter) {
       return this.lastValidMaskFrame;
     }
 
+    const segStartMs = performance.now();
     let srcW = 0;
     let srcH = 0;
     if (source instanceof HTMLVideoElement) {
@@ -278,7 +296,7 @@ export class SelfieSegmentationService {
       srcH = source.height;
     }
 
-    const maxSide = forceFreshDetect ? 512 : 448;
+    const maxSide = forceFreshDetect ? 512 : Math.max(256, perfOptions?.maxSide ?? 384);
     const scale = maxSide / Math.max(srcW, srcH);
     const detW = Math.max(2, Math.round(srcW * scale));
     const detH = Math.max(2, Math.round(srcH * scale));
@@ -301,9 +319,15 @@ export class SelfieSegmentationService {
         this.detCtx.drawImage(source, 0, 0, detW, detH);
         result = this.segmenter.segmentForVideo(this.detCanvas, ts);
 
-        const handInterval = forceFreshDetect ? 0 : this.cachedHands.length > 0 ? 35 : 95;
+        // Stagger Hand and Pose detection on alternating frames during live/recording so
+        // peak per-frame AI latency is cut in half while keeping both up-to-date
+        let ranHandThisFrame = false;
+        const handInterval = forceFreshDetect
+          ? 0
+          : perfOptions?.handIntervalMs ?? (this.cachedHands.length > 0 ? 45 : 95);
         if (this.handLandmarker && (forceFreshDetect || timestampMs - this.lastHandCheckMs >= handInterval)) {
           this.lastHandCheckMs = timestampMs;
+          ranHandThisFrame = true;
           try {
             const handRes = this.handLandmarker.detectForVideo(this.detCanvas, ts);
             this.cachedHands = handRes.landmarks ?? [];
@@ -312,8 +336,11 @@ export class SelfieSegmentationService {
           }
         }
 
-        const poseInterval = forceFreshDetect ? 0 : 70;
-        if (this.poseLandmarker && (forceFreshDetect || timestampMs - this.lastPoseCheckMs >= poseInterval)) {
+        const poseInterval = forceFreshDetect ? 0 : perfOptions?.poseIntervalMs ?? 78;
+        if (
+          this.poseLandmarker &&
+          (forceFreshDetect || (!ranHandThisFrame && timestampMs - this.lastPoseCheckMs >= poseInterval))
+        ) {
           this.lastPoseCheckMs = timestampMs;
           try {
             const poseRes = this.poseLandmarker.detectForVideo(this.detCanvas, ts);
@@ -822,9 +849,9 @@ export class SelfieSegmentationService {
         }
       }
 
-      // Step 3: LUT-Accelerated Edge-Only 3x3 Joint Bilateral Filter (< 0.8ms!)
+      // Step 3: LUT-Accelerated Edge-Only 3x3 Joint Bilateral Filter (< 0.8ms; bypassed in Performance mode)
       const filtered = this.bilateralBuf;
-      if (rgbData) {
+      if (rgbData && !perfOptions?.skipBilateral) {
         const lutLen = BILATERAL_LUT.length - 1;
         for (let y = 0; y < mh; y++) {
           const yPrev = y > 0 ? y - 1 : 0;
@@ -901,6 +928,7 @@ export class SelfieSegmentationService {
 
       this.outCtx.putImageData(this.outImageData, 0, 0);
       this.lastValidMaskFrame = { maskCanvas: this.outCanvas, width: mw, height: mh };
+      this.lastInferenceMs = performance.now() - segStartMs;
       return this.lastValidMaskFrame;
     } finally {
       result.close();
