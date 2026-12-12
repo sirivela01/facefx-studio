@@ -30,6 +30,7 @@ export const MaskCustomizationPanel: React.FC<Props> = ({
     onChange({ ...value, [key]: val });
   };
   const mouthEnabled = value.mouthEnabled !== false;
+  const fullHeadMode = value.fullHeadMode !== false;
 
   return (
     <div className="glass-panel rounded-2xl p-4 space-y-4">
@@ -38,7 +39,19 @@ export const MaskCustomizationPanel: React.FC<Props> = ({
           <Sliders className="w-4 h-4 text-violet-400" />
           <span>Mask Customization Studio</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            data-testid="full-head-toggle-panel"
+            onClick={() => set('fullHeadMode', !fullHeadMode)}
+            title="Toggle 360-degree Full-Head Character Helmet Mode"
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+              fullHeadMode
+                ? 'bg-violet-500/20 border-violet-400/45 text-violet-100'
+                : 'bg-white/5 border-white/10 text-zinc-400'
+            }`}
+          >
+            {fullHeadMode ? 'Full-Head 360°: ON' : 'Full-Head 360°: OFF'}
+          </button>
           <button
             onClick={() => set('mouthEnabled', !mouthEnabled)}
             title="Enable or Disable Mouth Animation"

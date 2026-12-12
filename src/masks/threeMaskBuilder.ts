@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MaskCustomization, MaskDefinition } from '@/types/studio';
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
+import { buildFullHeadHelmetGroup } from '@/masks/fullHeadHelmetBuilder';
 
 export interface RiggedMaskInstance {
   root: THREE.Group;
@@ -16,6 +17,7 @@ export interface RiggedMaskInstance {
   leftBrow: THREE.Mesh;
   rightBrow: THREE.Mesh;
   jawGroup: THREE.Group;
+  fullHeadGroup?: THREE.Group;
   leftEar?: THREE.Group;
   rightEar?: THREE.Group;
   emissiveMaterials: THREE.MeshStandardMaterial[];
@@ -601,7 +603,10 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   let cyberRightEyeCard: THREE.Mesh | undefined;
   let jawBackingMesh: THREE.Mesh | undefined;
   let innerMouthMesh: THREE.Mesh | undefined;
+  let fullHeadGroup: THREE.Group | undefined;
   const mouthVentMeshes: THREE.Mesh[] = [];
+  const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+  const tintableMaterials: THREE.MeshStandardMaterial[] = [];
   let mouthLocalY = 0;
   let mouthV: number | undefined;
   let jawRestY = 0;
@@ -745,6 +750,17 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     jawGroup.position.set(0, jawRestY, 0);
     jawGroup.add(jawMesh);
     headGroup.add(jawGroup);
+
+    fullHeadGroup = buildFullHeadHelmetGroup(
+      mask.features.silhouette,
+      W,
+      H,
+      shiftY,
+      allMaterials,
+      tintableMaterials,
+      emissiveMaterials
+    );
+    headGroup.add(fullHeadGroup);
   } else {
     const tex = getOrLoadMaskTexture(fullMaskUrl);
     const imgMat = createBorderShinyArmorMaterial(tex, mask, borderMaskTex);
@@ -758,6 +774,20 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     const warriorMesh = new THREE.Mesh(geo, imgMat);
     warriorMesh.renderOrder = 3;
     headGroup.add(warriorMesh);
+
+    const W = 1.0 / WARRIOR_EYE_SPAN_NORM;
+    const H = W / WARRIOR_ASPECT;
+    const shiftY = (WARRIOR_EYE_Y_FROM_TOP - 0.5) * H;
+    fullHeadGroup = buildFullHeadHelmetGroup(
+      mask.features.silhouette,
+      W,
+      H,
+      shiftY,
+      allMaterials,
+      tintableMaterials,
+      emissiveMaterials
+    );
+    headGroup.add(fullHeadGroup);
   }
 
   const emptyPivotL = new THREE.Group();
@@ -783,8 +813,9 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     leftBrow: dummyMesh,
     rightBrow: dummyMesh,
     jawGroup,
-    emissiveMaterials: [],
-    tintableMaterials: [],
+    fullHeadGroup,
+    emissiveMaterials,
+    tintableMaterials,
     allMaterials,
     basePrimaryColor: new THREE.Color('#ffffff'),
     baseEyeGlowColor: new THREE.Color('#38bdf8'),
@@ -902,6 +933,10 @@ export function applyTrackingToThreeMask(
     face.yaw * yawSign,
     face.roll * rollSign + customRollRad
   );
+
+  if (rig.fullHeadGroup) {
+    rig.fullHeadGroup.visible = custom.fullHeadMode !== false;
+  }
 
   // ================= CYBER AI BLINK, GAZE, BROW & ARTICULATED JAW =================
   if (isCyberAi) {
@@ -1227,6 +1262,13 @@ export function applyTrackingToThreeMask(
     if ('emissiveIntensity' in mat) {
       mat.emissive.copy(colorOut);
       mat.emissiveIntensity = 0.42 * custom.brightness;
+    }
+  }
+  for (const mat of rig.tintableMaterials) {
+    mat.transparent = custom.opacity < 0.99;
+    mat.opacity = custom.opacity;
+    if (!isNeutralTint) {
+      mat.color.copy(colorOut);
     }
   }
 }

@@ -188,11 +188,18 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const uploadedObjectUrlRef = useRef<string | null>(null);
   const uploadExportAbortRef = useRef<AbortController | null>(null);
   const lastTrackedVideoTimeRef = useRef<number>(-1);
-  const debugPoseRef = useRef<{ rollDeg: number; scale: number; shiftX: number; shiftY: number }>({
+  const debugPoseRef = useRef<{
+    rollDeg: number;
+    scale: number;
+    shiftX: number;
+    shiftY: number;
+    yawDeg?: number;
+  }>({
     rollDeg: 0,
     scale: 1,
     shiftX: 0,
     shiftY: 0,
+    yawDeg: 0,
   });
 
   const [inputMode, setInputMode] = useState<'idle' | 'camera' | 'upload'>('idle');
@@ -734,6 +741,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 cachedFaces.length > 0
                   ? cachedFaces.map((f) => ({
                       ...f,
+                      yaw:
+                        f.yaw +
+                        (showTrackingDebugRef.current && debugMockObjectUrlRef.current
+                          ? ((debugPoseRef.current.yawDeg ?? 0) * Math.PI) / 180
+                          : 0),
                       centerX: 0.5 + (f.centerX - 0.5) * curZoom,
                       centerY: 0.5 + (f.centerY - 0.5) * curZoom,
                       eyeMidX: 0.5 + (f.eyeMidX - 0.5) * curZoom,
@@ -3087,11 +3099,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                ['Straight', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0 }],
-                ['Tilt +14°', { rollDeg: 14, scale: 1.05, shiftX: 45, shiftY: -20 }],
-                ['Tilt -14°', { rollDeg: -14, scale: 1.05, shiftX: -45, shiftY: 15 }],
-                ['Closer 1.3x', { rollDeg: 0, scale: 1.32, shiftX: 0, shiftY: 18 }],
-                ['Farther 0.72x', { rollDeg: 0, scale: 0.72, shiftX: -65, shiftY: 10 }],
+                ['Straight', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0, yawDeg: 0 }],
+                ['Tilt +14°', { rollDeg: 14, scale: 1.05, shiftX: 45, shiftY: -20, yawDeg: 0 }],
+                ['Tilt -14°', { rollDeg: -14, scale: 1.05, shiftX: -45, shiftY: 15, yawDeg: 0 }],
+                ['Side +65°', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0, yawDeg: 65 }],
+                ['Side -65°', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0, yawDeg: -65 }],
+                ['Back 175°', { rollDeg: 0, scale: 1, shiftX: 0, shiftY: 0, yawDeg: 175 }],
+                ['Closer 1.3x', { rollDeg: 0, scale: 1.32, shiftX: 0, shiftY: 18, yawDeg: 0 }],
+                ['Farther 0.72x', { rollDeg: 0, scale: 0.72, shiftX: -65, shiftY: 10, yawDeg: 0 }],
               ] as const
             ).map(([label, pose]) => (
               <button
@@ -3117,6 +3132,26 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             <span className="font-semibold text-sm text-white">Live Mask Switcher</span>
             <span className="text-xs text-zinc-400">(switch masks without restarting camera)</span>
           </div>
+          <button
+            data-testid="full-head-mode-btn"
+            onClick={() =>
+              updateProject((p) => ({
+                ...p,
+                maskCustomization: {
+                  ...p.maskCustomization,
+                  fullHeadMode: p.maskCustomization.fullHeadMode === false ? true : false,
+                },
+              }))
+            }
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+              project.maskCustomization.fullHeadMode !== false
+                ? 'bg-violet-500/25 border-violet-400/55 text-violet-100 shadow-neon'
+                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+            Full-Head 360° Helmet: {project.maskCustomization.fullHeadMode !== false ? 'ON' : 'OFF'}
+          </button>
         </div>
 
         <div className="flex items-center gap-3 overflow-x-auto pb-2">

@@ -198,6 +198,7 @@ export interface MaskCustomization {
   mouthThreshold?: number; // 0.01 to 0.22 normalized aperture threshold
   lipSensitivity?: number; // 0 to 2.0
   jawSensitivity?: number; // 0 to 2.0
+  fullHeadMode?: boolean; // 360-degree full-head character helmet shell
   visible: boolean;
 }
 
@@ -218,6 +219,7 @@ export const DEFAULT_MASK_CUSTOMIZATION: MaskCustomization = {
   mouthThreshold: 0.06,
   lipSensitivity: 1.0,
   jawSensitivity: 1.0,
+  fullHeadMode: true,
   visible: true,
 };
 
