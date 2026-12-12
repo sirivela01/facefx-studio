@@ -36,6 +36,7 @@ export interface RiggedMaskInstance {
   cyberRightLowerShutter?: THREE.Group;
   cyberLeftEyeCard?: THREE.Mesh;
   cyberRightEyeCard?: THREE.Mesh;
+  jawBackingMesh?: THREE.Mesh;
   innerMouthMesh?: THREE.Mesh;
   mouthVentMeshes?: THREE.Mesh[];
   mouthLocalY?: number;
@@ -598,6 +599,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   let cyberRightLowerShutter: THREE.Group | undefined;
   let cyberLeftEyeCard: THREE.Mesh | undefined;
   let cyberRightEyeCard: THREE.Mesh | undefined;
+  let jawBackingMesh: THREE.Mesh | undefined;
   let innerMouthMesh: THREE.Mesh | undefined;
   const mouthVentMeshes: THREE.Mesh[] = [];
   let mouthLocalY = 0;
@@ -666,7 +668,29 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
       cyberRightLowerShutter
     );
 
-    // 3. Tapered elliptical mechanical inner mouth cavity & grille behind lip seam (fits inside V-shaped jaw)
+    // 3. Full-width contoured opaque obsidian backing (seals 100% of cheek/jaw seam so real skin never shows)
+    //    + centered mechanical inner mouth cavity & cybernetic grille behind lip seam
+    const backingGeo = new THREE.CircleGeometry(0.66, 36);
+    const bPos = backingGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const bx = bPos.getX(i);
+      const by = bPos.getY(i) * 0.5;
+      const u = Math.max(0, Math.min(1, bx / W + 0.5));
+      const v = Math.max(0, Math.min(1, (by + mouthLocalY - 0.035 - shiftY) / H + 0.5));
+      const bz = displaceCyberFaceVertex(u, v, spec.mouthV, isFarmerHat) - 0.042;
+      bPos.setXYZ(i, bx, by, bz);
+    }
+    backingGeo.computeVertexNormals();
+    const backingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#02050c'),
+      side: THREE.DoubleSide,
+    });
+    allMaterials.push(backingMat);
+    jawBackingMesh = new THREE.Mesh(backingGeo, backingMat);
+    jawBackingMesh.position.set(0, mouthLocalY - 0.035, 0);
+    jawBackingMesh.renderOrder = 1;
+    headGroup.add(jawBackingMesh);
+
     const innerMouthMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#040b18'),
       transparent: true,
@@ -675,19 +699,19 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     const grilleMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(spec.rimColor),
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.68,
     });
     allMaterials.push(innerMouthMat, grilleMat);
-    innerMouthMesh = new THREE.Mesh(new THREE.CircleGeometry(0.34, 28), innerMouthMat);
-    innerMouthMesh.position.set(0, mouthLocalY - 0.03, -0.16);
+    innerMouthMesh = new THREE.Mesh(new THREE.CircleGeometry(0.36, 28), innerMouthMat);
+    innerMouthMesh.position.set(0, mouthLocalY - 0.03, 0.015);
     innerMouthMesh.scale.set(0.92, 0.36, 1);
-    innerMouthMesh.renderOrder = 1;
+    innerMouthMesh.renderOrder = 2;
     headGroup.add(innerMouthMesh);
 
     for (let g = -2; g <= 2; g++) {
       const vent = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.18, 0.01), grilleMat);
-      vent.position.set(g * 0.075, mouthLocalY - 0.03, -0.15);
-      vent.renderOrder = 1;
+      vent.position.set(g * 0.075, mouthLocalY - 0.03, 0.022);
+      vent.renderOrder = 2;
       mouthVentMeshes.push(vent);
       headGroup.add(vent);
     }
@@ -777,6 +801,7 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     cyberRightLowerShutter,
     cyberLeftEyeCard,
     cyberRightEyeCard,
+    jawBackingMesh,
     innerMouthMesh,
     mouthVentMeshes,
     mouthLocalY,
@@ -964,13 +989,19 @@ export function applyTrackingToThreeMask(
       ? 0
       : Math.max(0, jawAmt * 0.16 + lowerC * 0.025 - lipCompress * 0.035);
 
+    if (rig.jawBackingMesh && rig.mouthLocalY !== undefined) {
+      const openSpan = mouthClosedSeal ? 0 : Math.max(jawAmt, upperC * 0.68 + lowerC * 0.45);
+      rig.jawBackingMesh.visible = true;
+      rig.jawBackingMesh.scale.set(1.0, 0.72 + openSpan * 0.65, 1.0);
+    }
+
     if (rig.innerMouthMesh && rig.mouthLocalY !== undefined) {
       const openSpan = mouthClosedSeal ? 0 : Math.max(jawAmt, upperC * 0.68 + lowerC * 0.45);
-      const showCavity = mouthEnabled && openSpan > 0.055;
+      const showCavity = mouthEnabled && openSpan > 0.025;
       rig.innerMouthMesh.visible = showCavity;
       const cavCenterY = rig.mouthLocalY - 0.025 + upperC * 0.065 - jawAmt * 0.095;
       const cavScaleX = Math.max(0.55, 0.92 + stretchAvg * 0.16 - pucker * 0.26);
-      const cavScaleY = Math.max(0.14, openSpan * 0.65);
+      const cavScaleY = Math.max(0.16, openSpan * 0.72);
       rig.innerMouthMesh.position.y = cavCenterY;
       rig.innerMouthMesh.scale.set(cavScaleX, cavScaleY, 1);
       if (rig.mouthVentMeshes) {
@@ -1091,10 +1122,10 @@ export function applyTrackingToThreeMask(
         const absDu = Math.abs(du);
 
         // Seal outer cheek-jaw wings to TMJ condyle seam so wide mouth opening never creates horizontal side slits
-        if (absDu > 0.16 && v < mV + 0.04) {
-          const wingHinge = smooth01((absDu - 0.16) / 0.11);
-          const wingVertFade = smooth01(1 - Math.max(0, mV - 0.03 - v) / 0.14);
-          by += jawDropTotal * 0.92 * wingHinge * wingVertFade;
+        if (absDu > 0.125 && v < mV + 0.05) {
+          const wingHinge = smooth01((absDu - 0.125) / 0.105);
+          const wingVertFade = smooth01(1 - Math.max(0, mV - 0.02 - v) / 0.15);
+          by += jawDropTotal * 1.03 * wingHinge * wingVertFade;
         }
 
         // Smooth center lower chin follow-through

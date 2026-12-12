@@ -125,7 +125,7 @@ function createFilterBank(): FilterBank {
   const prop = () => new OneEuroFilter(1.1, 0.08, 1.0);
   const expr = () => new OneEuroFilter(2.6, 0.16, 1.0);
   // Speech lip articulation: low-latency response for rapid speech syllables without rest jitter
-  const speech = () => new OneEuroFilter(3.8, 0.34, 1.0);
+  const speech = () => new OneEuroFilter(4.5, 0.55, 1.0);
   const eye = () => new OneEuroFilter(4.5, 0.25, 1.0);
   return {
     centerX: pose(),

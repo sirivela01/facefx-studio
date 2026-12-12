@@ -583,9 +583,9 @@ export class FaceLandmarkerService {
 
       const wantsOpen =
         relGap >= openThresh ||
-        (relBsJaw >= Math.max(0.18, openThresh * 2.4) && relGap >= openThresh * 0.45);
+        (relBsJaw >= Math.max(0.11, openThresh * 1.7) && relGap >= openThresh * 0.35);
       const wantsClose =
-        relGap < closeThresh && relBsJaw < Math.max(0.1, openThresh * 1.4);
+        relGap < closeThresh && relBsJaw < Math.max(0.06, openThresh * 1.1);
 
       if (!base.openState && wantsOpen) {
         base.openState = true;
