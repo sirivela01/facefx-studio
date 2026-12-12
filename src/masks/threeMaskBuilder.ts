@@ -108,7 +108,7 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
       eyeCenterXOffset: 0.5,
       shutterYOffset: 0.135,
       jawRestOffset: 0.038,
-      fitFactor: 1.04,
+      fitFactor: 0.96,
       eyeLUrl: './masks/farmer-guardian-cyber-ai-eye-l.png',
       eyeRUrl: './masks/farmer-guardian-cyber-ai-eye-r.png',
       upperUrl: './masks/farmer-guardian-cyber-ai-upper.png',
@@ -127,7 +127,7 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
       eyeCenterXOffset: 0.5,
       shutterYOffset: 0.14,
       jawRestOffset: 0.04,
-      fitFactor: 1.05,
+      fitFactor: 0.97,
       eyeLUrl: './masks/red-demon-cyber-ai-eye-l.png',
       eyeRUrl: './masks/red-demon-cyber-ai-eye-r.png',
       upperUrl: './masks/red-demon-cyber-ai-upper.png',
@@ -146,7 +146,7 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
       eyeCenterXOffset: 0.5,
       shutterYOffset: 0.145,
       jawRestOffset: 0.04,
-      fitFactor: 1.04,
+      fitFactor: 0.96,
       eyeLUrl: './masks/golden-cyber-ai-eye-l.png',
       eyeRUrl: './masks/golden-cyber-ai-eye-r.png',
       upperUrl: './masks/golden-cyber-ai-upper.png',
@@ -164,7 +164,7 @@ function getCyberRigSpec(silhouette: string): CyberRigSpec {
     eyeCenterXOffset: 0.5,
     shutterYOffset: 0.14,
     jawRestOffset: 0.05,
-    fitFactor: 1.08,
+    fitFactor: 0.98,
     eyeLUrl: './masks/cyber-ai-eye-l.png',
     eyeRUrl: './masks/cyber-ai-eye-r.png',
     upperUrl: './masks/cyber-ai-upper.png',
@@ -857,10 +857,10 @@ export function applyTrackingToThreeMask(
   const cosYaw = Math.max(0.65, Math.cos(face.yaw));
   const trueEyeDist = projEyeDist / cosYaw;
 
-  const fitFactor = isCyberAi ? getCyberRigSpec(mask.features.silhouette).fitFactor : 1.04;
+  const fitFactor = isCyberAi ? getCyberRigSpec(mask.features.silhouette).fitFactor : 0.97;
   const anchorProfile = align.anchorProfile;
 
-  // Anatomical proportion fitting: adapt X to cheek width & Y to eye-to-mouth distance
+  // Anatomical proportion fitting: lock eye-to-eye alignment while adapting gently to cheek width & face height
   let propScaleX = trueEyeDist;
   let propScaleY = trueEyeDist;
 
@@ -869,8 +869,8 @@ export function applyTrackingToThreeMask(
     if (face.faceWidth && face.faceWidth > 0.05) {
       const userCheekWorld = (face.faceWidth * frustumH) / cosYaw;
       const cheekRatioScale = userCheekWorld * (maskEyeSpan / anchorProfile.faceWidthNorm);
-      const clampedCheek = Math.max(trueEyeDist * 0.88, Math.min(trueEyeDist * 1.18, cheekRatioScale));
-      propScaleX = trueEyeDist * 0.72 + clampedCheek * 0.28;
+      const clampedCheek = Math.max(trueEyeDist * 0.90, Math.min(trueEyeDist * 1.04, cheekRatioScale));
+      propScaleX = trueEyeDist * 0.80 + clampedCheek * 0.20;
     }
 
     if (face.eyeToMouthDist && face.eyeToMouthDist > 0.03) {
@@ -879,8 +879,8 @@ export function applyTrackingToThreeMask(
       const eyeMidV = (anchorProfile.eyeLeftVFromTop + anchorProfile.eyeRightVFromTop) * 0.5;
       const maskEyeToMouthRatio = (anchorProfile.mouthVFromTop - eyeMidV) / (maskEyeSpan * anchorProfile.aspect);
       const desiredY = userEyeToMouthWorld / Math.max(0.4, maskEyeToMouthRatio);
-      const blendedY = propScaleX * 0.35 + desiredY * 0.65;
-      propScaleY = Math.max(propScaleX * 0.84, Math.min(propScaleX * 1.24, blendedY));
+      const blendedY = propScaleX * 0.65 + desiredY * 0.35;
+      propScaleY = Math.max(propScaleX * 0.92, Math.min(propScaleX * 1.06, blendedY));
     } else {
       propScaleY = propScaleX;
     }
