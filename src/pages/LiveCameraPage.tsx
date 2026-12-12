@@ -36,8 +36,8 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
-import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
-import { MaskThumbnailImage } from '@/components/MaskThumbnailImage';
+import { CHARACTER_CATALOG, CHARACTER_CATEGORIES, getCharacterById } from '@/characters/characterCatalog';
+import { CharacterThumbnail3D } from '@/components/CharacterThumbnail3D';
 import {
   AspectRatio,
   CameraEnhanceConfig,
@@ -50,7 +50,7 @@ import {
   PerformanceMode,
   VideoClip,
 } from '@/types/studio';
-import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
+import { CharacterCustomizationPanel } from '@/components/CharacterCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
@@ -87,7 +87,7 @@ import {
 } from '@/camera/performanceOptimizer';
 import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
-import { ThreeMaskStage } from '@/rendering/threeMaskStage';
+import { ThreeCharacterStage } from '@/characters/threeCharacterStage';
 import { drawTrackingDebugOverlay } from '@/rendering/trackingDebugOverlay';
 import { CompositedVideoRecorder, RecordingResult, triggerBlobDownload } from '@/recording/videoRecorder';
 import { exportEditedVideo } from '@/export/videoExporter';
@@ -167,7 +167,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const threeStageRef = useRef<ThreeMaskStage | null>(null);
+  const threeStageRef = useRef<ThreeCharacterStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
   const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
@@ -408,7 +408,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   }, []);
 
   useEffect(() => {
-    threeStageRef.current = new ThreeMaskStage();
+    threeStageRef.current = new ThreeCharacterStage();
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
@@ -600,7 +600,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const profile = resolvePerformanceProfile(perfModeRef.current, rollingAiMs, isRecording);
               const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
               const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
-              const needFace = Boolean(curProj.activeMaskId) || needSeg;
+              const needFace = Boolean(curProj.activeCharacterId) || needSeg;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
               const rvfcActive = camFrameSeqRef.current > 0;
@@ -643,7 +643,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 }
                 const f0 = performance.now();
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now, {
-                  mouthThreshold: curProj.maskCustomization.mouthThreshold,
+                  mouthThreshold: curProj.characterCustomization.mouthThreshold,
                   maxSide: profile.faceMaxSide,
                 });
                 const fEnd = performance.now();
@@ -735,8 +735,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 ctx.restore();
               }
 
-              // 3. Render 3D AI Face Mask with independent eye sync & customization
-              const activeMask = getMaskById(curProj.activeMaskId);
+              // 3. Render Full 3D Character Head with independent eye sync, speech jaw & neck integration
+              const activeCharacter = getCharacterById(curProj.activeCharacterId);
               const zoomedFaces =
                 cachedFaces.length > 0
                   ? cachedFaces.map((f) => ({
@@ -759,19 +759,19 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                       eyeToNoseDist: f.eyeToNoseDist ? f.eyeToNoseDist * curZoom : undefined,
                     }))
                   : [];
-              if (activeMask && zoomedFaces.length > 0) {
-                const maskCanvas = stage.renderMasks(
-                  activeMask,
+              if (activeCharacter && zoomedFaces.length > 0) {
+                const charCanvas = stage.renderCharacters(
+                  activeCharacter,
                   zoomedFaces,
-                  curProj.maskCustomization,
+                  curProj.characterCustomization,
                   w,
                   h,
                   isMirrored,
                   timeSec,
                   profile.maskMaxW
                 );
-                if (maskCanvas) {
-                  ctx.drawImage(maskCanvas, 0, 0, w, h);
+                if (charCanvas) {
+                  ctx.drawImage(charCanvas, 0, 0, w, h);
                 }
               }
 
@@ -801,8 +801,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   isMirrored,
                   curZoom,
                   smoothFps,
-                  activeMask,
-                  curProj.maskCustomization
+                  activeCharacter,
+                  curProj.characterCustomization
                 );
               }
 
@@ -1175,7 +1175,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         setUploadPlaying(!videoEl.paused);
       }
 
-      showToast(`Loaded "${file.name}" (${vw}×${vh}) with AI Face Mask tracking!`);
+      showToast(`Loaded "${file.name}" (${vw}×${vh}) with 3D Character Head tracking!`);
     } catch (err) {
       if (uploadedObjectUrlRef.current === nextUrl) {
         URL.revokeObjectURL(nextUrl);
@@ -1272,7 +1272,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     const clip = await addRecordedClip(
       uploadedVideo.file,
       uploadedVideo.duration || 5,
-      project.activeMaskId,
+      project.activeCharacterId,
       true
     );
     updateProject((p) => ({
@@ -1335,7 +1335,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         transitionIn: 'none',
         transitionDuration: 0,
         opacity: 1,
-        appliedMaskId: curProj.activeMaskId,
+        appliedCharacterId: curProj.activeCharacterId,
       };
 
       const res = await exportEditedVideo({
@@ -1344,7 +1344,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           fps: recFps,
           format: 'mp4',
           quality: 'high',
-          includeMasks: true,
+          includeCharacters: true,
           includeFilters: true,
           includeFrames: true,
           includeText: false,
@@ -1360,8 +1360,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         customHeight: outH,
         clips: [clip],
         audioTracks: [],
-        activeMaskId: curProj.activeMaskId,
-        maskCustomization: curProj.maskCustomization,
+        activeCharacterId: curProj.activeCharacterId,
+        characterCustomization: curProj.characterCustomization,
         cameraEnhance: curProj.cameraEnhance ?? DEFAULT_CAMERA_ENHANCE_CONFIG,
         backgroundConfig: curProj.backgroundConfig ?? DEFAULT_VIRTUAL_BACKGROUND,
         microphoneConfig: curProj.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG,
@@ -1395,7 +1395,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         const saved = await addRecordedClip(
           res.blob,
           res.durationSec,
-          curProj.activeMaskId,
+          curProj.activeCharacterId,
           false
         );
         setLastRecordedClipId(saved.id);
@@ -1403,7 +1403,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       } catch {
         // Preview & download still succeed even if IndexedDB quota is full
       }
-      showToast(`Exported processed video (${res.width}×${res.height}) with mask & audio!`);
+      showToast(`Exported processed video (${res.width}×${res.height}) with 3D character & audio!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed.';
       setUploadExportState({ active: false, progress: 0, stage: '', error: msg });
@@ -1434,7 +1434,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const handleCapturePhoto = () => {
     const canvas = canvasRef.current;
     if (!canvas || (!cameraActive && inputMode !== 'upload')) return;
-    captureCanvasPhoto(canvas, `facefx-${project.activeMaskId || 'photo'}-${Date.now()}.png`);
+    captureCanvasPhoto(canvas, `facefx-${project.activeCharacterId || 'photo'}-${Date.now()}.png`);
     showToast('Photo captured and downloaded!');
   };
 
@@ -1458,7 +1458,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       showToast(
         projectRef.current.backgroundConfig?.enabled && projectRef.current.backgroundConfig.mode !== 'none'
           ? 'Recording started with AI background replacement & effects'
-          : 'Recording started with applied mask, mic & effects'
+          : 'Recording started with 3D character head, mic & effects'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to start recording');
@@ -1492,7 +1492,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       setLastRecording(result);
       // Immediately persist recorded clip into project & IndexedDB so switching tabs or clicking Save never loses it
       try {
-        const clip = await addRecordedClip(result.blob, result.durationSec, project.activeMaskId, false);
+        const clip = await addRecordedClip(result.blob, result.durationSec, project.activeCharacterId, false);
         setLastRecordedClipId(clip.id);
         setSavedToProject(true);
         showToast('Recording saved to project! Ready to edit or download.');
@@ -1533,7 +1533,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       const clip = await addRecordedClip(
         lastRecording.blob,
         lastRecording.durationSec,
-        project.activeMaskId,
+        project.activeCharacterId,
         true
       );
       setLastRecordedClipId(clip.id);
@@ -1808,7 +1808,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           fps: recFps,
           format: 'mp4',
           quality: 'high',
-          includeMasks: false,
+          includeCharacters: false,
           includeFilters: false,
           includeFrames: false,
           includeText: false,
@@ -1824,8 +1824,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         customHeight: dims.height,
         clips: [rawClip],
         audioTracks: [],
-        activeMaskId: null,
-        maskCustomization: project.maskCustomization,
+        activeCharacterId: null,
+        characterCustomization: project.characterCustomization,
         activeFilterId: null,
         colorAdjustments: DEFAULT_COLOR_ADJUSTMENTS,
         frameConfig: project.frameConfig,
@@ -1848,7 +1848,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     }
   };
 
-  const filteredMasks = MASK_CATALOG;
+  const [characterCategory, setCharacterCategory] = useState<string>('all');
+  const filteredCharacters =
+    characterCategory === 'all'
+      ? CHARACTER_CATALOG
+      : CHARACTER_CATALOG.filter((c) => c.category === characterCategory);
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -1906,7 +1910,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             <button
               onClick={handleTriggerUploadVideo}
               disabled={uploadLoading || cameraLoading || recState !== 'idle' || uploadExportState.active}
-              title="Upload an MP4, MOV, or WebM video to apply AI Face Masks & Effects"
+              title="Upload an MP4, MOV, or WebM video to apply Full 3D Character Heads & Effects"
               className={`px-4 py-2.5 rounded-xl border text-sm font-semibold flex items-center gap-2 transition disabled:opacity-55 ${
                 inputMode === 'upload'
                   ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 shadow-lg'
@@ -1952,7 +1956,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               }`}
             >
               <Sliders className="w-4 h-4" />
-              <span className="hidden sm:inline">Customize Mask</span>
+              <span className="hidden sm:inline">Customize 3D Head</span>
             </button>
 
             <button
@@ -2411,7 +2415,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                     <Camera className="w-7 h-7 text-white" />
                   </div>
                   <h2 className="font-display text-xl font-bold text-white">
-                    Ready for Real-Time AI Background &amp; Masks
+                    Ready for Real-Time 3D Character Heads &amp; AI Backgrounds
                   </h2>
                   <p className="text-xs sm:text-sm text-zinc-300">
                     Select or upload your background picture below, click <strong className="text-white">Start Camera</strong> to preview yourself in front of it, then record and download.
@@ -2930,9 +2934,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             )}
 
             {showCustomize && (
-              <MaskCustomizationPanel
-                value={project.maskCustomization}
-                onChange={(next) => updateProject((p) => ({ ...p, maskCustomization: next }))}
+              <CharacterCustomizationPanel
+                activeCharacterId={project.activeCharacterId}
+                onSelectCharacter={(id) => updateProject((p) => ({ ...p, activeCharacterId: id }))}
+                value={project.characterCustomization}
+                onChange={(next) => updateProject((p) => ({ ...p, characterCustomization: next }))}
                 mouthState={
                   telemetry.faceState?.mouth
                     ? {
@@ -3123,43 +3129,50 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
         </div>
       )}
 
-      {/* Active AR Mask Selector */}
+      {/* Full Head 3D Character Selector */}
       {isActiveView && (
-      <div className="glass-panel rounded-2xl p-4 space-y-3">
+      <div data-testid="character-switcher" className="glass-panel rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            <span className="font-semibold text-sm text-white">Live Mask Switcher</span>
-            <span className="text-xs text-zinc-400">(switch masks without restarting camera)</span>
+            <span className="font-semibold text-sm text-white">Full Head Characters (3D)</span>
+            <span className="text-xs text-zinc-400">(360° head replacement without restarting camera)</span>
           </div>
-          <button
-            data-testid="full-head-mode-btn"
-            onClick={() =>
-              updateProject((p) => ({
-                ...p,
-                maskCustomization: {
-                  ...p.maskCustomization,
-                  fullHeadMode: p.maskCustomization.fullHeadMode === false ? true : false,
-                },
-              }))
-            }
-            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
-              project.maskCustomization.fullHeadMode !== false
-                ? 'bg-violet-500/25 border-violet-400/55 text-violet-100 shadow-neon'
-                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-violet-300" />
-            Full-Head 360° Helmet: {project.maskCustomization.fullHeadMode !== false ? 'ON' : 'OFF'}
-          </button>
+          {project.activeCharacterId && (
+            <button
+              onClick={() => updateProject((p) => ({ ...p, activeCharacterId: null }))}
+              className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-semibold"
+            >
+              Remove Character
+            </button>
+          )}
+        </div>
+
+        {/* 10-Category Quick Filter Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {CHARACTER_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              data-testid={`live-cat-${cat.id}`}
+              onClick={() => setCharacterCategory(cat.id)}
+              className={`shrink-0 px-3 py-1 rounded-lg text-[11px] font-medium border transition ${
+                characterCategory === cat.id
+                  ? 'bg-violet-500/25 border-violet-400/55 text-white'
+                  : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
         </div>
 
         <div className="flex items-center gap-3 overflow-x-auto pb-2">
-          {/* No Mask Option */}
+          {/* No Character Option */}
           <button
-            onClick={() => updateProject((p) => ({ ...p, activeMaskId: null }))}
+            data-testid="char-none-btn"
+            onClick={() => updateProject((p) => ({ ...p, activeCharacterId: null }))}
             className={`shrink-0 w-24 p-2 rounded-xl border text-center transition ${
-              !project.activeMaskId
+              !project.activeCharacterId
                 ? 'border-violet-500 bg-violet-500/15 text-white'
                 : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
             }`}
@@ -3167,15 +3180,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             <div className="aspect-square rounded-lg bg-zinc-900 flex items-center justify-center mb-1.5">
               <X className="w-6 h-6" />
             </div>
-            <div className="text-[11px] font-medium truncate">No Mask</div>
+            <div className="text-[11px] font-medium truncate">Real Head</div>
           </button>
 
-          {filteredMasks.map((mask) => {
-            const active = project.activeMaskId === mask.id;
+          {filteredCharacters.map((charDef) => {
+            const active = project.activeCharacterId === charDef.id;
             return (
               <button
-                key={mask.id}
-                onClick={() => updateProject((p) => ({ ...p, activeMaskId: mask.id }))}
+                key={charDef.id}
+                data-testid={`live-char-${charDef.id}`}
+                onClick={() => updateProject((p) => ({ ...p, activeCharacterId: charDef.id }))}
                 className={`shrink-0 w-28 p-2 rounded-xl border text-center transition ${
                   active
                     ? 'border-amber-400 bg-amber-500/20 text-white shadow-neon'
@@ -3183,9 +3197,9 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 }`}
               >
                 <div className="aspect-square rounded-lg mb-1.5 bg-[#09090f] overflow-hidden">
-                  <MaskThumbnailImage mask={mask} className="w-full h-full object-contain p-1" />
+                  <CharacterThumbnail3D character={charDef} className="w-full h-full object-contain p-1" />
                 </div>
-                <div className="text-[11px] font-medium truncate">{mask.name}</div>
+                <div className="text-[11px] font-medium truncate">{charDef.name}</div>
               </button>
             );
           })}

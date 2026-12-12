@@ -1,5 +1,5 @@
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
-import { MaskCustomization, MaskDefinition } from '@/types/studio';
+import { CharacterHeadCustomization, CharacterHeadDefinition } from '@/types/studio';
 
 function toScreen(
   nx: number,
@@ -50,8 +50,8 @@ export function drawTrackingDebugOverlay(
   mirrored: boolean,
   zoom: number,
   fps: number,
-  activeMask: MaskDefinition | null,
-  custom: MaskCustomization
+  activeCharacter: CharacterHeadDefinition | null,
+  custom: CharacterHeadCustomization
 ) {
   ctx.save();
 
@@ -149,10 +149,10 @@ export function drawTrackingDebugOverlay(
       drawCrosshair(ctx, x, y, '#facc15', 'Chin', 4);
     }
 
-    // 4. Mask anchor reticle (computed offset target)
+    // 4. 3D Head anchor reticle (computed offset target)
     const [mx, my] = toScreen(
       face.eyeMidX + (mirrored ? -custom.offsetX : custom.offsetX) * 0.4,
-      face.eyeMidY + (custom.offsetY - (custom.eyeAlignY ?? 0) * 0.35) * 0.4,
+      face.eyeMidY + custom.offsetY * 0.4,
       width,
       height,
       mirrored,
@@ -188,7 +188,7 @@ export function drawTrackingDebugOverlay(
     face0?.mouth
       ? `Aperture: ${face0.mouth.normalizedAperture.toFixed(3)} | Calib: ${face0.mouth.isCalibrated ? 'LOCKED' : 'AUTO'}`
       : 'Mouth Gate: --',
-    `Mask: ${activeMask ? activeMask.name : 'None'}`,
+    `3D Head: ${activeCharacter ? activeCharacter.name : 'None'}`,
   ];
 
   const boxW = 335;

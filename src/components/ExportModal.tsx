@@ -30,7 +30,7 @@ export const ExportModal: React.FC = () => {
     fps: settings.defaultFps,
     format: 'mp4',
     quality: 'high',
-    includeMasks: true,
+    includeCharacters: true,
     includeFilters: true,
     includeFrames: true,
     includeText: true,
@@ -76,8 +76,8 @@ export const ExportModal: React.FC = () => {
         aspectRatio: project.aspectRatio,
         clips: project.clips,
         audioTracks: project.audioTracks,
-        activeMaskId: project.activeMaskId,
-        maskCustomization: project.maskCustomization,
+        activeCharacterId: project.activeCharacterId,
+        characterCustomization: project.characterCustomization,
         cameraEnhance: project.cameraEnhance,
         aiCutout: project.aiCutout,
         activeFilterId: project.activeFilterId,
@@ -150,7 +150,7 @@ export const ExportModal: React.FC = () => {
             <div>
               <h2 className="font-display text-lg font-bold text-white">Download Video</h2>
               <p className="text-xs text-zinc-400">
-                Render full video with masks, filters, frames, text, transitions &amp; cleaned audio
+                Render full video with 3D character heads, filters, frames, text, transitions &amp; cleaned audio
               </p>
             </div>
           </div>
@@ -235,7 +235,7 @@ export const ExportModal: React.FC = () => {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {(
                   [
-                    ['includeMasks', 'Applied Face Masks'],
+                    ['includeCharacters', '3D Character Head'],
                     ['includeFilters', 'Filters & Effects'],
                     ['includeFrames', 'Frames & Borders'],
                     ['includeText', 'Text Overlays'],

@@ -21,7 +21,7 @@ import { useStudio } from '@/hooks/useStudioState';
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'camera', label: 'Live Camera', icon: Camera },
-  { id: 'masks', label: 'AI Masks', icon: Sparkles },
+  { id: 'characters', label: 'Full Head 3D', icon: Sparkles },
   { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
   { id: 'mic', label: 'Mic Studio', icon: Mic },
   { id: 'editor', label: 'Video Editor', icon: Video },
@@ -159,15 +159,15 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             })}
           </nav>
 
-          {/* Active Mask Status Pill */}
+          {/* Active 3D Character Status Pill */}
           <div className="glass-card rounded-2xl p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="text-zinc-400 flex items-center gap-1.5">
                 <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-                Active Mask
+                3D Character
               </span>
               <span className="text-violet-300 font-semibold capitalize">
-                {project.activeMaskId ? project.activeMaskId.replace(/-/g, ' ') : 'None'}
+                {project.activeCharacterId ? project.activeCharacterId.replace(/-/g, ' ') : 'None'}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
@@ -192,8 +192,8 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           const shortLabel =
             item.id === 'backgrounds'
               ? 'BG'
-              : item.id === 'masks'
-                ? 'Masks'
+              : item.id === 'characters'
+                ? '3D Heads'
                 : item.id === 'camera'
                   ? 'Camera'
                   : item.id === 'mic'

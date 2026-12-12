@@ -70,8 +70,8 @@ import {
   resetClipsToOriginal,
   splitClipAtTimelineTime,
 } from '@/video-editor/timelineUtils';
-import { MASK_CATALOG, getMaskById } from '@/masks/maskCatalog';
-import { ThreeMaskStage } from '@/rendering/threeMaskStage';
+import { CHARACTER_CATALOG, getCharacterById } from '@/characters/characterCatalog';
+import { ThreeCharacterStage } from '@/characters/threeCharacterStage';
 import { faceLandmarkerService } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { CanvasFrameStabilizer } from '@/camera/frameBuffer';
@@ -120,7 +120,7 @@ export const VideoEditorPage: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoElementsRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
-  const threeStageRef = useRef<ThreeMaskStage | null>(null);
+  const threeStageRef = useRef<ThreeCharacterStage | null>(null);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
   const clipStabilizersRef = useRef<Map<string, CanvasFrameStabilizer>>(new Map());
   const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -218,7 +218,7 @@ export const VideoEditorPage: React.FC = () => {
   }, [project.clips, selectedClipId]);
 
   useEffect(() => {
-    threeStageRef.current = new ThreeMaskStage();
+    threeStageRef.current = new ThreeCharacterStage();
     return () => {
       cutoutAnalyzeAbortRef.current?.abort();
       if (customBgVideoRef.current) {
@@ -613,13 +613,13 @@ export const VideoEditorPage: React.FC = () => {
       transDur > 0 && active.clipElapsed < transDur ? active.clipElapsed / transDur : 1;
     const tr = computeTransitionTransform(active.clip.transitionIn, transProgress, width, height);
 
-    const mask = getMaskById(curProj.activeMaskId);
-    const hasActiveMask = Boolean(!curCompare && mask && active.clip.appliedMaskId === mask.id && threeStageRef.current);
+    const charDef = getCharacterById(curProj.activeCharacterId);
+    const hasActiveCharacter = Boolean(!curCompare && charDef && active.clip.appliedCharacterId === charDef.id && threeStageRef.current);
     const curCutout: AiCutoutConfig = curProj.aiCutout ?? DEFAULT_AI_CUTOUT_CONFIG;
     const cutoutEnabled = Boolean(!curCompare && curCutout.enabled);
 
-    // Detect face landmarks if either AR Mask or Tracked AI Cutout needs face anchors
-    if (hasActiveMask || (cutoutEnabled && curCutout.trackSubject)) {
+    // Detect face landmarks if either 3D Character Head or Tracked AI Cutout needs face anchors
+    if (hasActiveCharacter || (cutoutEnabled && curCutout.trackSubject)) {
       const nowMs = performance.now();
       const shouldDetect =
         !playing ||
@@ -628,7 +628,7 @@ export const VideoEditorPage: React.FC = () => {
       if (shouldDetect) {
         lastFaceDetectAtRef.current = nowMs;
         const detected = faceLandmarkerService.detectVideoFrame(frameSource, curTime * 1000, {
-          mouthThreshold: curProj.maskCustomization.mouthThreshold,
+          mouthThreshold: curProj.characterCustomization.mouthThreshold,
         });
         if (detected.length > 0) {
           lastDetectedFacesRef.current = detected.map((f) => smootherRef.current.update(f, curTime * 1000));
@@ -722,12 +722,12 @@ export const VideoEditorPage: React.FC = () => {
       }
     }
 
-    // Apply 3D Mask preview (follows cutout subject transform if AI Cutout moved/zoomed subject)
-    if (hasActiveMask && mask && threeStageRef.current && lastDetectedFacesRef.current.length > 0) {
-      const mc = threeStageRef.current.renderMasks(
-        mask,
+    // Apply Full 3D Character Head preview (follows cutout subject transform if AI Cutout moved/zoomed subject)
+    if (hasActiveCharacter && charDef && threeStageRef.current && lastDetectedFacesRef.current.length > 0) {
+      const mc = threeStageRef.current.renderCharacters(
+        charDef,
         lastDetectedFacesRef.current,
-        curProj.maskCustomization,
+        curProj.characterCustomization,
         width,
         height,
         false,
@@ -1793,24 +1793,24 @@ export const VideoEditorPage: React.FC = () => {
                       </label>
                     </div>
 
-                    {/* Attach AI Mask onto uploaded/edited clip */}
+                    {/* Attach Full 3D Character Head onto uploaded/edited clip */}
                     <div className="space-y-2 p-3 rounded-xl bg-white/5 border border-white/10">
                       <div className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-violet-400" /> AI Face Mask on Clip
+                        <Sparkles className="w-3.5 h-3.5 text-violet-400" /> Full 3D Character Head on Clip
                       </div>
                       <select
-                        value={selectedClip.appliedMaskId || ''}
+                        value={selectedClip.appliedCharacterId || ''}
                         onChange={(e) => {
-                          const maskId = e.target.value || null;
-                          updateSelectedClip({ appliedMaskId: maskId });
-                          if (maskId) updateProject((p) => ({ ...p, activeMaskId: maskId }));
+                          const charId = e.target.value || null;
+                          updateSelectedClip({ appliedCharacterId: charId });
+                          if (charId) updateProject((p) => ({ ...p, activeCharacterId: charId }));
                         }}
                         className="w-full bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-2 text-zinc-200"
                       >
                         <option value="">None (Use Clip As-Is)</option>
-                        {MASK_CATALOG.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.category})
+                        {CHARACTER_CATALOG.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.category})
                           </option>
                         ))}
                       </select>

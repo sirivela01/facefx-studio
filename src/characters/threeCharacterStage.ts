@@ -1,20 +1,37 @@
 import * as THREE from 'three';
-import { MaskCustomization, MaskDefinition } from '@/types/studio';
+import {
+  CharacterHeadCustomization,
+  CharacterHeadDefinition,
+  CharacterRenderQuality,
+} from '@/types/studio';
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
-import { applyTrackingToThreeMask, buildThreeMask, refreshCachedMaskTextures, RiggedMaskInstance } from '@/masks/threeMaskBuilder';
-import { createStudioEnvironmentTexture } from '@/masks/pbrTextureFactory';
-import { disposeObject3D, loadCachedGlbModel } from '@/masks/glbAssetLoader';
+import {
+  applyTrackingToThreeCharacter,
+  buildThreeCharacter,
+  RiggedCharacterInstance,
+} from '@/characters/threeCharacterBuilder';
+import { createStudioEnvironmentTexture } from '@/characters/pbrTextureFactory';
+import { disposeObject3D } from '@/characters/glbAssetLoader';
 
-const MAX_CACHED_MASKS = 8;
+const MAX_CACHED_CHARACTERS = 8;
 
-export class ThreeMaskStage {
+const QUALITY_MAX_WIDTH: Record<CharacterRenderQuality, number> = {
+  standard: 640,
+  high: 960,
+  ultra: 1280,
+};
+
+export class ThreeCharacterStage {
   private renderer!: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private envTex!: THREE.Texture;
+  private ambientLight: THREE.AmbientLight;
+  private keyLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private glintLight: THREE.PointLight;
-  private rigs = new Map<string, RiggedMaskInstance[]>();
-  private glbLoaded = new Set<string>();
+  private rigs = new Map<string, RiggedCharacterInstance[]>();
   private width = 960;
   private height = 540;
   private contextLost = false;
@@ -44,7 +61,6 @@ export class ThreeMaskStage {
     this.envTex = createStudioEnvironmentTexture(this.renderer);
     this.scene.environment = this.envTex;
     this.clearRigs();
-    refreshCachedMaskTextures();
   };
 
   private createRenderer() {
@@ -74,29 +90,25 @@ export class ThreeMaskStage {
     this.contextLost = false;
     this.contextLostAt = 0;
     this.createRenderer();
-    refreshCachedMaskTextures();
   }
 
   constructor() {
     this.scene = new THREE.Scene();
-
     const aspect = this.width / this.height;
     this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 100);
     this.camera.position.set(0, 0, 10);
 
-    // 3-Point Cinematic Studio Lighting + Dynamic Metallic Specular Sweep Light
-    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.45);
-    keyLight.position.set(2.8, 4.2, 6);
-    const fillLight = new THREE.DirectionalLight(0xbae6fd, 1.15);
-    fillLight.position.set(-4.5, -1.0, 5.0);
-    const rimLight = new THREE.DirectionalLight(0xe9d5ff, 1.55);
-    rimLight.position.set(0, 3.8, -4.5);
-
-    this.glintLight = new THREE.PointLight(0xffffff, 18, 22, 1.4);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 2.3);
+    this.keyLight.position.set(2.8, 4.2, 6);
+    this.fillLight = new THREE.DirectionalLight(0xbae6fd, 1.15);
+    this.fillLight.position.set(-4.5, -1.0, 5.0);
+    this.rimLight = new THREE.DirectionalLight(0xe9d5ff, 1.55);
+    this.rimLight.position.set(0, 3.8, -4.5);
+    this.glintLight = new THREE.PointLight(0xffffff, 14, 22, 1.4);
     this.glintLight.position.set(0.8, 1.6, 5.2);
 
-    this.scene.add(ambient, keyLight, fillLight, rimLight, this.glintLight);
+    this.scene.add(this.ambientLight, this.keyLight, this.fillLight, this.rimLight, this.glintLight);
     this.createRenderer();
   }
 
@@ -114,7 +126,7 @@ export class ThreeMaskStage {
   }
 
   private evictOldestIfNeeded(activeId: string) {
-    if (this.rigs.size <= MAX_CACHED_MASKS) return;
+    if (this.rigs.size <= MAX_CACHED_CHARACTERS) return;
     for (const [id, pool] of this.rigs.entries()) {
       if (id === activeId) continue;
       for (const rig of pool) {
@@ -122,50 +134,37 @@ export class ThreeMaskStage {
         disposeObject3D(rig.root);
       }
       this.rigs.delete(id);
-      if (this.rigs.size <= MAX_CACHED_MASKS) break;
+      if (this.rigs.size <= MAX_CACHED_CHARACTERS) break;
     }
   }
 
-  private getOrCreateRig(mask: MaskDefinition, slotIndex: number): RiggedMaskInstance {
-    // Lazy load custom GLB asset if configured
-    if (mask.modelUrl && !this.glbLoaded.has(mask.modelUrl)) {
-      this.glbLoaded.add(mask.modelUrl);
-      void loadCachedGlbModel(mask.modelUrl).then((glbGroup) => {
-        if (!glbGroup) return;
-        const pool = this.rigs.get(mask.id);
-        if (pool?.[slotIndex]) {
-          pool[slotIndex].headGroup.clear();
-          pool[slotIndex].headGroup.add(glbGroup);
-        }
-      });
-    }
-
-    let pool = this.rigs.get(mask.id);
+  private getOrCreateRig(def: CharacterHeadDefinition, slotIndex: number): RiggedCharacterInstance {
+    let pool = this.rigs.get(def.id);
     if (!pool) {
       pool = [];
-      this.rigs.set(mask.id, pool);
+      this.rigs.set(def.id, pool);
     }
     while (pool.length <= slotIndex) {
-      const rig = buildThreeMask(mask);
+      const rig = buildThreeCharacter(def);
       rig.root.visible = false;
       this.scene.add(rig.root);
       pool.push(rig);
     }
-    this.evictOldestIfNeeded(mask.id);
+    this.evictOldestIfNeeded(def.id);
     return pool[slotIndex];
   }
 
-  renderMasks(
-    mask: MaskDefinition | null,
+  renderCharacters(
+    def: CharacterHeadDefinition | null,
     faces: SmoothedExpressionState[],
-    customization: MaskCustomization,
+    customization: CharacterHeadCustomization,
     width: number,
     height: number,
     mirrored: boolean,
     timeSec: number,
     maxRenderW = 960
   ): HTMLCanvasElement | null {
-    if (!mask || !customization.visible || faces.length === 0) {
+    if (!def || !customization.visible || faces.length === 0) {
       return null;
     }
     if (this.contextLost) {
@@ -180,12 +179,17 @@ export class ThreeMaskStage {
       }
     }
 
-    this.resize(width, height, maxRenderW);
+    const qualityCap = QUALITY_MAX_WIDTH[customization.renderQuality ?? 'high'] ?? 960;
+    this.resize(width, height, Math.min(maxRenderW, qualityCap));
 
-    // Smooth glossy highlight sweep across curved metallic armor during live video & recording
+    const lScale = customization.lightingIntensity ?? 1.0;
+    this.ambientLight.intensity = 0.85 * lScale;
+    this.keyLight.intensity = 2.3 * lScale;
+    this.fillLight.intensity = 1.15 * lScale;
+    this.rimLight.intensity = 1.55 * lScale;
     this.glintLight.position.set(
-      Math.sin(timeSec * 1.45) * 3.4,
-      1.35 + Math.cos(timeSec * 0.9) * 1.1,
+      Math.sin(timeSec * 1.4) * 3.2,
+      1.4 + Math.cos(timeSec * 0.9) * 1.0,
       5.2
     );
 
@@ -194,8 +198,8 @@ export class ThreeMaskStage {
     }
 
     faces.forEach((face, idx) => {
-      const rig = this.getOrCreateRig(mask, idx);
-      applyTrackingToThreeMask(rig, mask, face, customization, this.width, this.height, mirrored, timeSec);
+      const rig = this.getOrCreateRig(def, idx);
+      applyTrackingToThreeCharacter(rig, def, face, customization, this.width, this.height, mirrored, timeSec);
     });
 
     try {
@@ -209,10 +213,7 @@ export class ThreeMaskStage {
   dispose() {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
-    for (const pool of this.rigs.values()) {
-      for (const r of pool) disposeObject3D(r.root);
-    }
-    this.rigs.clear();
+    this.clearRigs();
     this.envTex.dispose();
     this.renderer.dispose();
     try {
