@@ -940,7 +940,7 @@ export function applyTrackingToThreeMask(
   const worldEyeDx = (face.eyeSpanX ?? face.faceScale) * frustumW;
   const worldEyeDy = (face.eyeSpanY ?? 0) * frustumH;
   const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
-  const cosYaw = Math.max(0.65, Math.cos(face.yaw));
+  const cosYaw = Math.max(0.72, Math.cos(face.yaw));
   const trueEyeDist = projEyeDist / cosYaw;
 
   const fitFactor = isCyberAi ? getCyberRigSpec(mask.features.silhouette).fitFactor : 0.97;
@@ -991,8 +991,8 @@ export function applyTrackingToThreeMask(
 
   // ================= CYBER AI BLINK, GAZE, BROW & ARTICULATED JAW =================
   if (isCyberAi) {
-    const visualLeftOpen = mirrored ? face.rightEyeOpen : face.leftEyeOpen;
-    const visualRightOpen = mirrored ? face.leftEyeOpen : face.rightEyeOpen;
+    const visualLeftOpen = mirrored ? face.leftEyeOpen : face.rightEyeOpen;
+    const visualRightOpen = mirrored ? face.rightEyeOpen : face.leftEyeOpen;
     const eyeAmt = custom.eyeIntensity;
 
     const lClosed = Math.max(0, Math.min(1, (1 - visualLeftOpen) * eyeAmt));
@@ -1015,7 +1015,7 @@ export function applyTrackingToThreeMask(
     }
 
     // 2. Glowing Blue AI Pupil Gaze Shift
-    const gx = (mirrored ? -face.pupilX : face.pupilX) * 0.048 * eyeAmt;
+    const gx = (mirrored ? face.pupilX : -face.pupilX) * 0.048 * eyeAmt;
     const gy = face.pupilY * 0.028 * eyeAmt;
     if (rig.cyberLeftEyeCard) {
       rig.cyberLeftEyeCard.position.x = -0.5 + gx;
@@ -1067,7 +1067,7 @@ export function applyTrackingToThreeMask(
     const mouthClosedSeal = m ? !m.isMouthOpen && jawAmt <= 0.01 && upperC <= 0.02 : jawAmt <= 0.01 && upperC <= 0.02;
     rig.jawGroup.position.y = mouthClosedSeal
       ? restY + lipCompress * 0.02
-      : restY - jawAmt * 0.135 - lowerC * 0.025 + lipCompress * 0.025;
+      : restY - jawAmt * 0.155 - lowerC * 0.032 + lipCompress * 0.025;
     rig.jawGroup.position.z = mouthClosedSeal
       ? pucker * 0.025 - lowerTuck * 0.025
       : -jawAmt * 0.025 + pucker * 0.03 + funnel * 0.015 - lowerTuck * 0.03;
@@ -1194,7 +1194,7 @@ export function applyTrackingToThreeMask(
       const base = rig.jawBasePositions;
       const uvs = rig.jawUvArray;
       const count = posAttr.count;
-      const jawDropTotal = mouthClosedSeal ? 0 : Math.max(0, jawAmt * 0.135 + lowerC * 0.025 - lipCompress * 0.025);
+      const jawDropTotal = mouthClosedSeal ? 0 : Math.max(0, jawAmt * 0.155 + lowerC * 0.032 - lipCompress * 0.025);
 
       for (let i = 0; i < count; i++) {
         const idx = i * 3;

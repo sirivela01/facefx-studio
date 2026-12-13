@@ -119,10 +119,10 @@ interface FilterBank {
 }
 
 function createFilterBank(): FilterBank {
-  // Position & orientation: ultra-steady at rest + crisp response on head turns
-  const pose = () => new OneEuroFilter(1.6, 0.18, 1.0);
-  const rot = () => new OneEuroFilter(1.5, 0.14, 1.0);
-  const prop = () => new OneEuroFilter(1.1, 0.08, 1.0);
+  // Position, orientation & proportion filters tuned in lockstep so scale/rotation never lag behind position
+  const pose = () => new OneEuroFilter(2.2, 0.28, 1.0);
+  const rot = () => new OneEuroFilter(2.0, 0.24, 1.0);
+  const prop = () => new OneEuroFilter(1.8, 0.20, 1.0);
   const expr = () => new OneEuroFilter(2.6, 0.16, 1.0);
   // Speech lip articulation: low-latency response for rapid speech syllables without rest jitter
   const speech = () => new OneEuroFilter(4.5, 0.55, 1.0);
