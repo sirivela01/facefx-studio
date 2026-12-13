@@ -38,7 +38,8 @@ export interface RiggedMaskInstance {
   cyberRightEyeCard?: THREE.Mesh;
   jawBackingMesh?: THREE.Mesh;
   innerMouthMesh?: THREE.Mesh;
-  mouthVentMeshes?: THREE.Mesh[];
+  upperTeethGroup?: THREE.Group;
+  lowerTeethGroup?: THREE.Group;
   mouthLocalY?: number;
   mouthV?: number;
   jawRestY?: number;
@@ -601,7 +602,8 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
   let cyberRightEyeCard: THREE.Mesh | undefined;
   let jawBackingMesh: THREE.Mesh | undefined;
   let innerMouthMesh: THREE.Mesh | undefined;
-  const mouthVentMeshes: THREE.Mesh[] = [];
+  let upperTeethGroup: THREE.Group | undefined;
+  let lowerTeethGroup: THREE.Group | undefined;
   let mouthLocalY = 0;
   let mouthV: number | undefined;
   let jawRestY = 0;
@@ -692,29 +694,112 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     headGroup.add(jawBackingMesh);
 
     const innerMouthMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#040b18'),
+      color: new THREE.Color('#120408'),
       transparent: true,
       opacity: 0.98,
     });
-    const grilleMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(spec.rimColor),
-      transparent: true,
-      opacity: 0.68,
+    const gumMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#5a1a26'),
+      roughness: 0.42,
+      metalness: 0.12,
     });
-    allMaterials.push(innerMouthMat, grilleMat);
+    const tongueMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#6e2330'),
+      roughness: 0.48,
+      metalness: 0.08,
+    });
+    const isWarmMask =
+      mask.features.silhouette === 'farmer-guardian-cyber-ai-image' ||
+      mask.features.silhouette === 'golden-cyber-ai-image';
+    const toothMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(isWarmMask ? '#f2efe8' : '#e4ecf5'),
+      emissive: new THREE.Color(spec.rimColor),
+      emissiveIntensity: 0.08,
+      roughness: 0.22,
+      metalness: 0.16,
+      envMapIntensity: 1.5,
+    });
+    allMaterials.push(innerMouthMat, gumMat, tongueMat, toothMat);
+
     innerMouthMesh = new THREE.Mesh(new THREE.CircleGeometry(0.36, 28), innerMouthMat);
     innerMouthMesh.position.set(0, mouthLocalY - 0.03, 0.015);
     innerMouthMesh.scale.set(0.92, 0.36, 1);
     innerMouthMesh.renderOrder = 2;
     headGroup.add(innerMouthMesh);
 
-    for (let g = -2; g <= 2; g++) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.18, 0.01), grilleMat);
-      vent.position.set(g * 0.075, mouthLocalY - 0.03, 0.022);
-      vent.renderOrder = 2;
-      mouthVentMeshes.push(vent);
-      headGroup.add(vent);
+    // Realistic parabolic Upper Teeth Arch (attached to upper jaw / headGroup)
+    upperTeethGroup = new THREE.Group();
+    upperTeethGroup.position.set(0, mouthLocalY + 0.012, 0.042);
+    const upperGum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.25, 0.048, 22, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+      gumMat
+    );
+    upperGum.position.set(0, 0.036, -0.02);
+    upperGum.scale.set(1.0, 1.0, 0.48);
+    upperGum.renderOrder = 2;
+    upperTeethGroup.add(upperGum);
+
+    const upperToothSpecs = [
+      { x: -0.034, w: 0.056, h: 0.068, d: 0.038, z: 0.046 },
+      { x: 0.034, w: 0.056, h: 0.068, d: 0.038, z: 0.046 },
+      { x: -0.094, w: 0.048, h: 0.062, d: 0.036, z: 0.038 },
+      { x: 0.094, w: 0.048, h: 0.062, d: 0.036, z: 0.038 },
+      { x: -0.152, w: 0.050, h: 0.068, d: 0.038, z: 0.022 },
+      { x: 0.152, w: 0.050, h: 0.068, d: 0.038, z: 0.022 },
+      { x: -0.208, w: 0.052, h: 0.058, d: 0.042, z: -0.002 },
+      { x: 0.208, w: 0.052, h: 0.058, d: 0.042, z: -0.002 },
+    ];
+    for (const t of upperToothSpecs) {
+      const geo = new THREE.CapsuleGeometry(t.w * 0.44, Math.max(0.01, t.h - t.w * 0.88), 4, 8);
+      const tooth = new THREE.Mesh(geo, toothMat);
+      tooth.scale.set(1.0, 1.0, t.d / t.w);
+      tooth.position.set(t.x, -t.h * 0.16, t.z);
+      tooth.rotation.y = -t.x * 1.4;
+      tooth.renderOrder = 2;
+      upperTeethGroup.add(tooth);
     }
+    upperTeethGroup.visible = false;
+    headGroup.add(upperTeethGroup);
+
+    // Realistic parabolic Lower Teeth Arch + Tongue (attached directly to articulated jawGroup)
+    lowerTeethGroup = new THREE.Group();
+    lowerTeethGroup.position.set(0, mouthLocalY - jawRestY - 0.048, 0.040);
+    const lowerGum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.23, 0.22, 0.045, 22, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+      gumMat
+    );
+    lowerGum.position.set(0, -0.034, -0.02);
+    lowerGum.scale.set(1.0, 1.0, 0.48);
+    lowerGum.renderOrder = 2;
+    lowerTeethGroup.add(lowerGum);
+
+    const tongueMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), tongueMat);
+    tongueMesh.scale.set(1.05, 0.36, 0.9);
+    tongueMesh.position.set(0, -0.008, -0.03);
+    tongueMesh.renderOrder = 2;
+    lowerTeethGroup.add(tongueMesh);
+
+    const lowerToothSpecs = [
+      { x: -0.028, w: 0.046, h: 0.058, d: 0.034, z: 0.044 },
+      { x: 0.028, w: 0.046, h: 0.058, d: 0.034, z: 0.044 },
+      { x: -0.080, w: 0.046, h: 0.058, d: 0.034, z: 0.036 },
+      { x: 0.080, w: 0.046, h: 0.058, d: 0.034, z: 0.036 },
+      { x: -0.136, w: 0.048, h: 0.064, d: 0.036, z: 0.020 },
+      { x: 0.136, w: 0.048, h: 0.064, d: 0.036, z: 0.020 },
+      { x: -0.192, w: 0.050, h: 0.054, d: 0.040, z: -0.004 },
+      { x: 0.192, w: 0.050, h: 0.054, d: 0.040, z: -0.004 },
+    ];
+    for (const t of lowerToothSpecs) {
+      const geo = new THREE.CapsuleGeometry(t.w * 0.44, Math.max(0.01, t.h - t.w * 0.88), 4, 8);
+      const tooth = new THREE.Mesh(geo, toothMat);
+      tooth.scale.set(1.0, 1.0, t.d / t.w);
+      tooth.position.set(t.x, t.h * 0.16, t.z);
+      tooth.rotation.y = -t.x * 1.4;
+      tooth.renderOrder = 2;
+      lowerTeethGroup.add(tooth);
+    }
+    lowerTeethGroup.visible = false;
+    jawGroup.add(lowerTeethGroup);
 
     // 4. Front Upper Cyber AI Armor (outer border shiny metallic clearcoat, normal center)
     const upperTex = getOrLoadMaskTexture(spec.upperUrl);
@@ -803,7 +888,8 @@ export function buildThreeMask(mask: MaskDefinition): RiggedMaskInstance {
     cyberRightEyeCard,
     jawBackingMesh,
     innerMouthMesh,
-    mouthVentMeshes,
+    upperTeethGroup,
+    lowerTeethGroup,
     mouthLocalY,
     mouthV,
     jawRestY,
@@ -997,22 +1083,23 @@ export function applyTrackingToThreeMask(
 
     if (rig.innerMouthMesh && rig.mouthLocalY !== undefined) {
       const openSpan = mouthClosedSeal ? 0 : Math.max(jawAmt, upperC * 0.68 + lowerC * 0.45);
-      const showCavity = mouthEnabled && openSpan > 0.025;
-      rig.innerMouthMesh.visible = showCavity;
+      const smileAvg = (smileL + smileR) * 0.5;
+      const showMouthInterior = mouthEnabled && (openSpan > 0.02 || smileAvg >= 0.24);
+      rig.innerMouthMesh.visible = showMouthInterior;
       const cavCenterY = rig.mouthLocalY - 0.025 + upperC * 0.065 - jawAmt * 0.095;
-      const cavScaleX = Math.max(0.55, 0.92 + stretchAvg * 0.16 - pucker * 0.26);
-      const cavScaleY = Math.max(0.16, openSpan * 0.72);
+      const cavScaleX = Math.max(0.62, 0.94 + stretchAvg * 0.16 + smileAvg * 0.12 - pucker * 0.24);
+      const cavScaleY = Math.max(0.16, openSpan * 0.72 + smileAvg * 0.08);
       rig.innerMouthMesh.position.y = cavCenterY;
       rig.innerMouthMesh.scale.set(cavScaleX, cavScaleY, 1);
-      if (rig.mouthVentMeshes) {
-        const ventSpacing = 0.075 * Math.max(0.68, cavScaleX / 0.92);
-        rig.mouthVentMeshes.forEach((vMesh, vIdx) => {
-          const offsetIdx = vIdx - Math.floor(rig.mouthVentMeshes!.length / 2);
-          vMesh.visible = showCavity;
-          vMesh.position.x = offsetIdx * ventSpacing;
-          vMesh.position.y = cavCenterY;
-          vMesh.scale.y = Math.max(0.35, 0.45 + openSpan * 0.9);
-        });
+
+      if (rig.upperTeethGroup) {
+        rig.upperTeethGroup.visible = showMouthInterior;
+        rig.upperTeethGroup.position.y = rig.mouthLocalY + 0.012 + upperC * 0.018;
+        rig.upperTeethGroup.scale.set(cavScaleX, 1, 1);
+      }
+      if (rig.lowerTeethGroup) {
+        rig.lowerTeethGroup.visible = showMouthInterior;
+        rig.lowerTeethGroup.scale.set(cavScaleX, 1, 1);
       }
     }
 
