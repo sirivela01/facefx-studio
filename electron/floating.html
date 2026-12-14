@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>FaceFX Floating Camera</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 0;
+        background: #09090f;
+        color: #f4f4f5;
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        overflow: hidden;
+        border: 1px solid rgba(139, 92, 246, 0.45);
+        user-select: none;
+      }
+      .titlebar {
+        -webkit-app-region: drag;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        background: #11111b;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        font-size: 11px;
+      }
+      .no-drag { -webkit-app-region: no-drag; }
+      .row { display: flex; align-items: center; gap: 5px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: #22c55e; }
+      .timer { font-family: monospace; font-weight: 700; color: #a1a1aa; }
+      .btn {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #e4e4e7;
+        border-radius: 6px;
+        padding: 3px 7px;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .btn:hover { background: rgba(255, 255, 255, 0.16); }
+      .btn.active { background: rgba(139, 92, 246, 0.35); border-color: rgba(167, 139, 250, 0.6); color: #fff; }
+      .stage {
+        position: relative;
+        flex: 1;
+        background: #040408;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+      #fx-frame { width: 100%; height: 100%; object-fit: contain; }
+      .badge {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        background: rgba(9, 9, 15, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10px;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 8px;
+        background: #11111b;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .rec-start { background: linear-gradient(90deg, #e11d48, #ef4444); border: none; color: #fff; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 11px; }
+      .rec-stop { background: #dc2626; border: none; color: #fff; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 11px; display: none; }
+      .rec-pause { background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; font-weight: 600; padding: 5px 9px; border-radius: 8px; cursor: pointer; font-size: 11px; display: none; }
+      .dl-btn { background: linear-gradient(90deg, #7c3aed, #06b6d4); border: none; color: #fff; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 11px; display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar">
+      <div class="row">
+        <span id="dot" class="dot"></span>
+        <strong>FaceFX</strong>
+        <span id="timer" class="timer">LIVE</span>
+      </div>
+      <div class="row no-drag">
+        <button id="pin-btn" class="btn active" title="Toggle Always on Top">Pin: ON</button>
+        <button id="expand-btn" class="btn" title="Expand / Collapse">Expand</button>
+        <button id="min-btn" class="btn" title="Minimize">_</button>
+        <button id="close-btn" class="btn" title="Close" style="background:rgba(239,68,68,0.2);color:#fecaca;">X</button>
+      </div>
+    </div>
+    <div class="stage">
+      <img id="fx-frame" alt="FaceFX Live Stream" />
+      <div id="mask-badge" class="badge">Live Camera</div>
+    </div>
+    <div class="controls no-drag">
+      <button id="rec-start" class="rec-start">Start Rec</button>
+      <button id="rec-pause" class="rec-pause">Pause</button>
+      <button id="rec-stop" class="rec-stop">Stop</button>
+      <button id="cam-btn" class="btn">Cam: ON</button>
+      <button id="mic-btn" class="btn">Mic: ON</button>
+      <button id="dl-btn" class="dl-btn">Download MP4</button>
+      <button class="btn" onclick="window.facefxDesktop?.snapCorner('top-left')">TL</button>
+      <button class="btn" onclick="window.facefxDesktop?.snapCorner('top-right')">TR</button>
+      <button class="btn" onclick="window.facefxDesktop?.snapCorner('bottom-left')">BL</button>
+      <button class="btn" onclick="window.facefxDesktop?.snapCorner('bottom-right')">BR</button>
+    </div>
+    <script>
+      const bridge = window.facefxDesktop;
+      const frameEl = document.getElementById('fx-frame');
+      const dotEl = document.getElementById('dot');
+      const timerEl = document.getElementById('timer');
+      const pinBtn = document.getElementById('pin-btn');
+      const expandBtn = document.getElementById('expand-btn');
+      const recStart = document.getElementById('rec-start');
+      const recPause = document.getElementById('rec-pause');
+      const recStop = document.getElementById('rec-stop');
+      const camBtn = document.getElementById('cam-btn');
+      const micBtn = document.getElementById('mic-btn');
+      const dlBtn = document.getElementById('dl-btn');
+      const maskBadge = document.getElementById('mask-badge');
+
+      let pinned = true;
+      let compact = true;
+      let currentRecState = 'idle';
+
+      function fmt(sec) {
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = String(Math.floor(sec % 60)).padStart(2, '0');
+        return m + ':' + s;
+      }
+
+      bridge?.onFrame((dataUrl) => {
+        frameEl.src = dataUrl;
+      });
+
+      bridge?.onState((st) => {
+        currentRecState = st.recState;
+        dotEl.style.background = st.recState === 'recording' ? '#ef4444' : st.recState === 'paused' ? '#f59e0b' : '#22c55e';
+        timerEl.textContent = st.recState === 'idle' ? 'LIVE' : (st.recState === 'paused' ? 'PAUSED ' : 'REC ') + fmt(st.recElapsed);
+        timerEl.style.color = st.recState === 'idle' ? '#a1a1aa' : '#fca5a5';
+        recStart.style.display = st.recState === 'idle' ? 'inline-block' : 'none';
+        recPause.style.display = st.recState !== 'idle' ? 'inline-block' : 'none';
+        recPause.textContent = st.recState === 'paused' ? 'Resume' : 'Pause';
+        recStop.style.display = st.recState !== 'idle' ? 'inline-block' : 'none';
+        camBtn.textContent = st.cameraActive ? 'Cam: ON' : 'Cam: OFF';
+        micBtn.textContent = st.micMuted ? 'Mic: OFF' : 'Mic: ON';
+        dlBtn.style.display = st.hasLastRecording && st.recState === 'idle' ? 'inline-block' : 'none';
+        maskBadge.textContent = st.activeMaskName || 'Live Camera';
+      });
+
+      pinBtn.onclick = async () => {
+        pinned = await bridge.setAlwaysOnTop(!pinned);
+        pinBtn.textContent = pinned ? 'Pin: ON' : 'Pin: OFF';
+        pinBtn.classList.toggle('active', pinned);
+      };
+      expandBtn.onclick = async () => {
+        compact = !compact;
+        await bridge?.setCompactMode(compact);
+        expandBtn.textContent = compact ? 'Expand' : 'Compact';
+      };
+      document.getElementById('min-btn').onclick = () => bridge?.minimizeFloatingWindow();
+      document.getElementById('close-btn').onclick = () => bridge?.closeFloatingWindow();
+      recStart.onclick = () => bridge?.sendControlAction('record-start');
+      recPause.onclick = () => bridge?.sendControlAction(currentRecState === 'paused' ? 'record-resume' : 'record-pause');
+      recStop.onclick = () => bridge?.sendControlAction('record-stop');
+      camBtn.onclick = () => bridge?.sendControlAction('toggle-camera');
+      micBtn.onclick = () => bridge?.sendControlAction('toggle-mic');
+      dlBtn.onclick = () => bridge?.sendControlAction('download-mp4');
+    </script>
+  </body>
+</html>

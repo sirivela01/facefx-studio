@@ -20,6 +20,8 @@ import {
   Minimize2,
   Palette,
   Pause,
+  PictureInPicture2,
+  Pin,
   Play,
   RefreshCw,
   RotateCcw,
@@ -85,6 +87,12 @@ import {
   getLiveHeapMb,
   resolvePerformanceProfile,
 } from '@/camera/performanceOptimizer';
+import { BackgroundRenderTicker } from '@/camera/backgroundTicker';
+import {
+  FloatingCameraController,
+  FloatingControlAction,
+  FloatingCorner,
+} from '@/camera/floatingCameraManager';
 import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
 import { ThreeMaskStage } from '@/rendering/threeMaskStage';
@@ -180,6 +188,13 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const draggingMicRef = useRef(false);
   const rafRef = useRef<number>(0);
   const loopTokenRef = useRef<number>(0);
+  const bgTickerRef = useRef<BackgroundRenderTicker>(new BackgroundRenderTicker());
+  const floatingCtrlRef = useRef<FloatingCameraController>(new FloatingCameraController());
+  const [floatingOpen, setFloatingOpen] = useState(false);
+  const floatingOpenRef = useRef(false);
+  floatingOpenRef.current = floatingOpen;
+  const [floatingAlwaysOnTop, setFloatingAlwaysOnTop] = useState(true);
+  const [floatingModeLabel, setFloatingModeLabel] = useState<string>('');
   const cameraStartingRef = useRef<boolean>(false);
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null);
   const debugMockRafRef = useRef<number>(0);
@@ -405,6 +420,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
+      bgTickerRef.current.stop();
+      void floatingCtrlRef.current.close();
       cancelAnimationFrame(debugMockRafRef.current);
       if (debugMockObjectUrlRef.current) {
         URL.revokeObjectURL(debugMockObjectUrlRef.current);
@@ -518,6 +535,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     let resumeAttemptAt = 0;
     let prevTickMs = performance.now();
     let smoothFps = 30;
+    let inBackgroundTicker = false;
 
     const tick = (now: number) => {
       if (loopTokenRef.current !== myToken) return;
@@ -800,6 +818,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
               // 5. Atomically present complete composite buffer onto display canvas
               frameStabilizerRef.current.commitToDisplayCanvas(canvas, isRecording);
+              floatingCtrlRef.current.pushCanvasFrameIfElectron(canvas, now);
 
               if (now - lastTelemetryPush > 90) {
                 lastTelemetryPush = now;
@@ -842,7 +861,25 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       }
 
       if (loopTokenRef.current === myToken) {
-        rafRef.current = requestAnimationFrame(tick);
+        const useBgTicker =
+          (typeof document !== 'undefined' && document.hidden) ||
+          floatingOpenRef.current ||
+          recStateRef.current !== 'idle';
+        if (useBgTicker) {
+          if (!inBackgroundTicker) {
+            inBackgroundTicker = true;
+            bgTickerRef.current.start(recFpsRef.current, tick);
+          }
+        } else {
+          if (inBackgroundTicker) {
+            inBackgroundTicker = false;
+            bgTickerRef.current.stop();
+          }
+          rafRef.current = requestAnimationFrame(tick);
+        }
+      } else if (inBackgroundTicker) {
+        inBackgroundTicker = false;
+        bgTickerRef.current.stop();
       }
     };
 
@@ -1844,6 +1881,107 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     return `${m}:${s}`;
   };
 
+  // Sync live state to Electron / Document PiP Floating Camera Window
+  useEffect(() => {
+    if (!floatingOpen) return;
+    const activeMask = getMaskById(project.activeMaskId);
+    floatingCtrlRef.current.updateState({
+      recState,
+      recElapsed,
+      cameraActive,
+      micMuted: Boolean(activeMicConfig.audioMuted),
+      alwaysOnTop: floatingAlwaysOnTop,
+      compact: true,
+      hasLastRecording: Boolean(lastRecording),
+      activeMaskName: activeMask?.name ?? null,
+    });
+  }, [
+    floatingOpen,
+    recState,
+    recElapsed,
+    cameraActive,
+    activeMicConfig.audioMuted,
+    floatingAlwaysOnTop,
+    lastRecording,
+    project.activeMaskId,
+  ]);
+
+  const floatingActionRef = useRef<(act: FloatingControlAction) => void>(() => {});
+  floatingActionRef.current = (action: FloatingControlAction) => {
+    if (action === 'record-start') {
+      handleStartRecording();
+    } else if (action === 'record-pause' || action === 'record-resume') {
+      handlePauseResume();
+    } else if (action === 'record-stop') {
+      void handleStopRecording();
+    } else if (action === 'toggle-camera') {
+      if (cameraActive) stopCamera();
+      else void handleStartCamera();
+    } else if (action === 'toggle-mic') {
+      updateProject((p) => {
+        const cur = p.microphoneConfig ?? DEFAULT_MICROPHONE_CONFIG;
+        return { ...p, microphoneConfig: { ...cur, audioMuted: !cur.audioMuted } };
+      });
+    } else if (action === 'download-mp4') {
+      void handleDownloadRecording();
+    } else if (action === 'close-floating') {
+      void floatingCtrlRef.current.close();
+      setFloatingOpen(false);
+    }
+  };
+
+  const handleToggleFloatingCamera = async () => {
+    if (floatingOpen) {
+      await floatingCtrlRef.current.close();
+      setFloatingOpen(false);
+      setFloatingModeLabel('');
+      showToast('Floating Camera closed');
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas || !previewActive) {
+      showToast('Start Camera or Upload Video first to launch Floating Camera');
+      return;
+    }
+    try {
+      const activeMask = getMaskById(project.activeMaskId);
+      const mode = await floatingCtrlRef.current.open(
+        canvas,
+        recFps,
+        {
+          recState,
+          recElapsed,
+          cameraActive,
+          micMuted: Boolean(activeMicConfig.audioMuted),
+          alwaysOnTop: floatingAlwaysOnTop,
+          compact: true,
+          hasLastRecording: Boolean(lastRecording),
+          activeMaskName: activeMask?.name ?? null,
+        },
+        (act) => floatingActionRef.current(act),
+        () => {
+          setFloatingOpen(false);
+          setFloatingModeLabel('');
+        }
+      );
+      setFloatingOpen(true);
+      setFloatingModeLabel(
+        mode === 'electron' ? 'OS Native Always-on-Top' : mode === 'doc-pip' ? 'Document PiP' : 'Video PiP'
+      );
+      showToast(
+        mode === 'electron'
+          ? 'Native OS Always-on-Top Floating Camera active!'
+          : 'Floating Picture-in-Picture Camera active above other apps!'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to open Floating Camera');
+    }
+  };
+
+  const handleSnapFloatingCorner = async (corner: FloatingCorner) => {
+    await floatingCtrlRef.current.snapCorner(corner);
+  };
+
   const showFloatingPip =
     !isActiveView &&
     (cameraActive ||
@@ -1941,6 +2079,22 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             >
               <Sliders className="w-4 h-4" />
               <span className="hidden sm:inline">Customize Mask</span>
+            </button>
+
+            <button
+              data-testid="floating-camera-btn"
+              onClick={() => void handleToggleFloatingCamera()}
+              title="Open Always-on-Top Floating Camera Window above other desktop apps"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition ${
+                floatingOpen
+                  ? 'bg-violet-500/25 border-violet-400/60 text-violet-100 shadow-neon'
+                  : 'bg-white/5 border-white/10 text-zinc-200 hover:bg-white/10'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4 text-violet-300" />
+              <span className="hidden sm:inline">
+                {floatingOpen ? 'Close Floating Cam' : 'Floating Camera'}
+              </span>
             </button>
 
             <button
@@ -2145,6 +2299,64 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           </div>
         </div>
       ) : null}
+
+      {/* Always-on-Top Floating Camera Status & Corner Snap Strip */}
+      {isActiveView && floatingOpen && (
+        <div
+          data-testid="floating-camera-status-bar"
+          className="glass-panel rounded-2xl px-4 py-2.5 border border-violet-500/40 bg-violet-950/20 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-semibold text-violet-100">
+              Floating Camera Active ({floatingModeLabel || 'Always-on-Top'})
+            </span>
+            <span className="text-zinc-400 hidden sm:inline">
+              — Background recording &amp; tracking remain active when switching apps
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              data-testid="floating-pin-btn"
+              onClick={async () => {
+                const next = await floatingCtrlRef.current.setAlwaysOnTop(!floatingAlwaysOnTop);
+                setFloatingAlwaysOnTop(next);
+              }}
+              className={`px-2.5 py-1 rounded-lg border font-medium flex items-center gap-1 ${
+                floatingAlwaysOnTop
+                  ? 'bg-violet-500/25 border-violet-400/50 text-violet-100'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Pin className="w-3 h-3" />
+              Always on Top: {floatingAlwaysOnTop ? 'ON' : 'OFF'}
+            </button>
+            {(
+              [
+                ['top-left', 'TL'],
+                ['top-right', 'TR'],
+                ['bottom-left', 'BL'],
+                ['bottom-right', 'BR'],
+              ] as const
+            ).map(([corner, label]) => (
+              <button
+                key={corner}
+                onClick={() => void handleSnapFloatingCorner(corner)}
+                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-zinc-200 font-mono"
+                title={`Snap Floating Window to ${corner}`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              onClick={() => void handleToggleFloatingCamera()}
+              className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 font-medium"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Inline Upload Error Alert (when replacing video while preview active) */}
       {isActiveView && previewActive && uploadError && (
