@@ -8,6 +8,7 @@ let floatingWin = null;
 let staticServer = null;
 let alwaysOnTopState = true;
 let isCompactState = true;
+let topmostReassertTimer = null;
 
 const MIME_MAP = {
   '.html': 'text/html; charset=utf-8',
@@ -117,7 +118,27 @@ function createFloatingWindow() {
   floatingWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   void floatingWin.loadFile(path.join(__dirname, 'floating.html'));
 
+  // On Windows, full-screen Chrome/ChatGPT/YouTube promotes its own HWND_TOPMOST window.
+  // Periodically re-assert screen-saver topmost + moveTop() without stealing keyboard focus.
+  if (topmostReassertTimer) clearInterval(topmostReassertTimer);
+  topmostReassertTimer = setInterval(() => {
+    if (
+      alwaysOnTopState &&
+      floatingWin &&
+      !floatingWin.isDestroyed() &&
+      floatingWin.isVisible() &&
+      !floatingWin.isMinimized()
+    ) {
+      floatingWin.setAlwaysOnTop(true, 'screen-saver');
+      floatingWin.moveTop();
+    }
+  }, 750);
+
   floatingWin.on('closed', () => {
+    if (topmostReassertTimer) {
+      clearInterval(topmostReassertTimer);
+      topmostReassertTimer = null;
+    }
     floatingWin = null;
     if (mainWin && !mainWin.isDestroyed()) {
       mainWin.webContents.send('facefx:floating-closed');
@@ -144,6 +165,7 @@ ipcMain.handle('facefx:set-always-on-top', (_ev, enabled) => {
   alwaysOnTopState = Boolean(enabled);
   if (floatingWin && !floatingWin.isDestroyed()) {
     floatingWin.setAlwaysOnTop(alwaysOnTopState, 'screen-saver');
+    if (alwaysOnTopState) floatingWin.moveTop();
   }
   return alwaysOnTopState;
 });
@@ -185,7 +207,48 @@ ipcMain.on('facefx:control', (_ev, action) => {
   }
 });
 
-app.whenReady().then(createMainWindow);
+app.whenReady().then(async () => {
+  await createMainWindow();
+
+  if (process.argv.includes('--verify-topmost')) {
+    try {
+      const opened = createFloatingWindow();
+      const fullWin = new BrowserWindow({
+        width: 1280,
+        height: 800,
+        fullscreen: true,
+        title: 'Simulated Full-Screen Chrome (ChatGPT)',
+      });
+      await fullWin.loadURL('data:text/html,<body style="background:#111;color:#fff;font-family:sans-serif;padding:40px"><h1>Simulated Full-Screen Chrome / ChatGPT</h1></body>');
+      fullWin.focus();
+      mainWin.minimize();
+
+      await new Promise((r) => setTimeout(r, 1200));
+
+      const hasDesktopBridge = await mainWin.webContents.executeJavaScript(
+        'Boolean(window.facefxDesktop && window.facefxDesktop.isDesktop)'
+      );
+      const report = {
+        floatingOpened: Boolean(opened),
+        floatingVisible: Boolean(floatingWin && floatingWin.isVisible()),
+        floatingAlwaysOnTop: Boolean(floatingWin && floatingWin.isAlwaysOnTop()),
+        floatingMinimized: Boolean(floatingWin && floatingWin.isMinimized()),
+        mainMinimized: Boolean(mainWin && mainWin.isMinimized()),
+        fullScreenAppActive: Boolean(fullWin.isFullScreen()),
+        desktopBridgeReady: Boolean(hasDesktopBridge),
+      };
+      console.log('FACEFX_ELECTRON_TOPMOST_VERIFY:', JSON.stringify(report));
+      if (!report.floatingOpened || !report.floatingVisible || !report.floatingAlwaysOnTop || !report.fullScreenAppActive || !report.desktopBridgeReady) {
+        process.exitCode = 1;
+      }
+      fullWin.close();
+      app.quit();
+    } catch (err) {
+      console.error('FACEFX_ELECTRON_TOPMOST_VERIFY_ERROR:', err);
+      process.exit(1);
+    }
+  }
+});
 
 app.on('window-all-closed', () => {
   if (staticServer) {

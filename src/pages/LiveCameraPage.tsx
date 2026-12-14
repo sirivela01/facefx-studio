@@ -92,6 +92,7 @@ import {
   FloatingCameraController,
   FloatingControlAction,
   FloatingCorner,
+  isDesktopCompanion,
 } from '@/camera/floatingCameraManager';
 import { faceLandmarkerService, MouthCalibrationStatus } from '@/face-tracking/faceLandmarkerService';
 import { ExpressionSmoother, SmoothedExpressionState } from '@/animations/expressionSmoother';
@@ -2309,10 +2310,14 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span className="font-semibold text-violet-100">
-              Floating Camera Active ({floatingModeLabel || 'Always-on-Top'})
+              {isDesktopCompanion()
+                ? 'Native OS Always-on-Top Window Active'
+                : `Browser ${floatingModeLabel || 'Picture-in-Picture'} Active`}
             </span>
             <span className="text-zinc-400 hidden sm:inline">
-              — Background recording &amp; tracking remain active when switching apps
+              {isDesktopCompanion()
+                ? '— Stays above full-screen Chrome, ChatGPT, YouTube, VS Code & Word'
+                : '— For full-screen Windows overlay above Chrome/ChatGPT, launch FaceFX-Desktop.cmd'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
