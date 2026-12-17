@@ -216,10 +216,18 @@ export const EyeContactPanel: React.FC<EyeContactPanelProps> = ({
                     : 'bg-white/[0.02] border-white/10 hover:bg-white/[0.06]'
                 }`}
               >
-                <span
-                  className="w-6 h-6 rounded-full border border-white/25 shadow-inner block"
-                  style={{ background: style.swatchGradient }}
-                />
+                {style.imageUrl ? (
+                  <img
+                    src={style.imageUrl}
+                    alt={style.label}
+                    className="w-7 h-7 rounded-full border border-white/25 object-cover shadow-inner"
+                  />
+                ) : (
+                  <span
+                    className="w-7 h-7 rounded-full border border-white/25 shadow-inner block"
+                    style={{ background: style.swatchGradient }}
+                  />
+                )}
                 <span className="text-[9px] text-zinc-300 truncate max-w-full leading-tight">
                   {style.label.split(' ')[0]}
                 </span>

@@ -4,6 +4,7 @@ import { EyeContactConfig, EyeContactPreset, IrisStyleId } from '@/types/studio'
 export interface IrisStyleSpec {
   id: IrisStyleId;
   label: string;
+  imageUrl?: string;
   outerColor: string;
   midColor: string;
   innerColor: string;
@@ -11,6 +12,8 @@ export interface IrisStyleSpec {
   fiberColor: string;
   swatchGradient: string;
 }
+
+const IRIS_BASE = `${import.meta.env.BASE_URL || '/'}assets/irises`;
 
 export const EYE_CONTACT_PRESET_STRENGTH: Record<Exclude<EyeContactPreset, 'custom'>, number> = {
   off: 0,
@@ -33,6 +36,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'natural-blue',
     label: 'Natural Blue',
+    imageUrl: `${IRIS_BASE}/natural-blue.png`,
     outerColor: '#1d4ed8',
     midColor: '#3b82f6',
     innerColor: '#93c5fd',
@@ -43,6 +47,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'emerald-green',
     label: 'Emerald Green',
+    imageUrl: `${IRIS_BASE}/emerald-green.png`,
     outerColor: '#047857',
     midColor: '#10b981',
     innerColor: '#a7f3d0',
@@ -53,6 +58,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'warm-brown',
     label: 'Warm Brown',
+    imageUrl: `${IRIS_BASE}/warm-brown.png`,
     outerColor: '#5c2d16',
     midColor: '#854d0e',
     innerColor: '#d97706',
@@ -63,6 +69,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'royal-purple',
     label: 'Violet Purple',
+    imageUrl: `${IRIS_BASE}/royal-purple.png`,
     outerColor: '#6d28d9',
     midColor: '#8b5cf6',
     innerColor: '#ddd6fe',
@@ -73,6 +80,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'light-grey',
     label: 'Light Grey',
+    imageUrl: `${IRIS_BASE}/light-grey.png`,
     outerColor: '#64748b',
     midColor: '#94a3b8',
     innerColor: '#e2e8f0',
@@ -83,6 +91,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'golden-amber',
     label: 'Golden Amber',
+    imageUrl: `${IRIS_BASE}/golden-amber.png`,
     outerColor: '#b45309',
     midColor: '#f59e0b',
     innerColor: '#fde68a',
@@ -93,6 +102,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'forest-hazel',
     label: 'Forest Hazel',
+    imageUrl: `${IRIS_BASE}/forest-hazel.png`,
     outerColor: '#3f6212',
     midColor: '#84cc16',
     innerColor: '#ca8a04',
@@ -103,6 +113,7 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
   {
     id: 'ocean-cyan',
     label: 'Ocean Cyan',
+    imageUrl: `${IRIS_BASE}/ocean-cyan.png`,
     outerColor: '#0e7490',
     midColor: '#06b6d4',
     innerColor: '#a5f3fc',
@@ -111,14 +122,15 @@ export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
     swatchGradient: 'radial-gradient(circle, #04151c 23%, #a5f3fc 36%, #0891b2 68%, #083344 96%)',
   },
   {
-    id: 'deep-sapphire',
-    label: 'Deep Sapphire',
-    outerColor: '#1e3a8a',
-    midColor: '#2563eb',
-    innerColor: '#60a5fa',
-    limbalColor: '#09112b',
-    fiberColor: 'rgba(191, 219, 254, 0.38)',
-    swatchGradient: 'radial-gradient(circle, #050a1a 23%, #60a5fa 35%, #1d4ed8 68%, #09112b 96%)',
+    id: 'deep-brown',
+    label: 'Deep Brown',
+    imageUrl: `${IRIS_BASE}/deep-brown.png`,
+    outerColor: '#451a03',
+    midColor: '#78350f',
+    innerColor: '#b45309',
+    limbalColor: '#1c0a02',
+    fiberColor: 'rgba(253, 230, 138, 0.28)',
+    swatchGradient: 'radial-gradient(circle, #0a0401 23%, #b45309 35%, #5c2d16 68%, #1c0a02 96%)',
   },
 ];
 
@@ -183,6 +195,7 @@ export class EyeContactEngine {
   private irisPatchCanvas: HTMLCanvasElement;
   private irisPatchCtx: CanvasRenderingContext2D | null;
   private irisStyleCache = new Map<IrisStyleId, HTMLCanvasElement>();
+  private irisImageCache = new Map<IrisStyleId, HTMLImageElement>();
   private smoothEyes: [SmoothEyeTrack, SmoothEyeTrack] = [
     { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
     { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
@@ -211,13 +224,27 @@ export class EyeContactEngine {
     this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
   }
 
-  private getOrBuildIrisTexture(styleId: IrisStyleId): HTMLCanvasElement | null {
+  private getOrBuildIrisTexture(styleId: IrisStyleId): HTMLCanvasElement | HTMLImageElement | null {
     if (styleId === 'original') return null;
-    const cached = this.irisStyleCache.get(styleId);
-    if (cached) return cached;
 
     const spec = IRIS_STYLE_CATALOG.find((s) => s.id === styleId);
     if (!spec) return null;
+
+    if (spec.imageUrl) {
+      let img = this.irisImageCache.get(styleId);
+      if (!img) {
+        img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.src = spec.imageUrl;
+        this.irisImageCache.set(styleId, img);
+      }
+      if (img.complete && img.naturalWidth > 0) {
+        return img;
+      }
+    }
+
+    const cached = this.irisStyleCache.get(styleId);
+    if (cached) return cached;
 
     const size = 128;
     const c = document.createElement('canvas');

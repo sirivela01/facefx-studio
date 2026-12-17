@@ -945,7 +945,7 @@ export type IrisStyleId =
   | 'golden-amber'
   | 'forest-hazel'
   | 'ocean-cyan'
-  | 'deep-sapphire';
+  | 'deep-brown';
 
 export interface EyeContactConfig {
   enabled: boolean;
