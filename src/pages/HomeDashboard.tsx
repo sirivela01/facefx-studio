@@ -233,6 +233,31 @@ export const HomeDashboard: React.FC = () => {
         </div>
       </section>
 
+      {/* Iris Studio – AI Eye Contact Quick Access */}
+      <section className="glass-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-cyan-400/25 bg-gradient-to-r from-cyan-950/35 via-surface-900/80 to-violet-950/30">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+            <Eye className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-base sm:text-lg font-bold text-white">
+              IRIS STUDIO – AI EYE CONTACT
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-300">
+              Keep direct camera eye contact while reading scripts + explore 9 realistic iris &amp; pupil styles.
+            </p>
+          </div>
+        </div>
+        <button
+          data-testid="home-open-iris-studio-btn"
+          onClick={() => setNav('iris')}
+          className="px-4 py-2.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-100 text-sm font-semibold flex items-center gap-2 shrink-0 transition self-start sm:self-auto"
+        >
+          <Eye className="w-4 h-4 text-cyan-300" />
+          Open Iris Studio →
+        </button>
+      </section>
+
       {/* Trending Filters & Featured Templates */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Trending Filters */}

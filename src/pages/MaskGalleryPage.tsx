@@ -33,13 +33,23 @@ export const MaskGalleryPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setNav('camera')}
-          className="px-4 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shrink-0 shadow-neon self-start md:self-auto"
-        >
-          <Camera className="w-4 h-4" />
-          Open Live Camera
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start md:self-auto">
+          <button
+            data-testid="masks-open-iris-studio-btn"
+            onClick={() => setNav('iris')}
+            className="px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-sm font-semibold flex items-center gap-2 transition"
+          >
+            <Eye className="w-4 h-4 text-cyan-300" />
+            Iris Studio – AI Eye Contact
+          </button>
+          <button
+            onClick={() => setNav('camera')}
+            className="px-4 py-2.5 rounded-xl neon-gradient-btn text-white text-sm font-semibold flex items-center gap-2 shadow-neon"
+          >
+            <Camera className="w-4 h-4" />
+            Open Live Camera
+          </button>
+        </div>
       </div>
 
       {/* Category Filter Tabs */}

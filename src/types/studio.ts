@@ -2,6 +2,7 @@ export type NavSection =
   | 'home'
   | 'camera'
   | 'masks'
+  | 'iris'
   | 'backgrounds'
   | 'mic'
   | 'editor'

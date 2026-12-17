@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Camera,
+  Eye,
   FolderKanban,
   Home,
   Image as ImageIcon,
@@ -22,6 +23,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ComponentType<{ cl
   { id: 'home', label: 'Home', icon: Home },
   { id: 'camera', label: 'Live Camera', icon: Camera },
   { id: 'masks', label: 'AI Masks', icon: Sparkles },
+  { id: 'iris', label: 'Iris Studio', icon: Eye },
   { id: 'backgrounds', label: 'AI Backgrounds', icon: ImageIcon },
   { id: 'mic', label: 'Mic Studio', icon: Mic },
   { id: 'editor', label: 'Video Editor', icon: Video },

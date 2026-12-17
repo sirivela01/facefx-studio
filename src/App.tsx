@@ -10,6 +10,9 @@ const LiveCameraPage = lazy(() =>
 const MaskGalleryPage = lazy(() =>
   import('@/pages/MaskGalleryPage').then((m) => ({ default: m.MaskGalleryPage }))
 );
+const IrisStudioPage = lazy(() =>
+  import('@/pages/IrisStudioPage').then((m) => ({ default: m.IrisStudioPage }))
+);
 const BackgroundStudioPage = lazy(() =>
   import('@/pages/BackgroundStudioPage').then((m) => ({ default: m.BackgroundStudioPage }))
 );
@@ -49,6 +52,7 @@ const ActiveWorkspace: React.FC = () => {
         <Suspense fallback={<PageLoader />}>
           {nav === 'home' && <HomeDashboard />}
           {nav === 'masks' && <MaskGalleryPage />}
+          {nav === 'iris' && <IrisStudioPage />}
           {nav === 'backgrounds' && <BackgroundStudioPage />}
           {nav === 'mic' && <MicrophoneStudioPage />}
           {nav === 'editor' && <VideoEditorPage />}
