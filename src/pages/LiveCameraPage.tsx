@@ -665,7 +665,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 const f0 = performance.now();
                 const rawFaces = faceLandmarkerService.detectVideoFrame(stabilizedVideo, now, {
                   mouthThreshold: curProj.maskCustomization.mouthThreshold,
-                  maxSide: profile.faceMaxSide,
+                  maxSide: needEyeContact ? Math.max(profile.faceMaxSide, 640) : profile.faceMaxSide,
                 });
                 const fEnd = performance.now();
                 lastFaceCostMs = fEnd - f0;
@@ -765,7 +765,8 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   w,
                   h,
                   isMirrored,
-                  curZoom
+                  curZoom,
+                  now
                 );
                 if (curEyeContact.irisDebugOverlay && !isRecording) {
                   const idbg = eyeContactEngineRef.current.getLastDebugInfo();
@@ -827,6 +828,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                         eyeInfo.destCenter[1]
                       );
                     }
+                    // Stability Debug HUD (confidence, displacement, latency, OneEuro params)
+                    ctx.fillStyle = 'rgba(10, 15, 28, 0.84)';
+                    ctx.fillRect(12, h - 42, 460, 28);
+                    ctx.fillStyle = '#67e8f9';
+                    ctx.font = '600 11px ui-monospace, monospace';
+                    ctx.fillText(
+                      `Conf:${Math.round(idbg.confidence * 100)}% | RawΔ:${idbg.left.rawDeltaPx.toFixed(2)}px | FiltΔ:${idbg.left.filteredDeltaPx.toFixed(2)}px | dt:${idbg.latencyMs.toFixed(1)}ms | 1€(${idbg.minCutoff}/${idbg.beta})`,
+                      20,
+                      h - 24
+                    );
                     ctx.restore();
                   }
                 }

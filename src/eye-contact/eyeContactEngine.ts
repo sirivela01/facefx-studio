@@ -1,4 +1,5 @@
 import { SmoothedExpressionState } from '@/animations/expressionSmoother';
+import { OneEuroFilter } from '@/animations/oneEuroFilter';
 import { EyeContactConfig, EyeContactPreset, IrisStyleId } from '@/types/studio';
 
 export interface IrisStyleSpec {
@@ -161,12 +162,73 @@ function toScreen(
 }
 
 interface SmoothEyeTrack {
+  irisXFilter: OneEuroFilter;
+  irisYFilter: OneEuroFilter;
+  dxFilter: OneEuroFilter;
+  dyFilter: OneEuroFilter;
+  rxFilter: OneEuroFilter;
+  ryFilter: OneEuroFilter;
+  rollFilter: OneEuroFilter;
+  contourXFilters: OneEuroFilter[];
+  contourYFilters: OneEuroFilter[];
   irisX: number;
   irisY: number;
   dx: number;
   dy: number;
-  irisR: number;
+  irisRx: number;
+  irisRy: number;
+  rollRad: number;
+  lastRawX: number;
+  lastRawY: number;
+  rawDeltaPx: number;
+  filteredDeltaPx: number;
+  lastReliableMs: number;
   initialized: boolean;
+}
+
+function createSmoothEyeTrack(): SmoothEyeTrack {
+  return {
+    irisXFilter: new OneEuroFilter(1.15, 0.22, 1.0),
+    irisYFilter: new OneEuroFilter(1.15, 0.22, 1.0),
+    dxFilter: new OneEuroFilter(1.0, 0.14, 1.0),
+    dyFilter: new OneEuroFilter(1.0, 0.14, 1.0),
+    rxFilter: new OneEuroFilter(0.55, 0.04, 1.0),
+    ryFilter: new OneEuroFilter(0.55, 0.04, 1.0),
+    rollFilter: new OneEuroFilter(0.8, 0.06, 1.0),
+    contourXFilters: Array.from({ length: 16 }, () => new OneEuroFilter(1.5, 0.16, 1.0)),
+    contourYFilters: Array.from({ length: 16 }, () => new OneEuroFilter(1.5, 0.16, 1.0)),
+    irisX: 0,
+    irisY: 0,
+    dx: 0,
+    dy: 0,
+    irisRx: 8,
+    irisRy: 8,
+    rollRad: 0,
+    lastRawX: 0,
+    lastRawY: 0,
+    rawDeltaPx: 0,
+    filteredDeltaPx: 0,
+    lastReliableMs: 0,
+    initialized: false,
+  };
+}
+
+function resetSmoothEyeTrack(t: SmoothEyeTrack) {
+  t.irisXFilter.reset();
+  t.irisYFilter.reset();
+  t.dxFilter.reset();
+  t.dyFilter.reset();
+  t.rxFilter.reset();
+  t.ryFilter.reset();
+  t.rollFilter.reset();
+  for (let i = 0; i < t.contourXFilters.length; i++) {
+    t.contourXFilters[i].reset();
+    t.contourYFilters[i].reset();
+  }
+  t.rawDeltaPx = 0;
+  t.filteredDeltaPx = 0;
+  t.lastReliableMs = 0;
+  t.initialized = false;
 }
 
 export interface EyeContactTelemetry {
@@ -186,11 +248,17 @@ export interface IrisDebugEyeInfo {
   destRy: number;
   rollRad: number;
   openFactor: number;
+  rawDeltaPx: number;
+  filteredDeltaPx: number;
 }
 
 export interface IrisDebugOverlayInfo {
   left: IrisDebugEyeInfo;
   right: IrisDebugEyeInfo;
+  confidence: number;
+  latencyMs: number;
+  minCutoff: number;
+  beta: number;
 }
 
 interface EyeSampleGeometry {
@@ -217,8 +285,8 @@ export class EyeContactEngine {
   private irisStyleCache = new Map<IrisStyleId, HTMLCanvasElement>();
   private irisImageCache = new Map<IrisStyleId, HTMLImageElement>();
   private smoothEyes: [SmoothEyeTrack, SmoothEyeTrack] = [
-    { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
-    { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
+    createSmoothEyeTrack(),
+    createSmoothEyeTrack(),
   ];
   private telemetry: EyeContactTelemetry = {
     active: false,
@@ -227,6 +295,7 @@ export class EyeContactEngine {
     blinkGated: false,
   };
   private lastDebugInfo: IrisDebugOverlayInfo | null = null;
+  private lastFrameTimestampMs = 0;
 
   constructor() {
     this.irisPatchCanvas = document.createElement('canvas');
@@ -244,10 +313,11 @@ export class EyeContactEngine {
   }
 
   reset() {
-    this.smoothEyes[0].initialized = false;
-    this.smoothEyes[1].initialized = false;
+    resetSmoothEyeTrack(this.smoothEyes[0]);
+    resetSmoothEyeTrack(this.smoothEyes[1]);
     this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
     this.lastDebugInfo = null;
+    this.lastFrameTimestampMs = 0;
   }
 
   private getOrBuildIrisTexture(styleId: IrisStyleId): HTMLCanvasElement | HTMLImageElement | null {
@@ -490,7 +560,8 @@ export class EyeContactEngine {
     w: number,
     h: number,
     mirrored: boolean,
-    zoom: number
+    zoom: number,
+    timestampMs = performance.now()
   ) {
     const gazeStrength = config.enabled ? clamp(config.strength / 100, 0, 1) : 0;
     const hasIrisStyle = config.irisStyle !== 'original' && config.irisIntensity > 0;
@@ -533,6 +604,11 @@ export class EyeContactEngine {
     let totalShift = 0;
     let anyBlinkGated = false;
     const irisSizeScale = clamp(config.irisSizeScale ?? 1.0, 0.8, 1.3);
+    const frameLatencyMs =
+      this.lastFrameTimestampMs > 0 ? Math.max(0, timestampMs - this.lastFrameTimestampMs) : 16.7;
+    this.lastFrameTimestampMs = timestampMs;
+    const faceConf = face.confidence ?? 0.9;
+
     const debugPair: [IrisDebugEyeInfo, IrisDebugEyeInfo] = [
       {
         contour: leftEye.contour,
@@ -544,6 +620,8 @@ export class EyeContactEngine {
         destRy: leftEye.irisRy * irisSizeScale,
         rollRad: leftEye.eyeRollRad,
         openFactor: leftEye.openFactor,
+        rawDeltaPx: 0,
+        filteredDeltaPx: 0,
       },
       {
         contour: rightEye.contour,
@@ -555,6 +633,8 @@ export class EyeContactEngine {
         destRy: rightEye.irisRy * irisSizeScale,
         rollRad: rightEye.eyeRollRad,
         openFactor: rightEye.openFactor,
+        rawDeltaPx: 0,
+        filteredDeltaPx: 0,
       },
     ];
 
@@ -576,22 +656,65 @@ export class EyeContactEngine {
       const cohDx = rawDisps[idx].dx * 0.8 + avgDx * 0.2;
       const cohDy = rawDisps[idx].dy * 0.8 + avgDy * 0.2;
 
-      // Velocity-adaptive smoothing: locks tightly during fast eye saccades, smooths micro-jitter when still
+      // Temporal OneEuroFilter tracking with outlier & confidence recovery
+      const rawX = eye.irisCenter[0];
+      const rawY = eye.irisCenter[1];
+      const prevFiltX = tracker.irisX;
+      const prevFiltY = tracker.irisY;
+
       if (!tracker.initialized) {
-        tracker.irisX = eye.irisCenter[0];
-        tracker.irisY = eye.irisCenter[1];
-        tracker.dx = cohDx;
-        tracker.dy = cohDy;
-        tracker.irisR = eye.irisRadius;
+        tracker.irisX = tracker.irisXFilter.filter(rawX, timestampMs);
+        tracker.irisY = tracker.irisYFilter.filter(rawY, timestampMs);
+        tracker.dx = tracker.dxFilter.filter(cohDx, timestampMs);
+        tracker.dy = tracker.dyFilter.filter(cohDy, timestampMs);
+        tracker.irisRx = tracker.rxFilter.filter(eye.irisRx, timestampMs);
+        tracker.irisRy = tracker.ryFilter.filter(eye.irisRy, timestampMs);
+        tracker.rollRad = tracker.rollFilter.filter(eye.eyeRollRad, timestampMs);
+        for (let c = 0; c < eye.contour.length && c < 16; c++) {
+          eye.contour[c] = [
+            tracker.contourXFilters[c].filter(eye.contour[c][0], timestampMs),
+            tracker.contourYFilters[c].filter(eye.contour[c][1], timestampMs),
+          ];
+        }
+        tracker.lastRawX = rawX;
+        tracker.lastRawY = rawY;
+        tracker.rawDeltaPx = 0;
+        tracker.filteredDeltaPx = 0;
+        tracker.lastReliableMs = timestampMs;
         tracker.initialized = true;
       } else {
-        const movePx = Math.hypot(eye.irisCenter[0] - tracker.irisX, eye.irisCenter[1] - tracker.irisY);
-        const alpha = movePx > 1.8 ? 0.86 : 0.58;
-        tracker.irisX += (eye.irisCenter[0] - tracker.irisX) * alpha;
-        tracker.irisY += (eye.irisCenter[1] - tracker.irisY) * alpha;
-        tracker.dx += (cohDx - tracker.dx) * 0.55;
-        tracker.dy += (cohDy - tracker.dy) * 0.55;
-        tracker.irisR += (eye.irisRadius - tracker.irisR) * 0.45;
+        const rawStep = Math.hypot(rawX - tracker.lastRawX, rawY - tracker.lastRawY);
+        tracker.lastRawX = rawX;
+        tracker.lastRawY = rawY;
+        tracker.rawDeltaPx = tracker.rawDeltaPx * 0.7 + rawStep * 0.3;
+
+        // If confidence temporarily drops or a huge single-frame outlier occurs, hold briefly (<220ms)
+        const isOutlier =
+          faceConf < 0.42 ||
+          (rawStep > eye.eyeWidth * 0.45 && timestampMs - tracker.lastReliableMs < 220);
+
+        if (!isOutlier) {
+          tracker.irisX = tracker.irisXFilter.filter(rawX, timestampMs);
+          tracker.irisY = tracker.irisYFilter.filter(rawY, timestampMs);
+          tracker.dx = tracker.dxFilter.filter(cohDx, timestampMs);
+          tracker.dy = tracker.dyFilter.filter(cohDy, timestampMs);
+          // Guard radius against sudden spikes
+          const clampedRx = clamp(eye.irisRx, tracker.irisRx * 0.82, tracker.irisRx * 1.18);
+          const clampedRy = clamp(eye.irisRy, tracker.irisRy * 0.82, tracker.irisRy * 1.18);
+          tracker.irisRx = tracker.rxFilter.filter(clampedRx, timestampMs);
+          tracker.irisRy = tracker.ryFilter.filter(clampedRy, timestampMs);
+          tracker.rollRad = tracker.rollFilter.filter(eye.eyeRollRad, timestampMs);
+          for (let c = 0; c < eye.contour.length && c < 16; c++) {
+            eye.contour[c] = [
+              tracker.contourXFilters[c].filter(eye.contour[c][0], timestampMs),
+              tracker.contourYFilters[c].filter(eye.contour[c][1], timestampMs),
+            ];
+          }
+          tracker.lastReliableMs = timestampMs;
+        }
+
+        const filtStep = Math.hypot(tracker.irisX - prevFiltX, tracker.irisY - prevFiltY);
+        tracker.filteredDeltaPx = tracker.filteredDeltaPx * 0.7 + filtStep * 0.3;
       }
 
       const effStrength = gazeStrength * blinkGate;
@@ -600,13 +723,17 @@ export class EyeContactEngine {
       const shiftDist = Math.hypot(shiftX, shiftY);
       const destX = tracker.irisX + shiftX;
       const destY = tracker.irisY + shiftY;
-      const r = tracker.irisR;
-      const rx = eye.irisRx * irisSizeScale;
-      const ry = eye.irisRy * irisSizeScale;
+      const r = (tracker.irisRx + tracker.irisRy) * 0.5;
+      const rx = tracker.irisRx * irisSizeScale;
+      const ry = tracker.irisRy * irisSizeScale;
 
+      debugPair[idx].contour = eye.contour;
       debugPair[idx].destCenter = [destX, destY];
       debugPair[idx].destRx = rx;
       debugPair[idx].destRy = ry;
+      debugPair[idx].rollRad = tracker.rollRad;
+      debugPair[idx].rawDeltaPx = tracker.rawDeltaPx;
+      debugPair[idx].filteredDeltaPx = tracker.filteredDeltaPx;
 
       // 1. Capture user's real iris + pupil patch BEFORE painting sclera
       const patchCtx = this.irisPatchCtx;
@@ -761,7 +888,14 @@ export class EyeContactEngine {
       totalShift += shiftDist;
     }
 
-    this.lastDebugInfo = { left: debugPair[0], right: debugPair[1] };
+    this.lastDebugInfo = {
+      left: debugPair[0],
+      right: debugPair[1],
+      confidence: faceConf,
+      latencyMs: frameLatencyMs,
+      minCutoff: 1.15,
+      beta: 0.22,
+    };
     this.telemetry = {
       active: true,
       correctedEyes: correctedCount,
