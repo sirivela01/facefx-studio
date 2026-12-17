@@ -1,0 +1,644 @@
+import { SmoothedExpressionState } from '@/animations/expressionSmoother';
+import { EyeContactConfig, EyeContactPreset, IrisStyleId } from '@/types/studio';
+
+export interface IrisStyleSpec {
+  id: IrisStyleId;
+  label: string;
+  outerColor: string;
+  midColor: string;
+  innerColor: string;
+  limbalColor: string;
+  fiberColor: string;
+  swatchGradient: string;
+}
+
+export const EYE_CONTACT_PRESET_STRENGTH: Record<Exclude<EyeContactPreset, 'custom'>, number> = {
+  off: 0,
+  low: 38,
+  medium: 72,
+  high: 95,
+};
+
+export const IRIS_STYLE_CATALOG: IrisStyleSpec[] = [
+  {
+    id: 'original',
+    label: 'Original Eyes',
+    outerColor: '#4b5563',
+    midColor: '#6b7280',
+    innerColor: '#9ca3af',
+    limbalColor: '#1f2937',
+    fiberColor: 'rgba(255,255,255,0.2)',
+    swatchGradient: 'radial-gradient(circle, #111827 24%, #6b7280 55%, #1f2937 95%)',
+  },
+  {
+    id: 'natural-blue',
+    label: 'Natural Blue',
+    outerColor: '#1d4ed8',
+    midColor: '#3b82f6',
+    innerColor: '#93c5fd',
+    limbalColor: '#0f172a',
+    fiberColor: 'rgba(219, 234, 254, 0.42)',
+    swatchGradient: 'radial-gradient(circle, #0b0f19 23%, #93c5fd 36%, #2563eb 68%, #0f172a 96%)',
+  },
+  {
+    id: 'emerald-green',
+    label: 'Emerald Green',
+    outerColor: '#047857',
+    midColor: '#10b981',
+    innerColor: '#a7f3d0',
+    limbalColor: '#064e3b',
+    fiberColor: 'rgba(236, 253, 245, 0.38)',
+    swatchGradient: 'radial-gradient(circle, #06130e 23%, #a7f3d0 35%, #059669 68%, #022c22 96%)',
+  },
+  {
+    id: 'warm-brown',
+    label: 'Warm Brown',
+    outerColor: '#5c2d16',
+    midColor: '#854d0e',
+    innerColor: '#d97706',
+    limbalColor: '#29150a',
+    fiberColor: 'rgba(254, 243, 199, 0.3)',
+    swatchGradient: 'radial-gradient(circle, #0c0704 23%, #d97706 36%, #78350f 70%, #29150a 96%)',
+  },
+  {
+    id: 'royal-purple',
+    label: 'Violet Purple',
+    outerColor: '#6d28d9',
+    midColor: '#8b5cf6',
+    innerColor: '#ddd6fe',
+    limbalColor: '#2e1065',
+    fiberColor: 'rgba(245, 243, 255, 0.38)',
+    swatchGradient: 'radial-gradient(circle, #0f071c 23%, #ddd6fe 35%, #7c3aed 68%, #2e1065 96%)',
+  },
+  {
+    id: 'light-grey',
+    label: 'Light Grey',
+    outerColor: '#64748b',
+    midColor: '#94a3b8',
+    innerColor: '#e2e8f0',
+    limbalColor: '#334155',
+    fiberColor: 'rgba(248, 250, 252, 0.45)',
+    swatchGradient: 'radial-gradient(circle, #0f172a 23%, #e2e8f0 36%, #94a3b8 68%, #334155 96%)',
+  },
+  {
+    id: 'golden-amber',
+    label: 'Golden Amber',
+    outerColor: '#b45309',
+    midColor: '#f59e0b',
+    innerColor: '#fde68a',
+    limbalColor: '#451a03',
+    fiberColor: 'rgba(254, 249, 195, 0.45)',
+    swatchGradient: 'radial-gradient(circle, #140b02 23%, #fde68a 36%, #d97706 68%, #451a03 96%)',
+  },
+  {
+    id: 'forest-hazel',
+    label: 'Forest Hazel',
+    outerColor: '#3f6212',
+    midColor: '#84cc16',
+    innerColor: '#ca8a04',
+    limbalColor: '#1a2e05',
+    fiberColor: 'rgba(254, 240, 138, 0.34)',
+    swatchGradient: 'radial-gradient(circle, #0c1204 23%, #ca8a04 38%, #4d7c0f 70%, #1a2e05 96%)',
+  },
+  {
+    id: 'ocean-cyan',
+    label: 'Ocean Cyan',
+    outerColor: '#0e7490',
+    midColor: '#06b6d4',
+    innerColor: '#a5f3fc',
+    limbalColor: '#083344',
+    fiberColor: 'rgba(207, 250, 254, 0.44)',
+    swatchGradient: 'radial-gradient(circle, #04151c 23%, #a5f3fc 36%, #0891b2 68%, #083344 96%)',
+  },
+  {
+    id: 'deep-sapphire',
+    label: 'Deep Sapphire',
+    outerColor: '#1e3a8a',
+    midColor: '#2563eb',
+    innerColor: '#60a5fa',
+    limbalColor: '#09112b',
+    fiberColor: 'rgba(191, 219, 254, 0.38)',
+    swatchGradient: 'radial-gradient(circle, #050a1a 23%, #60a5fa 35%, #1d4ed8 68%, #09112b 96%)',
+  },
+];
+
+// MediaPipe FaceLandmarker 16-point eyelid contours
+const LEFT_EYE_CONTOUR = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
+const RIGHT_EYE_CONTOUR = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398];
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function toScreen(
+  nx: number,
+  ny: number,
+  w: number,
+  h: number,
+  mirrored: boolean,
+  zoom: number
+): [number, number] {
+  const zx = 0.5 + (nx - 0.5) * zoom;
+  const zy = 0.5 + (ny - 0.5) * zoom;
+  return [(mirrored ? 1 - zx : zx) * w, zy * h];
+}
+
+interface SmoothEyeTrack {
+  irisX: number;
+  irisY: number;
+  dx: number;
+  dy: number;
+  irisR: number;
+  initialized: boolean;
+}
+
+export interface EyeContactTelemetry {
+  active: boolean;
+  correctedEyes: number;
+  gazeShiftPx: number;
+  blinkGated: boolean;
+}
+
+interface EyeSampleGeometry {
+  contour: Array<[number, number]>;
+  outerPt: [number, number];
+  innerPt: [number, number];
+  topPt: [number, number];
+  bottomPt: [number, number];
+  irisCenter: [number, number];
+  irisRadius: number;
+  eyeWidth: number;
+  eyeHeight: number;
+  socketCenter: [number, number];
+  targetCenter: [number, number];
+  openFactor: number;
+}
+
+export class EyeContactEngine {
+  private irisPatchCanvas: HTMLCanvasElement;
+  private irisPatchCtx: CanvasRenderingContext2D | null;
+  private irisStyleCache = new Map<IrisStyleId, HTMLCanvasElement>();
+  private smoothEyes: [SmoothEyeTrack, SmoothEyeTrack] = [
+    { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
+    { irisX: 0, irisY: 0, dx: 0, dy: 0, irisR: 8, initialized: false },
+  ];
+  private telemetry: EyeContactTelemetry = {
+    active: false,
+    correctedEyes: 0,
+    gazeShiftPx: 0,
+    blinkGated: false,
+  };
+
+  constructor() {
+    this.irisPatchCanvas = document.createElement('canvas');
+    this.irisPatchCanvas.width = 96;
+    this.irisPatchCanvas.height = 96;
+    this.irisPatchCtx = this.irisPatchCanvas.getContext('2d');
+  }
+
+  getLastTelemetry(): EyeContactTelemetry {
+    return this.telemetry;
+  }
+
+  reset() {
+    this.smoothEyes[0].initialized = false;
+    this.smoothEyes[1].initialized = false;
+    this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+  }
+
+  private getOrBuildIrisTexture(styleId: IrisStyleId): HTMLCanvasElement | null {
+    if (styleId === 'original') return null;
+    const cached = this.irisStyleCache.get(styleId);
+    if (cached) return cached;
+
+    const spec = IRIS_STYLE_CATALOG.find((s) => s.id === styleId);
+    if (!spec) return null;
+
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    if (!g) return null;
+
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = size * 0.46;
+
+    // 1. Base radial iris gradient
+    const baseGrad = g.createRadialGradient(cx, cy, r * 0.24, cx, cy, r);
+    baseGrad.addColorStop(0, '#090b10');
+    baseGrad.addColorStop(0.28, '#090b10');
+    baseGrad.addColorStop(0.32, spec.innerColor);
+    baseGrad.addColorStop(0.62, spec.midColor);
+    baseGrad.addColorStop(0.88, spec.outerColor);
+    baseGrad.addColorStop(1, spec.limbalColor);
+
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.fillStyle = baseGrad;
+    g.fill();
+
+    // 2. Radial stromal iris fibers for natural organic depth
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, r * 0.94, 0, Math.PI * 2);
+    g.clip();
+    g.strokeStyle = spec.fiberColor;
+    const rayCount = 72;
+    for (let i = 0; i < rayCount; i++) {
+      const angle = (i / rayCount) * Math.PI * 2 + Math.sin(i * 1.7) * 0.03;
+      const r0 = r * (0.31 + (i % 3) * 0.03);
+      const r1 = r * (0.86 + (i % 4) * 0.025);
+      g.lineWidth = i % 2 === 0 ? 1.15 : 0.7;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
+      g.lineTo(cx + Math.cos(angle + 0.03) * r1, cy + Math.sin(angle + 0.03) * r1);
+      g.stroke();
+    }
+
+    // 3. Collarette ring around pupil
+    g.strokeStyle = spec.innerColor;
+    g.globalAlpha = 0.45;
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+
+    // 4. Crisp pupil core
+    g.beginPath();
+    g.arc(cx, cy, r * 0.3, 0, Math.PI * 2);
+    g.fillStyle = '#07090d';
+    g.fill();
+
+    // 5. Soft outer limbal feather
+    g.globalCompositeOperation = 'destination-in';
+    const maskGrad = g.createRadialGradient(cx, cy, r * 0.78, cx, cy, r);
+    maskGrad.addColorStop(0, 'rgba(0,0,0,1)');
+    maskGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = maskGrad;
+    g.fillRect(0, 0, size, size);
+
+    this.irisStyleCache.set(styleId, c);
+    return c;
+  }
+
+  private extractEyeGeometry(
+    face: SmoothedExpressionState,
+    isLeft: boolean,
+    w: number,
+    h: number,
+    mirrored: boolean,
+    zoom: number
+  ): EyeSampleGeometry | null {
+    const lm = face.landmarks;
+    if (!lm || lm.length < 478) return null;
+
+    const contourIdx = isLeft ? LEFT_EYE_CONTOUR : RIGHT_EYE_CONTOUR;
+    const contour: Array<[number, number]> = [];
+    for (let i = 0; i < contourIdx.length; i++) {
+      const p = lm[contourIdx[i]];
+      contour.push(toScreen(p.x, p.y, w, h, mirrored, zoom));
+    }
+
+    const outerPt = toScreen(lm[isLeft ? 33 : 263].x, lm[isLeft ? 33 : 263].y, w, h, mirrored, zoom);
+    const innerPt = toScreen(lm[isLeft ? 133 : 362].x, lm[isLeft ? 133 : 362].y, w, h, mirrored, zoom);
+    const topPt = toScreen(lm[isLeft ? 159 : 386].x, lm[isLeft ? 159 : 386].y, w, h, mirrored, zoom);
+    const bottomPt = toScreen(lm[isLeft ? 145 : 374].x, lm[isLeft ? 145 : 374].y, w, h, mirrored, zoom);
+
+    const irisIdx = isLeft ? 468 : 473;
+    const irisCenter = toScreen(lm[irisIdx].x, lm[irisIdx].y, w, h, mirrored, zoom);
+
+    // Measure actual iris radius from the 4 cardinal iris landmarks (469..472 / 474..477)
+    let rSum = 0;
+    for (let k = 1; k <= 4; k++) {
+      const rim = toScreen(lm[irisIdx + k].x, lm[irisIdx + k].y, w, h, mirrored, zoom);
+      rSum += Math.hypot(rim[0] - irisCenter[0], rim[1] - irisCenter[1]);
+    }
+    const eyeWidth = Math.max(8, Math.hypot(innerPt[0] - outerPt[0], innerPt[1] - outerPt[1]));
+    const eyeHeight = Math.max(2, Math.hypot(bottomPt[0] - topPt[0], bottomPt[1] - topPt[1]));
+    const irisRadius = clamp(rSum * 0.25, eyeWidth * 0.16, eyeWidth * 0.27);
+
+    // Anatomical camera-facing socket center, subtly compensated for head yaw & pitch
+    const yawSign = mirrored ? -1 : 1;
+    const socketCx = (outerPt[0] + innerPt[0]) * 0.5;
+    const socketCy = topPt[1] * 0.48 + bottomPt[1] * 0.52;
+    const targetX = socketCx + clamp(face.yaw * yawSign * 0.13, -0.09, 0.09) * eyeWidth;
+    const targetY = socketCy + clamp(face.pitch * 0.11, -0.08, 0.08) * eyeHeight;
+
+    const rawOpen = isLeft ? face.leftEyeOpen : face.rightEyeOpen;
+    const earGate = smoothstep(0.16, 0.34, eyeHeight / eyeWidth);
+    const openFactor = clamp(rawOpen, 0, 1) * earGate;
+
+    return {
+      contour,
+      outerPt,
+      innerPt,
+      topPt,
+      bottomPt,
+      irisCenter,
+      irisRadius,
+      eyeWidth,
+      eyeHeight,
+      socketCenter: [socketCx, socketCy],
+      targetCenter: [targetX, targetY],
+      openFactor,
+    };
+  }
+
+  private traceSmoothEyePath(ctx: CanvasRenderingContext2D, pts: Array<[number, number]>) {
+    if (pts.length < 3) return;
+    ctx.beginPath();
+    const last = pts[pts.length - 1];
+    const first = pts[0];
+    ctx.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i];
+      const next = pts[(i + 1) % pts.length];
+      ctx.quadraticCurveTo(curr[0], curr[1], (curr[0] + next[0]) * 0.5, (curr[1] + next[1]) * 0.5);
+    }
+    ctx.closePath();
+  }
+
+  private sampleScleraColor(
+    ctx: CanvasRenderingContext2D,
+    eye: EyeSampleGeometry,
+    w: number,
+    h: number
+  ): string {
+    // Sample clean sclera pixels near inner & outer eye corners (away from iris)
+    const samplePts: Array<[number, number]> = [
+      [
+        eye.outerPt[0] * 0.68 + eye.socketCenter[0] * 0.32,
+        eye.outerPt[1] * 0.55 + eye.socketCenter[1] * 0.45,
+      ],
+      [
+        eye.innerPt[0] * 0.68 + eye.socketCenter[0] * 0.32,
+        eye.innerPt[1] * 0.55 + eye.socketCenter[1] * 0.45,
+      ],
+    ];
+    let rAcc = 0;
+    let gAcc = 0;
+    let bAcc = 0;
+    let count = 0;
+
+    for (const [sx, sy] of samplePts) {
+      const px = clamp(Math.round(sx), 1, w - 2);
+      const py = clamp(Math.round(sy), 1, h - 2);
+      try {
+        const data = ctx.getImageData(px - 1, py - 1, 3, 3).data;
+        for (let i = 0; i < data.length; i += 4) {
+          rAcc += data[i];
+          gAcc += data[i + 1];
+          bAcc += data[i + 2];
+          count += 1;
+        }
+      } catch {
+        // Ignore security/readback failures
+      }
+    }
+
+    if (count === 0) return 'rgb(218, 214, 212)';
+    const r = Math.round(rAcc / count);
+    const g = Math.round(gAcc / count);
+    const b = Math.round(bAcc / count);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+
+  apply(
+    ctx: CanvasRenderingContext2D,
+    faces: SmoothedExpressionState[],
+    config: EyeContactConfig,
+    w: number,
+    h: number,
+    mirrored: boolean,
+    zoom: number
+  ) {
+    const gazeStrength = config.enabled ? clamp(config.strength / 100, 0, 1) : 0;
+    const hasIrisStyle = config.irisStyle !== 'original' && config.irisIntensity > 0;
+
+    if (gazeStrength <= 0.01 && !hasIrisStyle) {
+      this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      return;
+    }
+    if (faces.length === 0 || w < 16 || h < 16) {
+      this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      return;
+    }
+
+    const face = faces[0];
+    const leftEye = this.extractEyeGeometry(face, true, w, h, mirrored, zoom);
+    const rightEye = this.extractEyeGeometry(face, false, w, h, mirrored, zoom);
+    if (!leftEye || !rightEye) {
+      this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      return;
+    }
+
+    // Compute binocular-coherent raw displacement vectors (prevents cross-eyed drift)
+    const eyes = [leftEye, rightEye];
+    const rawDisps = eyes.map((e) => {
+      const maxDx = e.eyeWidth * 0.25;
+      const maxDy = e.eyeHeight * 0.24;
+      return {
+        dx: clamp(e.targetCenter[0] - e.irisCenter[0], -maxDx, maxDx),
+        dy: clamp(e.targetCenter[1] - e.irisCenter[1], -maxDy, maxDy),
+      };
+    });
+
+    const avgDx = (rawDisps[0].dx + rawDisps[1].dx) * 0.5;
+    const avgDy = (rawDisps[0].dy + rawDisps[1].dy) * 0.5;
+
+    let correctedCount = 0;
+    let totalShift = 0;
+    let anyBlinkGated = false;
+
+    for (let idx = 0; idx < 2; idx++) {
+      const eye = eyes[idx];
+      const tracker = this.smoothEyes[idx];
+
+      // Preserve natural blinking
+      const blinkGate = config.preserveBlinking
+        ? smoothstep(0.18, 0.48, eye.openFactor)
+        : smoothstep(0.08, 0.22, eye.openFactor);
+
+      if (blinkGate < 0.08) {
+        anyBlinkGated = true;
+        continue;
+      }
+
+      // Blend individual + binocular average for synchronized left/right gaze
+      const cohDx = rawDisps[idx].dx * 0.8 + avgDx * 0.2;
+      const cohDy = rawDisps[idx].dy * 0.8 + avgDy * 0.2;
+
+      // Temporal smoothing (eliminates jitter & sudden pupil jumps)
+      if (!tracker.initialized) {
+        tracker.irisX = eye.irisCenter[0];
+        tracker.irisY = eye.irisCenter[1];
+        tracker.dx = cohDx;
+        tracker.dy = cohDy;
+        tracker.irisR = eye.irisRadius;
+        tracker.initialized = true;
+      } else {
+        const alpha = 0.42;
+        tracker.irisX += (eye.irisCenter[0] - tracker.irisX) * alpha;
+        tracker.irisY += (eye.irisCenter[1] - tracker.irisY) * alpha;
+        tracker.dx += (cohDx - tracker.dx) * alpha;
+        tracker.dy += (cohDy - tracker.dy) * alpha;
+        tracker.irisR += (eye.irisRadius - tracker.irisR) * 0.35;
+      }
+
+      const effStrength = gazeStrength * blinkGate;
+      const shiftX = tracker.dx * effStrength;
+      const shiftY = tracker.dy * effStrength;
+      const shiftDist = Math.hypot(shiftX, shiftY);
+      const destX = tracker.irisX + shiftX;
+      const destY = tracker.irisY + shiftY;
+      const r = tracker.irisR;
+
+      // 1. Capture user's real iris + pupil patch BEFORE painting sclera
+      const patchCtx = this.irisPatchCtx;
+      const patchSize = Math.max(24, Math.round(r * 2.4));
+      if (patchCtx && shiftDist > 0.35) {
+        if (this.irisPatchCanvas.width !== patchSize) {
+          this.irisPatchCanvas.width = patchSize;
+          this.irisPatchCanvas.height = patchSize;
+        }
+        patchCtx.clearRect(0, 0, patchSize, patchSize);
+        patchCtx.save();
+        patchCtx.beginPath();
+        patchCtx.arc(patchSize / 2, patchSize / 2, patchSize * 0.46, 0, Math.PI * 2);
+        patchCtx.clip();
+        patchCtx.drawImage(
+          ctx.canvas,
+          tracker.irisX - patchSize / 2,
+          tracker.irisY - patchSize / 2,
+          patchSize,
+          patchSize,
+          0,
+          0,
+          patchSize,
+          patchSize
+        );
+        // Smooth radial alpha feather at limbus
+        patchCtx.globalCompositeOperation = 'destination-in';
+        const feather = patchCtx.createRadialGradient(
+          patchSize / 2,
+          patchSize / 2,
+          r * 0.72,
+          patchSize / 2,
+          patchSize / 2,
+          patchSize * 0.46
+        );
+        feather.addColorStop(0, 'rgba(0,0,0,1)');
+        feather.addColorStop(0.75, 'rgba(0,0,0,0.85)');
+        feather.addColorStop(1, 'rgba(0,0,0,0)');
+        patchCtx.fillStyle = feather;
+        patchCtx.fillRect(0, 0, patchSize, patchSize);
+        patchCtx.restore();
+      }
+
+      // 2. Clip strictly inside the 16-point eyelid contour so eyelids/lashes are untouched
+      ctx.save();
+      this.traceSmoothEyePath(ctx, eye.contour);
+      ctx.clip();
+
+      if (shiftDist > 0.35 && gazeStrength > 0.01) {
+        // 2a. Feathered sclera fill over the original iris spot
+        const scleraRgb = this.sampleScleraColor(ctx, eye, w, h);
+        const fillR = r * 1.18;
+        const scleraGrad = ctx.createRadialGradient(
+          tracker.irisX,
+          tracker.irisY,
+          r * 0.25,
+          tracker.irisX,
+          tracker.irisY,
+          fillR
+        );
+        const fillAlpha = clamp(0.65 + effStrength * 0.3, 0, 0.95);
+        scleraGrad.addColorStop(0, scleraRgb.replace('rgb(', 'rgba(').replace(')', `, ${fillAlpha})`));
+        scleraGrad.addColorStop(0.72, scleraRgb.replace('rgb(', 'rgba(').replace(')', `, ${fillAlpha * 0.8})`));
+        scleraGrad.addColorStop(1, scleraRgb.replace('rgb(', 'rgba(').replace(')', ', 0)'));
+        ctx.fillStyle = scleraGrad;
+        ctx.beginPath();
+        ctx.arc(tracker.irisX, tracker.irisY, fillR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2b. Draw user's real iris at the camera-facing target position
+        if (patchCtx) {
+          ctx.drawImage(
+            this.irisPatchCanvas,
+            0,
+            0,
+            patchSize,
+            patchSize,
+            destX - patchSize / 2,
+            destY - patchSize / 2,
+            patchSize,
+            patchSize
+          );
+        }
+      }
+
+      // 3. Optional Iris Appearance Style (blended naturally inside limbus)
+      if (hasIrisStyle) {
+        const irisTex = this.getOrBuildIrisTexture(config.irisStyle);
+        if (irisTex) {
+          const irisAlpha = clamp(config.irisIntensity / 100, 0, 1) * blinkGate;
+          const drawD = r * 2.04;
+          ctx.save();
+          ctx.globalAlpha = irisAlpha * 0.72;
+          ctx.drawImage(irisTex, destX - drawD / 2, destY - drawD / 2, drawD, drawD);
+          ctx.globalCompositeOperation = 'soft-light';
+          ctx.globalAlpha = irisAlpha * 0.55;
+          ctx.drawImage(irisTex, destX - drawD / 2, destY - drawD / 2, drawD, drawD);
+          ctx.restore();
+        }
+      }
+
+      // 4. Natural upper-eyelid ambient shadow (so iris sits naturally under the upper lid)
+      const shadowGrad = ctx.createLinearGradient(
+        eye.topPt[0],
+        eye.topPt[1] - 1,
+        eye.bottomPt[0],
+        eye.topPt[1] + eye.eyeHeight * 0.45
+      );
+      shadowGrad.addColorStop(0, 'rgba(12, 10, 18, 0.34)');
+      shadowGrad.addColorStop(1, 'rgba(12, 10, 18, 0)');
+      ctx.fillStyle = shadowGrad;
+      ctx.fillRect(
+        eye.outerPt[0] - eye.eyeWidth * 0.4,
+        eye.topPt[1] - 4,
+        eye.eyeWidth * 1.8,
+        eye.eyeHeight * 0.55
+      );
+
+      // 5. Subtle corneal catchlight reflection
+      if (config.naturalCatchlight && (shiftDist > 0.35 || hasIrisStyle)) {
+        const glR = Math.max(1.2, r * 0.16);
+        const glX = destX - r * 0.28;
+        const glY = destY - r * 0.28;
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.52 * blinkGate).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(glX, glY, glR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+      correctedCount += 1;
+      totalShift += shiftDist;
+    }
+
+    this.telemetry = {
+      active: true,
+      correctedEyes: correctedCount,
+      gazeShiftPx: correctedCount > 0 ? totalShift / correctedCount : 0,
+      blinkGated: anyBlinkGated,
+    };
+  }
+}

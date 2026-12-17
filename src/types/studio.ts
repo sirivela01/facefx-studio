@@ -933,6 +933,40 @@ export const DEFAULT_AI_CUTOUT_CONFIG: AiCutoutConfig = {
   beforeAfterSplit: 0.5,
 };
 
+export type EyeContactPreset = 'off' | 'low' | 'medium' | 'high' | 'custom';
+
+export type IrisStyleId =
+  | 'original'
+  | 'natural-blue'
+  | 'emerald-green'
+  | 'warm-brown'
+  | 'royal-purple'
+  | 'light-grey'
+  | 'golden-amber'
+  | 'forest-hazel'
+  | 'ocean-cyan'
+  | 'deep-sapphire';
+
+export interface EyeContactConfig {
+  enabled: boolean;
+  preset: EyeContactPreset;
+  strength: number; // 0..100
+  preserveBlinking: boolean;
+  naturalCatchlight: boolean;
+  irisStyle: IrisStyleId;
+  irisIntensity: number; // 0..100
+}
+
+export const DEFAULT_EYE_CONTACT_CONFIG: EyeContactConfig = {
+  enabled: false,
+  preset: 'off',
+  strength: 0,
+  preserveBlinking: true,
+  naturalCatchlight: true,
+  irisStyle: 'original',
+  irisIntensity: 65,
+};
+
 export interface StudioProject {
   id: string;
   name: string;
@@ -949,6 +983,7 @@ export interface StudioProject {
   aiCutout?: AiCutoutConfig;
   microphoneConfig?: MicrophoneConfig;
   cameraEnhance?: CameraEnhanceConfig;
+  eyeContactConfig?: EyeContactConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;

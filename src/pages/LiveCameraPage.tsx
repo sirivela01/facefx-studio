@@ -47,6 +47,7 @@ import {
   DEFAULT_AI_CUTOUT_CONFIG,
   DEFAULT_CAMERA_ENHANCE_CONFIG,
   DEFAULT_COLOR_ADJUSTMENTS,
+  DEFAULT_EYE_CONTACT_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
   PerformanceMode,
@@ -55,6 +56,8 @@ import {
 import { MaskCustomizationPanel } from '@/components/MaskCustomizationPanel';
 import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
+import { EyeContactPanel } from '@/components/EyeContactPanel';
+import { EyeContactEngine } from '@/eye-contact/eyeContactEngine';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
 import {
   applyArticulatedMicDrag,
@@ -182,6 +185,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
   const segInitTriggeredRef = useRef(false);
   const smootherRef = useRef<ExpressionSmoother>(new ExpressionSmoother());
+  const eyeContactEngineRef = useRef<EyeContactEngine>(new EyeContactEngine());
   const recorderRef = useRef<CompositedVideoRecorder>(new CompositedVideoRecorder());
   const micAudioEngineRef = useRef<MicrophoneAudioEngine>(new MicrophoneAudioEngine());
   const micDragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
@@ -272,6 +276,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
     startOffsetY: number;
   } | null>(null);
   const [showMicStudio, setShowMicStudio] = useState(false);
+  const [showEyeContact, setShowEyeContact] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [showTrackingDebug, setShowTrackingDebug] = useState(false);
@@ -612,7 +617,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const profile = resolvePerformanceProfile(perfModeRef.current, rollingAiMs, isRecording);
               const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
               const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
-              const needFace = Boolean(curProj.activeMaskId) || needSeg;
+              const curEyeContact = curProj.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG;
+              const needEyeContact =
+                curEyeContact.enabled ||
+                (curEyeContact.irisStyle !== 'original' && curEyeContact.irisIntensity > 0);
+              const needFace = Boolean(curProj.activeMaskId) || needSeg || needEyeContact;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
               const rvfcActive = camFrameSeqRef.current > 0;
@@ -745,6 +754,19 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 ctx.scale(isMirrored ? -curZoom : curZoom, curZoom);
                 ctx.drawImage(stabilizedVideo, -w / 2, -h / 2, w, h);
                 ctx.restore();
+              }
+
+              // 2b. AI Eye Contact Correction & Optional Iris Appearance (composited into preview & recording)
+              if (needEyeContact && cachedFaces.length > 0) {
+                eyeContactEngineRef.current.apply(
+                  ctx,
+                  cachedFaces,
+                  curEyeContact,
+                  w,
+                  h,
+                  isMirrored,
+                  curZoom
+                );
               }
 
               // 3. Render 3D AI Face Mask with independent eye sync & customization
@@ -2112,6 +2134,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              data-testid="eye-contact-btn"
+              onClick={() => setShowEyeContact((v) => !v)}
+              title="AI Eye Contact Correction & Virtual Camera Gaze"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showEyeContact || (project.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG).enabled
+                  ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Eye className="w-4 h-4 text-cyan-300" />
+              <span className="hidden sm:inline">Eye Contact</span>
+            </button>
+
+            <button
               onClick={() => setShowMicStudio((m) => !m)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showMicStudio || activeMicConfig.enabled
@@ -3373,6 +3409,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           })}
         </div>
       </div>
+      )}
+
+      {/* Inline AI Eye Contact Correction Drawer */}
+      {isActiveView && showEyeContact && (
+        <EyeContactPanel
+          config={project.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG}
+          onChange={(next) => updateProject((p) => ({ ...p, eyeContactConfig: next }))}
+          onClose={() => setShowEyeContact(false)}
+        />
       )}
 
       {/* Inline AI Microphone Studio Drawer */}
