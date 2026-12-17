@@ -12,7 +12,6 @@ import {
   Film,
   FlipHorizontal2,
   Gauge,
-  Glasses,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -50,7 +49,6 @@ import {
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_EYE_CONTACT_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
-  DEFAULT_SPECTACLES_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
   PerformanceMode,
   VideoClip,
@@ -60,8 +58,6 @@ import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
 import { EyeContactPanel } from '@/components/EyeContactPanel';
 import { EyeContactEngine } from '@/eye-contact/eyeContactEngine';
-import { SpectaclesStudioPanel } from '@/components/SpectaclesStudioPanel';
-import { ThreeSpectaclesStage } from '@/spectacles/threeSpectaclesStage';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
 import {
   applyArticulatedMicDrag,
@@ -184,7 +180,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
-  const threeSpectaclesStageRef = useRef<ThreeSpectaclesStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
   const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
@@ -282,7 +277,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   } | null>(null);
   const [showMicStudio, setShowMicStudio] = useState(false);
   const [showEyeContact, setShowEyeContact] = useState(false);
-  const [showSpectacles, setShowSpectacles] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [showTrackingDebug, setShowTrackingDebug] = useState(false);
@@ -429,7 +423,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   useEffect(() => {
     threeStageRef.current = new ThreeMaskStage();
-    threeSpectaclesStageRef.current = new ThreeSpectaclesStage();
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
@@ -452,7 +445,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       frameStabilizerRef.current.reset();
       cameraEnhancerRef.current.dispose();
       threeStageRef.current?.dispose();
-      threeSpectaclesStageRef.current?.dispose();
       micAudioEngineRef.current.dispose();
     };
   }, []);
@@ -626,11 +618,10 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
               const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
               const curEyeContact = curProj.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG;
-              const curSpectacles = curProj.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG;
               const needEyeContact =
                 curEyeContact.enabled ||
                 (curEyeContact.irisStyle !== 'original' && curEyeContact.irisIntensity > 0);
-              const needFace = Boolean(curProj.activeMaskId) || needSeg || needEyeContact || curSpectacles.enabled;
+              const needFace = Boolean(curProj.activeMaskId) || needSeg || needEyeContact;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
               const rvfcActive = camFrameSeqRef.current > 0;
@@ -829,72 +820,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 );
                 if (maskCanvas) {
                   ctx.drawImage(maskCanvas, 0, 0, w, h);
-                }
-              }
-
-              // 3a. Render 3D Virtual Spectacles (compatible with Iris, Eye Contact & Masks)
-              if (curSpectacles.enabled && zoomedFaces.length > 0 && threeSpectaclesStageRef.current) {
-                const specCanvas = threeSpectaclesStageRef.current.renderSpectacles(
-                  curSpectacles,
-                  zoomedFaces,
-                  w,
-                  h,
-                  isMirrored,
-                  profile.maskMaxW
-                );
-                if (specCanvas) {
-                  ctx.drawImage(specCanvas, 0, 0, w, h);
-                }
-                if (curSpectacles.debugOverlay && !isRecording) {
-                  const dbg = threeSpectaclesStageRef.current.getLastDebugInfo();
-                  if (dbg) {
-                    ctx.save();
-                    const drawCross = (pt: [number, number], color: string, label: string) => {
-                      ctx.strokeStyle = color;
-                      ctx.fillStyle = color;
-                      ctx.lineWidth = 1.8;
-                      ctx.beginPath();
-                      ctx.arc(pt[0], pt[1], 5, 0, Math.PI * 2);
-                      ctx.stroke();
-                      ctx.beginPath();
-                      ctx.moveTo(pt[0] - 8, pt[1]);
-                      ctx.lineTo(pt[0] + 8, pt[1]);
-                      ctx.moveTo(pt[0], pt[1] - 8);
-                      ctx.lineTo(pt[0], pt[1] + 8);
-                      ctx.stroke();
-                      ctx.font = '600 10px ui-monospace, monospace';
-                      ctx.fillText(label, pt[0] + 8, pt[1] - 6);
-                    };
-                    drawCross(dbg.leftEyePx, '#22d3ee', 'L-Eye');
-                    drawCross(dbg.rightEyePx, '#22d3ee', 'R-Eye');
-                    drawCross(dbg.noseBridgePx, '#34d399', 'Bridge');
-                    drawCross(dbg.leftLensPx, '#fbbf24', 'L-Lens');
-                    drawCross(dbg.rightLensPx, '#fbbf24', 'R-Lens');
-                    drawCross(dbg.bridgePx, '#f59e0b', 'G-Bridge');
-                    const spanPx = Math.hypot(
-                      dbg.rightLensPx[0] - dbg.leftLensPx[0],
-                      dbg.rightLensPx[1] - dbg.leftLensPx[1]
-                    );
-                    ctx.strokeStyle = 'rgba(251,191,36,0.75)';
-                    ctx.setLineDash([4, 4]);
-                    ctx.strokeRect(
-                      Math.min(dbg.leftLensPx[0], dbg.rightLensPx[0]) - spanPx * 0.48,
-                      Math.min(dbg.leftLensPx[1], dbg.rightLensPx[1]) - spanPx * 0.36,
-                      spanPx * 1.96,
-                      spanPx * 0.72
-                    );
-                    ctx.setLineDash([]);
-                    ctx.fillStyle = 'rgba(15,23,42,0.82)';
-                    ctx.fillRect(12, h - 38, 360, 26);
-                    ctx.fillStyle = '#fde68a';
-                    ctx.font = '600 11px ui-monospace, monospace';
-                    ctx.fillText(
-                      `Scale ${dbg.scale.toFixed(2)} | P:${dbg.pitchDeg.toFixed(1)}° Y:${dbg.yawDeg.toFixed(1)}° R:${dbg.rollDeg.toFixed(1)}°`,
-                      20,
-                      h - 21
-                    );
-                    ctx.restore();
-                  }
                 }
               }
 
@@ -2242,29 +2167,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
-              data-testid="spectacles-btn"
-              onClick={() => {
-                const cur = project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG;
-                if (!showSpectacles && !cur.enabled) {
-                  updateProject((p) => ({
-                    ...p,
-                    spectaclesConfig: { ...(p.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG), enabled: true },
-                  }));
-                }
-                setShowSpectacles((v) => !v);
-              }}
-              title="3D Virtual Spectacles & Glasses Studio"
-              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
-                showSpectacles || (project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG).enabled
-                  ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
-                  : 'bg-white/5 border-white/10 text-zinc-300'
-              }`}
-            >
-              <Glasses className="w-4 h-4 text-amber-300" />
-              <span className="hidden sm:inline">Spectacles</span>
-            </button>
-
-            <button
               onClick={() => setShowMicStudio((m) => !m)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showMicStudio || activeMicConfig.enabled
@@ -3534,42 +3436,6 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           config={project.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG}
           onChange={(next) => updateProject((p) => ({ ...p, eyeContactConfig: next }))}
           onClose={() => setShowEyeContact(false)}
-        />
-      )}
-
-      {/* Inline 3D Virtual Spectacles Drawer */}
-      {isActiveView && showSpectacles && (
-        <SpectaclesStudioPanel
-          config={project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG}
-          onChange={(next) => updateProject((p) => ({ ...p, spectaclesConfig: next }))}
-          onAutoCalibrate={() => {
-            const faces = smootherRef.current.getAllWithOcclusionHold(performance.now());
-            if (faces.length === 0) {
-              showToast('Look directly at the camera to auto-calibrate spectacles.');
-              return;
-            }
-            const f = faces[0];
-            const bridgeDrop = f.noseBridge
-              ? Math.max(-0.08, Math.min(0.08, (f.noseBridge.y - f.eyeMidY) * 0.5))
-              : 0;
-            updateProject((p) => ({
-              ...p,
-              spectaclesConfig: {
-                ...(p.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG),
-                enabled: true,
-                sizeScale: 1.0,
-                widthScale: 1.0,
-                heightScale: 1.0,
-                offsetX: 0,
-                offsetY: 0,
-                bridgeOffsetY: bridgeDrop,
-                rotationOffsetDeg: 0,
-                calibrated: true,
-              },
-            }));
-            showToast('Spectacles auto-calibrated to your eyes and nose bridge!');
-          }}
-          onClose={() => setShowSpectacles(false)}
         />
       )}
 

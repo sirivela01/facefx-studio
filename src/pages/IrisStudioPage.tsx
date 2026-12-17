@@ -1,19 +1,15 @@
 import React from 'react';
-import { Camera, Check, Eye, Glasses, Sparkles } from 'lucide-react';
+import { Camera, Check, Eye, Sparkles } from 'lucide-react';
 import { useStudio } from '@/hooks/useStudioState';
-import { DEFAULT_EYE_CONTACT_CONFIG, DEFAULT_SPECTACLES_CONFIG } from '@/types/studio';
+import { DEFAULT_EYE_CONTACT_CONFIG } from '@/types/studio';
 import { EyeContactPanel } from '@/components/EyeContactPanel';
-import { SpectaclesStudioPanel } from '@/components/SpectaclesStudioPanel';
 import { IRIS_STYLE_CATALOG } from '@/eye-contact/eyeContactEngine';
-import { getSpectaclesById } from '@/spectacles/spectaclesCatalog';
 
 export const IrisStudioPage: React.FC = () => {
   const { project, updateProject, setNav, showToast } = useStudio();
   const eyeConfig = project.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG;
-  const spectaclesConfig = project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG;
   const activeIris =
     IRIS_STYLE_CATALOG.find((s) => s.id === eyeConfig.irisStyle) ?? IRIS_STYLE_CATALOG[0];
-  const activeSpectacles = getSpectaclesById(spectaclesConfig.styleId);
 
   const handleOpenCamera = () => {
     setNav('camera');
@@ -168,24 +164,12 @@ export const IrisStudioPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: AI Eye Contact & Virtual Spectacles Controls */}
-        <div className="lg:col-span-5 space-y-5">
+        {/* Right: AI Eye Contact & Iris Controls */}
+        <div className="lg:col-span-5">
           <EyeContactPanel
             config={eyeConfig}
             onChange={(next) => updateProject((p) => ({ ...p, eyeContactConfig: next }))}
           />
-          <SpectaclesStudioPanel
-            config={spectaclesConfig}
-            onChange={(next) => updateProject((p) => ({ ...p, spectaclesConfig: next }))}
-          />
-          {spectaclesConfig.enabled && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-xs text-amber-200 flex items-center gap-2">
-              <Glasses className="w-4 h-4 shrink-0" />
-              <span>
-                Active 3D Spectacles: <strong>{activeSpectacles.name}</strong> ({spectaclesConfig.lensTint})
-              </span>
-            </div>
-          )}
         </div>
       </div>
     </div>
