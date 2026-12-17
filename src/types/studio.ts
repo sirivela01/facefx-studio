@@ -993,10 +993,15 @@ export interface SpectaclesConfig {
   lensTransparency: number; // 30..100 (100 = crystal clear)
   sizeScale: number; // 0.75..1.35
   widthScale: number; // 0.80..1.25
+  heightScale: number; // 0.75..1.35
   thicknessScale: number; // 0.60..1.80
   offsetX: number; // -0.25..0.25
   offsetY: number; // -0.25..0.25
+  bridgeOffsetY: number; // -0.20..0.20
+  rotationOffsetDeg: number; // -15..15
   depthOffset: number; // -0.2..0.2
+  calibrated?: boolean;
+  debugOverlay?: boolean;
 }
 
 export const DEFAULT_SPECTACLES_CONFIG: SpectaclesConfig = {
@@ -1007,10 +1012,15 @@ export const DEFAULT_SPECTACLES_CONFIG: SpectaclesConfig = {
   lensTransparency: 90,
   sizeScale: 1.0,
   widthScale: 1.0,
+  heightScale: 1.0,
   thicknessScale: 1.0,
   offsetX: 0,
   offsetY: 0,
+  bridgeOffsetY: 0,
+  rotationOffsetDeg: 0,
   depthOffset: 0,
+  calibrated: false,
+  debugOverlay: false,
 };
 
 export interface StudioProject {

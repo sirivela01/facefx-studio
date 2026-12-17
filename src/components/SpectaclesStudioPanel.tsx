@@ -1,5 +1,5 @@
 import React from 'react';
-import { Glasses, RotateCcw, X } from 'lucide-react';
+import { Crosshair, Glasses, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   DEFAULT_SPECTACLES_CONFIG,
   SpectaclesConfig,
@@ -13,12 +13,14 @@ import {
 interface SpectaclesStudioPanelProps {
   config: SpectaclesConfig;
   onChange: (next: SpectaclesConfig) => void;
+  onAutoCalibrate?: () => void;
   onClose?: () => void;
 }
 
 export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
   config,
   onChange,
+  onAutoCalibrate,
   onClose,
 }) => {
   const selectStyle = (styleId: SpectaclesConfig['styleId']) => {
@@ -37,10 +39,14 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
       ...config,
       sizeScale: 1.0,
       widthScale: 1.0,
+      heightScale: 1.0,
       thicknessScale: 1.0,
       offsetX: 0,
       offsetY: 0,
+      bridgeOffsetY: 0,
+      rotationOffsetDeg: 0,
       depthOffset: 0,
+      calibrated: false,
     });
   };
 
@@ -254,17 +260,43 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
 
       {/* Size & Position Adjustments */}
       <div className="space-y-2 pt-1 border-t border-white/10">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider">
-            Fit &amp; Position
+            Calibration &amp; Fine-Tuning
           </span>
-          <button
-            type="button"
-            onClick={resetPosition}
-            className="text-[10px] text-cyan-300 hover:underline flex items-center gap-1"
-          >
-            <RotateCcw className="w-3 h-3" /> Reset Alignment
-          </button>
+          <div className="flex items-center gap-2">
+            {onAutoCalibrate && (
+              <button
+                type="button"
+                data-testid="spectacles-auto-calibrate-btn"
+                onClick={onAutoCalibrate}
+                className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-200 text-[10px] font-semibold flex items-center gap-1 transition"
+              >
+                <Sparkles className="w-3 h-3" />
+                {config.calibrated ? 'Re-Calibrate' : 'Auto Calibrate'}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="spectacles-debug-btn"
+              onClick={() => onChange({ ...config, debugOverlay: !config.debugOverlay })}
+              className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition ${
+                config.debugOverlay
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Crosshair className="w-3 h-3" /> Debug
+            </button>
+            <button
+              type="button"
+              data-testid="spectacles-reset-calib-btn"
+              onClick={resetPosition}
+              className="text-[10px] text-cyan-300 hover:underline flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" /> Reset Calibration
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 text-[11px]">
@@ -301,6 +333,60 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
                 onChange({ ...config, widthScale: Number(e.target.value) / 100 })
               }
               className="w-full accent-amber-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <div className="flex justify-between text-zinc-300">
+              <span>Frame Height</span>
+              <span className="font-mono text-amber-300">{Math.round((config.heightScale ?? 1) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={75}
+              max={135}
+              step={1}
+              value={Math.round((config.heightScale ?? 1) * 100)}
+              onChange={(e) =>
+                onChange({ ...config, heightScale: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-amber-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <div className="flex justify-between text-zinc-300">
+              <span>Bridge Position</span>
+              <span className="font-mono text-zinc-400">{Math.round((config.bridgeOffsetY ?? 0) * 100)}</span>
+            </div>
+            <input
+              type="range"
+              min={-20}
+              max={20}
+              step={1}
+              value={Math.round((config.bridgeOffsetY ?? 0) * 100)}
+              onChange={(e) =>
+                onChange({ ...config, bridgeOffsetY: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-cyan-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <div className="flex justify-between text-zinc-300">
+              <span>Rotation</span>
+              <span className="font-mono text-zinc-400">{config.rotationOffsetDeg ?? 0}°</span>
+            </div>
+            <input
+              type="range"
+              min={-15}
+              max={15}
+              step={0.5}
+              value={config.rotationOffsetDeg ?? 0}
+              onChange={(e) =>
+                onChange({ ...config, rotationOffsetDeg: Number(e.target.value) })
+              }
+              className="w-full accent-cyan-400 cursor-pointer"
             />
           </label>
 

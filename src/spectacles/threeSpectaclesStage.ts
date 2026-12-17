@@ -333,6 +333,19 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
   };
 }
 
+export interface SpectaclesAlignmentDebug {
+  leftEyePx: [number, number];
+  rightEyePx: [number, number];
+  noseBridgePx: [number, number];
+  leftLensPx: [number, number];
+  rightLensPx: [number, number];
+  bridgePx: [number, number];
+  scale: number;
+  pitchDeg: number;
+  yawDeg: number;
+  rollDeg: number;
+}
+
 export class ThreeSpectaclesStage {
   private renderer!: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -343,6 +356,7 @@ export class ThreeSpectaclesStage {
   private height = 540;
   private contextLost = false;
   private contextLostAt = 0;
+  private lastDebugInfo: SpectaclesAlignmentDebug | null = null;
 
   private handleContextLost = (ev: Event) => {
     ev.preventDefault();
@@ -434,6 +448,10 @@ export class ThreeSpectaclesStage {
     return pool[slotIndex];
   }
 
+  getLastDebugInfo(): SpectaclesAlignmentDebug | null {
+    return this.lastDebugInfo;
+  }
+
   renderSpectacles(
     config: SpectaclesConfig,
     faces: SmoothedExpressionState[],
@@ -442,7 +460,10 @@ export class ThreeSpectaclesStage {
     mirrored: boolean,
     maxRenderW = 960
   ): HTMLCanvasElement | null {
-    if (!config.enabled || faces.length === 0) return null;
+    if (!config.enabled || faces.length === 0) {
+      this.lastDebugInfo = null;
+      return null;
+    }
     if (this.contextLost) {
       if (performance.now() - this.contextLostAt > 1200) {
         try {
@@ -469,11 +490,7 @@ export class ThreeSpectaclesStage {
     const lensOpacity = clamp(tintSpec.baseOpacity + (1 - clarity) * 0.55, 0.03, 0.72);
 
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const zTarget = -4.2;
-    const dist = this.camera.position.z - zTarget;
-    const viewH = 2 * Math.tan(fovRad / 2) * dist;
     const aspect = this.width / Math.max(1, this.height);
-    const viewW = viewH * aspect;
 
     faces.forEach((face, idx) => {
       const rig = this.getOrCreateRig(config.styleId, idx);
@@ -490,33 +507,81 @@ export class ThreeSpectaclesStage {
         part.scale.set(1, 1, thickZ);
       }
 
-      // Anchor accurately at zoomed eye midpoint (with subtle nose-bridge drop)
-      const anchorX = face.eyeMidX ?? face.centerX;
-      const anchorY = face.eyeMidY ?? face.centerY;
+      // Compute frustum AT the exact worldZ of the spectacles so 2D screen projection is exact
+      const worldZ =
+        -4.2 +
+        clamp((face.translationZ ?? 0) * 0.015, -0.45, 0.45) +
+        config.depthOffset * 1.4;
+      const cameraDist = Math.max(2.0, this.camera.position.z - worldZ);
+      const viewH = 2 * Math.tan(fovRad / 2) * cameraDist;
+      const viewW = viewH * aspect;
+
+      // Use zoomed left/right eye centers when available for exact lens-to-eye registration
+      const hasBothEyes = Boolean(face.leftEyeCenter && face.rightEyeCenter);
+      const rawLeftX = face.leftEyeCenter ? face.leftEyeCenter.x : face.eyeMidX - face.eyeSpanX * 0.5;
+      const rawLeftY = face.leftEyeCenter ? face.leftEyeCenter.y : face.eyeMidY - face.eyeSpanY * 0.5;
+      const rawRightX = face.rightEyeCenter ? face.rightEyeCenter.x : face.eyeMidX + face.eyeSpanX * 0.5;
+      const rawRightY = face.rightEyeCenter ? face.rightEyeCenter.y : face.eyeMidY + face.eyeSpanY * 0.5;
+
+      const anchorX = (rawLeftX + rawRightX) * 0.5;
+      const anchorY = (rawLeftY + rawRightY) * 0.5;
+      const eyeSpanX = Math.abs(rawRightX - rawLeftX);
+      const eyeSpanY = rawRightY - rawLeftY;
+
       const screenX = mirrored ? 1 - anchorX : anchorX;
       const worldX = (screenX - 0.5) * viewW + config.offsetX * viewW * 0.35;
-      const worldY = (0.5 - anchorY) * viewH - config.offsetY * viewH * 0.35;
-      const worldZ = zTarget + clamp((face.translationZ ?? 0) * 0.08, -1.2, 1.2) + config.depthOffset * 1.4;
+      const worldY =
+        (0.5 - anchorY) * viewH -
+        (config.offsetY + (config.bridgeOffsetY ?? 0) * 0.5) * viewH * 0.35;
 
       rig.root.position.set(worldX, worldY, worldZ);
 
-      // Scale spectacles to true foreshortening-compensated inter-ocular distance & face width
-      const worldEyeDx = (face.eyeSpanX ?? face.faceScale) * viewW;
-      const worldEyeDy = (face.eyeSpanY ?? 0) * viewH;
+      // Scale spectacles directly from true foreshortening-compensated eye-to-eye distance
+      // (local eyeOffset = 0.5 -> lens-to-lens distance = 1.0 local unit)
+      const worldEyeDx = eyeSpanX * viewW;
+      const worldEyeDy = eyeSpanY * viewH;
       const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
       const cosYaw = Math.max(0.72, Math.cos(face.yaw));
       const trueEyeDist = projEyeDist / cosYaw;
-      const faceWidthWorld = ((face.faceWidth ?? face.faceScale * 0.16) * viewH) / cosYaw;
-      const baseScale = Math.max(trueEyeDist, faceWidthWorld * 0.45);
-      const finalScale = clamp(baseScale * config.sizeScale, 0.28, 4.4);
+      const finalScale = clamp(trueEyeDist * config.sizeScale, 0.25, 4.5);
       const widthScale = clamp(config.widthScale ?? 1.0, 0.8, 1.25);
-      rig.root.scale.set(finalScale * widthScale, finalScale, finalScale);
+      const heightScale = clamp(config.heightScale ?? 1.0, 0.75, 1.35);
+      rig.root.scale.set(finalScale * widthScale, finalScale * heightScale, finalScale);
 
       // Apply 3D head orientation matching ThreeMaskStage ('YXZ', same yaw/roll mirror signs)
       const yawSign = mirrored ? -1 : 1;
       const rollSign = mirrored ? -1 : 1;
+      const rotOffsetRad = THREE.MathUtils.degToRad(config.rotationOffsetDeg ?? 0);
       rig.root.rotation.order = 'YXZ';
-      rig.root.rotation.set(face.pitch, face.yaw * yawSign, face.roll * rollSign);
+      rig.root.rotation.set(face.pitch, face.yaw * yawSign, face.roll * rollSign + rotOffsetRad);
+
+      if (idx === 0) {
+        rig.root.updateMatrixWorld(true);
+        const projectPt = (lx: number, ly: number, lz: number): [number, number] => {
+          const v = new THREE.Vector3(lx, ly, lz).applyMatrix4(rig.root.matrixWorld).project(this.camera);
+          return [((v.x + 1) * 0.5) * width, ((1 - v.y) * 0.5) * height];
+        };
+        const sxLeft = (mirrored ? 1 - rawLeftX : rawLeftX) * width;
+        const syLeft = rawLeftY * height;
+        const sxRight = (mirrored ? 1 - rawRightX : rawRightX) * width;
+        const syRight = rawRightY * height;
+        const nbX = face.noseBridge ? face.noseBridge.x : anchorX;
+        const nbY = face.noseBridge ? face.noseBridge.y : anchorY;
+        const sxNb = (mirrored ? 1 - nbX : nbX) * width;
+        const syNb = nbY * height;
+        this.lastDebugInfo = {
+          leftEyePx: mirrored && hasBothEyes ? [sxRight, syRight] : [sxLeft, syLeft],
+          rightEyePx: mirrored && hasBothEyes ? [sxLeft, syLeft] : [sxRight, syRight],
+          noseBridgePx: [sxNb, syNb],
+          leftLensPx: projectPt(-0.5, 0, 0.02),
+          rightLensPx: projectPt(0.5, 0, 0.02),
+          bridgePx: projectPt(0, 0.08, 0.04),
+          scale: finalScale,
+          pitchDeg: THREE.MathUtils.radToDeg(face.pitch),
+          yawDeg: THREE.MathUtils.radToDeg(face.yaw * yawSign),
+          rollDeg: THREE.MathUtils.radToDeg(face.roll * rollSign + rotOffsetRad),
+        };
+      }
     });
 
     try {
