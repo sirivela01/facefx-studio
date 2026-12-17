@@ -767,6 +767,69 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                   isMirrored,
                   curZoom
                 );
+                if (curEyeContact.irisDebugOverlay && !isRecording) {
+                  const idbg = eyeContactEngineRef.current.getLastDebugInfo();
+                  if (idbg) {
+                    ctx.save();
+                    for (const [label, eyeInfo] of [
+                      ['L', idbg.left],
+                      ['R', idbg.right],
+                    ] as const) {
+                      // Eyelid clipping contour (emerald)
+                      if (eyeInfo.contour.length > 2) {
+                        ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+                        ctx.lineWidth = 1.2;
+                        ctx.beginPath();
+                        ctx.moveTo(eyeInfo.contour[0][0], eyeInfo.contour[0][1]);
+                        for (let i = 1; i < eyeInfo.contour.length; i++) {
+                          ctx.lineTo(eyeInfo.contour[i][0], eyeInfo.contour[i][1]);
+                        }
+                        ctx.closePath();
+                        ctx.stroke();
+                      }
+                      // Original iris boundary (cyan)
+                      ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+                      ctx.lineWidth = 1.4;
+                      ctx.beginPath();
+                      ctx.ellipse(
+                        eyeInfo.origCenter[0],
+                        eyeInfo.origCenter[1],
+                        eyeInfo.origRx,
+                        eyeInfo.origRy,
+                        eyeInfo.rollRad,
+                        0,
+                        Math.PI * 2
+                      );
+                      ctx.stroke();
+                      // Replacement iris boundary (amber dashed)
+                      ctx.strokeStyle = 'rgba(251, 191, 36, 0.95)';
+                      ctx.setLineDash([3, 3]);
+                      ctx.beginPath();
+                      ctx.ellipse(
+                        eyeInfo.destCenter[0],
+                        eyeInfo.destCenter[1],
+                        eyeInfo.destRx,
+                        eyeInfo.destRy,
+                        eyeInfo.rollRad,
+                        0,
+                        Math.PI * 2
+                      );
+                      ctx.stroke();
+                      ctx.setLineDash([]);
+                      // Pupil / iris center crosshair
+                      ctx.fillStyle = '#fbbf24';
+                      ctx.fillRect(eyeInfo.destCenter[0] - 2, eyeInfo.destCenter[1] - 2, 4, 4);
+                      ctx.font = '600 9px ui-monospace, monospace';
+                      ctx.fillStyle = '#a5f3fc';
+                      ctx.fillText(
+                        `${label} r:${eyeInfo.destRx.toFixed(1)}`,
+                        eyeInfo.destCenter[0] + eyeInfo.destRx + 3,
+                        eyeInfo.destCenter[1]
+                      );
+                    }
+                    ctx.restore();
+                  }
+                }
               }
 
               // 3. Render 3D AI Face Mask with independent eye sync & customization

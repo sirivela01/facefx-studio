@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Crosshair, Eye, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   DEFAULT_EYE_CONTACT_CONFIG,
   EyeContactConfig,
@@ -190,14 +190,40 @@ export const EyeContactPanel: React.FC<EyeContactPanelProps> = ({
 
       {/* Optional Iris Appearance Styles (9 Realistic Iris Options + Original) */}
       <div className="space-y-2 pt-1 border-t border-white/10">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300 uppercase tracking-wider">
             <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
             Optional Iris Style
           </div>
-          <span className="text-[10px] text-zinc-400">
-            {IRIS_STYLE_CATALOG.find((s) => s.id === config.irisStyle)?.label ?? 'Original'}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="iris-debug-btn"
+              onClick={() =>
+                onChange({ ...config, irisDebugOverlay: !config.irisDebugOverlay })
+              }
+              title="Toggle Iris Alignment Debug Overlay"
+              className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 transition ${
+                config.irisDebugOverlay
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Crosshair className="w-3 h-3" /> Debug
+            </button>
+            {config.irisStyle !== 'original' && (
+              <button
+                type="button"
+                data-testid="iris-reset-original-btn"
+                onClick={() =>
+                  onChange({ ...config, irisStyle: 'original', irisSizeScale: 1.0 })
+                }
+                className="text-[10px] text-cyan-300 hover:underline"
+              >
+                Reset to Original
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-5 gap-2">
@@ -237,22 +263,45 @@ export const EyeContactPanel: React.FC<EyeContactPanelProps> = ({
         </div>
 
         {config.irisStyle !== 'original' && (
-          <div className="space-y-1 pt-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-zinc-300">Iris Blend Intensity</span>
-              <span className="font-mono text-cyan-300">{config.irisIntensity}%</span>
+          <div className="space-y-2.5 pt-1">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-300">Iris Blend Intensity</span>
+                <span className="font-mono text-cyan-300">{config.irisIntensity}%</span>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={100}
+                step={1}
+                value={config.irisIntensity}
+                onChange={(e) =>
+                  onChange({ ...config, irisIntensity: Number(e.target.value) })
+                }
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              min={15}
-              max={100}
-              step={1}
-              value={config.irisIntensity}
-              onChange={(e) =>
-                onChange({ ...config, irisIntensity: Number(e.target.value) })
-              }
-              className="w-full accent-cyan-400 cursor-pointer"
-            />
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-300">Iris Size Match</span>
+                <span className="font-mono text-cyan-300">
+                  {Math.round((config.irisSizeScale ?? 1.0) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={80}
+                max={130}
+                step={1}
+                data-testid="iris-size-slider"
+                value={Math.round((config.irisSizeScale ?? 1.0) * 100)}
+                onChange={(e) =>
+                  onChange({ ...config, irisSizeScale: Number(e.target.value) / 100 })
+                }
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
+            </div>
           </div>
         )}
       </div>

@@ -956,6 +956,8 @@ export interface EyeContactConfig {
   naturalCatchlight: boolean;
   irisStyle: IrisStyleId;
   irisIntensity: number; // 0..100
+  irisSizeScale?: number; // 0.80..1.30
+  irisDebugOverlay?: boolean;
 }
 
 export const DEFAULT_EYE_CONTACT_CONFIG: EyeContactConfig = {
@@ -965,7 +967,9 @@ export const DEFAULT_EYE_CONTACT_CONFIG: EyeContactConfig = {
   preserveBlinking: true,
   naturalCatchlight: true,
   irisStyle: 'original',
-  irisIntensity: 65,
+  irisIntensity: 85,
+  irisSizeScale: 1.0,
+  irisDebugOverlay: false,
 };
 
 export interface StudioProject {

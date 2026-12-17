@@ -176,6 +176,23 @@ export interface EyeContactTelemetry {
   blinkGated: boolean;
 }
 
+export interface IrisDebugEyeInfo {
+  contour: Array<[number, number]>;
+  origCenter: [number, number];
+  origRx: number;
+  origRy: number;
+  destCenter: [number, number];
+  destRx: number;
+  destRy: number;
+  rollRad: number;
+  openFactor: number;
+}
+
+export interface IrisDebugOverlayInfo {
+  left: IrisDebugEyeInfo;
+  right: IrisDebugEyeInfo;
+}
+
 interface EyeSampleGeometry {
   contour: Array<[number, number]>;
   outerPt: [number, number];
@@ -184,6 +201,9 @@ interface EyeSampleGeometry {
   bottomPt: [number, number];
   irisCenter: [number, number];
   irisRadius: number;
+  irisRx: number;
+  irisRy: number;
+  eyeRollRad: number;
   eyeWidth: number;
   eyeHeight: number;
   socketCenter: [number, number];
@@ -206,6 +226,7 @@ export class EyeContactEngine {
     gazeShiftPx: 0,
     blinkGated: false,
   };
+  private lastDebugInfo: IrisDebugOverlayInfo | null = null;
 
   constructor() {
     this.irisPatchCanvas = document.createElement('canvas');
@@ -218,10 +239,15 @@ export class EyeContactEngine {
     return this.telemetry;
   }
 
+  getLastDebugInfo(): IrisDebugOverlayInfo | null {
+    return this.lastDebugInfo;
+  }
+
   reset() {
     this.smoothEyes[0].initialized = false;
     this.smoothEyes[1].initialized = false;
     this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+    this.lastDebugInfo = null;
   }
 
   private getOrBuildIrisTexture(styleId: IrisStyleId): HTMLCanvasElement | HTMLImageElement | null {
@@ -342,25 +368,41 @@ export class EyeContactEngine {
     const irisIdx = isLeft ? 468 : 473;
     const irisCenter = toScreen(lm[irisIdx].x, lm[irisIdx].y, w, h, mirrored, zoom);
 
-    // Measure actual iris radius from the 4 cardinal iris landmarks (469..472 / 474..477)
-    let rSum = 0;
-    for (let k = 1; k <= 4; k++) {
-      const rim = toScreen(lm[irisIdx + k].x, lm[irisIdx + k].y, w, h, mirrored, zoom);
-      rSum += Math.hypot(rim[0] - irisCenter[0], rim[1] - irisCenter[1]);
-    }
+    // Measure elliptical horizontal & vertical iris radii from MediaPipe 469..472 / 474..477
+    // (469/471 are horizontal rim; 470/472 are vertical rim)
+    const rimRight = toScreen(lm[irisIdx + 1].x, lm[irisIdx + 1].y, w, h, mirrored, zoom);
+    const rimTop = toScreen(lm[irisIdx + 2].x, lm[irisIdx + 2].y, w, h, mirrored, zoom);
+    const rimLeft = toScreen(lm[irisIdx + 3].x, lm[irisIdx + 3].y, w, h, mirrored, zoom);
+    const rimBottom = toScreen(lm[irisIdx + 4].x, lm[irisIdx + 4].y, w, h, mirrored, zoom);
+
     const eyeWidth = Math.max(8, Math.hypot(innerPt[0] - outerPt[0], innerPt[1] - outerPt[1]));
     const eyeHeight = Math.max(2, Math.hypot(bottomPt[0] - topPt[0], bottomPt[1] - topPt[1]));
-    const irisRadius = clamp(rSum * 0.25, eyeWidth * 0.16, eyeWidth * 0.27);
+
+    const rawRx = Math.hypot(rimRight[0] - rimLeft[0], rimRight[1] - rimLeft[1]) * 0.5;
+    const rawRy = Math.hypot(rimBottom[0] - rimTop[0], rimBottom[1] - rimTop[1]) * 0.5;
+    // Slight 1.08 expansion covers the outer limbal ring cleanly so no original iris shows around edges
+    const irisRx = clamp(rawRx * 1.08, eyeWidth * 0.19, eyeWidth * 0.31);
+    const irisRy = clamp(rawRy * 1.08, eyeWidth * 0.18, eyeWidth * 0.31);
+    const irisRadius = (irisRx + irisRy) * 0.5;
+    const eyeRollRad = Math.atan2(innerPt[1] - outerPt[1], innerPt[0] - outerPt[0]);
+
+    // Slightly inset the 16-point eyelid contour vertically toward eye center so colored pixels never touch lashes/skin
+    const socketCx = (outerPt[0] + innerPt[0]) * 0.5;
+    const socketCy = topPt[1] * 0.48 + bottomPt[1] * 0.52;
+    for (let i = 0; i < contour.length; i++) {
+      contour[i] = [
+        socketCx + (contour[i][0] - socketCx) * 0.96,
+        socketCy + (contour[i][1] - socketCy) * 0.92,
+      ];
+    }
 
     // Anatomical camera-facing socket center, subtly compensated for head yaw & pitch
     const yawSign = mirrored ? -1 : 1;
-    const socketCx = (outerPt[0] + innerPt[0]) * 0.5;
-    const socketCy = topPt[1] * 0.48 + bottomPt[1] * 0.52;
     const targetX = socketCx + clamp(face.yaw * yawSign * 0.13, -0.09, 0.09) * eyeWidth;
     const targetY = socketCy + clamp(face.pitch * 0.11, -0.08, 0.08) * eyeHeight;
 
     const rawOpen = isLeft ? face.leftEyeOpen : face.rightEyeOpen;
-    const earGate = smoothstep(0.16, 0.34, eyeHeight / eyeWidth);
+    const earGate = smoothstep(0.15, 0.32, eyeHeight / eyeWidth);
     const openFactor = clamp(rawOpen, 0, 1) * earGate;
 
     return {
@@ -371,6 +413,9 @@ export class EyeContactEngine {
       bottomPt,
       irisCenter,
       irisRadius,
+      irisRx,
+      irisRy,
+      eyeRollRad,
       eyeWidth,
       eyeHeight,
       socketCenter: [socketCx, socketCy],
@@ -452,10 +497,12 @@ export class EyeContactEngine {
 
     if (gazeStrength <= 0.01 && !hasIrisStyle) {
       this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      this.lastDebugInfo = null;
       return;
     }
     if (faces.length === 0 || w < 16 || h < 16) {
       this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      this.lastDebugInfo = null;
       return;
     }
 
@@ -464,6 +511,7 @@ export class EyeContactEngine {
     const rightEye = this.extractEyeGeometry(face, false, w, h, mirrored, zoom);
     if (!leftEye || !rightEye) {
       this.telemetry = { active: false, correctedEyes: 0, gazeShiftPx: 0, blinkGated: false };
+      this.lastDebugInfo = null;
       return;
     }
 
@@ -484,14 +532,39 @@ export class EyeContactEngine {
     let correctedCount = 0;
     let totalShift = 0;
     let anyBlinkGated = false;
+    const irisSizeScale = clamp(config.irisSizeScale ?? 1.0, 0.8, 1.3);
+    const debugPair: [IrisDebugEyeInfo, IrisDebugEyeInfo] = [
+      {
+        contour: leftEye.contour,
+        origCenter: leftEye.irisCenter,
+        origRx: leftEye.irisRx,
+        origRy: leftEye.irisRy,
+        destCenter: leftEye.irisCenter,
+        destRx: leftEye.irisRx * irisSizeScale,
+        destRy: leftEye.irisRy * irisSizeScale,
+        rollRad: leftEye.eyeRollRad,
+        openFactor: leftEye.openFactor,
+      },
+      {
+        contour: rightEye.contour,
+        origCenter: rightEye.irisCenter,
+        origRx: rightEye.irisRx,
+        origRy: rightEye.irisRy,
+        destCenter: rightEye.irisCenter,
+        destRx: rightEye.irisRx * irisSizeScale,
+        destRy: rightEye.irisRy * irisSizeScale,
+        rollRad: rightEye.eyeRollRad,
+        openFactor: rightEye.openFactor,
+      },
+    ];
 
     for (let idx = 0; idx < 2; idx++) {
       const eye = eyes[idx];
       const tracker = this.smoothEyes[idx];
 
-      // Preserve natural blinking
+      // Preserve natural blinking & hide iris behind closed eyelids
       const blinkGate = config.preserveBlinking
-        ? smoothstep(0.18, 0.48, eye.openFactor)
+        ? smoothstep(0.18, 0.45, eye.openFactor)
         : smoothstep(0.08, 0.22, eye.openFactor);
 
       if (blinkGate < 0.08) {
@@ -503,7 +576,7 @@ export class EyeContactEngine {
       const cohDx = rawDisps[idx].dx * 0.8 + avgDx * 0.2;
       const cohDy = rawDisps[idx].dy * 0.8 + avgDy * 0.2;
 
-      // Temporal smoothing (eliminates jitter & sudden pupil jumps)
+      // Velocity-adaptive smoothing: locks tightly during fast eye saccades, smooths micro-jitter when still
       if (!tracker.initialized) {
         tracker.irisX = eye.irisCenter[0];
         tracker.irisY = eye.irisCenter[1];
@@ -512,12 +585,13 @@ export class EyeContactEngine {
         tracker.irisR = eye.irisRadius;
         tracker.initialized = true;
       } else {
-        const alpha = 0.42;
+        const movePx = Math.hypot(eye.irisCenter[0] - tracker.irisX, eye.irisCenter[1] - tracker.irisY);
+        const alpha = movePx > 1.8 ? 0.86 : 0.58;
         tracker.irisX += (eye.irisCenter[0] - tracker.irisX) * alpha;
         tracker.irisY += (eye.irisCenter[1] - tracker.irisY) * alpha;
-        tracker.dx += (cohDx - tracker.dx) * alpha;
-        tracker.dy += (cohDy - tracker.dy) * alpha;
-        tracker.irisR += (eye.irisRadius - tracker.irisR) * 0.35;
+        tracker.dx += (cohDx - tracker.dx) * 0.55;
+        tracker.dy += (cohDy - tracker.dy) * 0.55;
+        tracker.irisR += (eye.irisRadius - tracker.irisR) * 0.45;
       }
 
       const effStrength = gazeStrength * blinkGate;
@@ -527,6 +601,12 @@ export class EyeContactEngine {
       const destX = tracker.irisX + shiftX;
       const destY = tracker.irisY + shiftY;
       const r = tracker.irisR;
+      const rx = eye.irisRx * irisSizeScale;
+      const ry = eye.irisRy * irisSizeScale;
+
+      debugPair[idx].destCenter = [destX, destY];
+      debugPair[idx].destRx = rx;
+      debugPair[idx].destRy = ry;
 
       // 1. Capture user's real iris + pupil patch BEFORE painting sclera
       const patchCtx = this.irisPatchCtx;
@@ -612,18 +692,38 @@ export class EyeContactEngine {
         }
       }
 
-      // 3. Optional Iris Appearance Style (blended naturally inside limbus)
+      // 3. Optional Iris Appearance Style (elliptical perspective-warped & full limbus coverage)
       if (hasIrisStyle) {
         const irisTex = this.getOrBuildIrisTexture(config.irisStyle);
         if (irisTex) {
-          const irisAlpha = clamp(config.irisIntensity / 100, 0, 1) * blinkGate;
-          const drawD = r * 2.04;
+          const intensity = clamp(config.irisIntensity / 100, 0, 1);
+          const irisAlpha = intensity * blinkGate;
+          // 2.18x accounts for the soft limbal margin in the 256x256 PNG so color covers 100% of original iris
+          const drawW = rx * 2.18;
+          const drawH = ry * 2.18;
           ctx.save();
-          ctx.globalAlpha = irisAlpha * 0.72;
-          ctx.drawImage(irisTex, destX - drawD / 2, destY - drawD / 2, drawD, drawD);
+          ctx.translate(destX, destY);
+          ctx.rotate(eye.eyeRollRad);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx * 1.03, ry * 1.03, 0, 0, Math.PI * 2);
+          ctx.clip();
+
+          // Rich base replacement so original iris color does not bleed around edges
+          ctx.globalAlpha = clamp(irisAlpha * 0.92, 0, 0.95);
+          ctx.drawImage(irisTex, -drawW / 2, -drawH / 2, drawW, drawH);
+
+          // Soft-light pass preserves natural ambient eye shading & depth
           ctx.globalCompositeOperation = 'soft-light';
-          ctx.globalAlpha = irisAlpha * 0.55;
-          ctx.drawImage(irisTex, destX - drawD / 2, destY - drawD / 2, drawD, drawD);
+          ctx.globalAlpha = clamp(irisAlpha * 0.42, 0, 0.55);
+          ctx.drawImage(irisTex, -drawW / 2, -drawH / 2, drawW, drawH);
+
+          // Subtle natural limbal ring at outer iris boundary
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = `rgba(10, 14, 22, ${(0.35 * blinkGate).toFixed(2)})`;
+          ctx.lineWidth = Math.max(1, rx * 0.08);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx * 0.98, ry * 0.98, 0, 0, Math.PI * 2);
+          ctx.stroke();
           ctx.restore();
         }
       }
@@ -661,6 +761,7 @@ export class EyeContactEngine {
       totalShift += shiftDist;
     }
 
+    this.lastDebugInfo = { left: debugPair[0], right: debugPair[1] };
     this.telemetry = {
       active: true,
       correctedEyes: correctedCount,
