@@ -2173,7 +2173,16 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
             <button
               data-testid="spectacles-btn"
-              onClick={() => setShowSpectacles((v) => !v)}
+              onClick={() => {
+                const cur = project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG;
+                if (!showSpectacles && !cur.enabled) {
+                  updateProject((p) => ({
+                    ...p,
+                    spectaclesConfig: { ...(p.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG), enabled: true },
+                  }));
+                }
+                setShowSpectacles((v) => !v);
+              }}
               title="3D Virtual Spectacles & Glasses Studio"
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showSpectacles || (project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG).enabled

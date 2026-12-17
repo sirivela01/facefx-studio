@@ -36,6 +36,8 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
     onChange({
       ...config,
       sizeScale: 1.0,
+      widthScale: 1.0,
+      thicknessScale: 1.0,
       offsetX: 0,
       offsetY: 0,
       depthOffset: 0,
@@ -119,10 +121,47 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-semibold truncate">{item.name}</span>
-                  <span
-                    className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
-                    style={{ backgroundColor: item.defaultColor }}
-                  />
+                  <svg viewBox="0 0 48 18" className="w-8 h-3.5 shrink-0" aria-hidden="true">
+                    {item.lensShape === 'round' ? (
+                      <>
+                        <circle cx="13" cy="9" r="6.5" fill="rgba(186,230,253,0.16)" stroke={item.defaultColor} strokeWidth="1.6" />
+                        <circle cx="35" cy="9" r="6.5" fill="rgba(186,230,253,0.16)" stroke={item.defaultColor} strokeWidth="1.6" />
+                        <path d="M19.5 8 Q24 5.5 28.5 8" fill="none" stroke={item.defaultColor} strokeWidth="1.4" />
+                      </>
+                    ) : item.lensShape === 'aviator' ? (
+                      <>
+                        <path d="M5 4 H20 L18.5 13 Q12 16.5 6.5 12 Z" fill="rgba(186,230,253,0.16)" stroke={item.defaultColor} strokeWidth="1.4" />
+                        <path d="M28 4 H43 L41.5 12 Q36 16.5 29.5 13 Z" fill="rgba(186,230,253,0.16)" stroke={item.defaultColor} strokeWidth="1.4" />
+                        <path d="M19 4 H29 M20 7.5 Q24 6 28 7.5" fill="none" stroke={item.defaultColor} strokeWidth="1.2" />
+                      </>
+                    ) : (
+                      <>
+                        <rect
+                          x="5"
+                          y="3.5"
+                          width="15"
+                          height="11"
+                          rx={item.lensShape === 'square' ? '2.5' : '3.5'}
+                          fill="rgba(186,230,253,0.16)"
+                          stroke={item.defaultColor}
+                          strokeWidth={item.materialKind === 'frameless' ? '0.7' : '1.7'}
+                          strokeDasharray={item.materialKind === 'frameless' ? '2 1.5' : undefined}
+                        />
+                        <rect
+                          x="28"
+                          y="3.5"
+                          width="15"
+                          height="11"
+                          rx={item.lensShape === 'square' ? '2.5' : '3.5'}
+                          fill="rgba(186,230,253,0.16)"
+                          stroke={item.defaultColor}
+                          strokeWidth={item.materialKind === 'frameless' ? '0.7' : '1.7'}
+                          strokeDasharray={item.materialKind === 'frameless' ? '2 1.5' : undefined}
+                        />
+                        <path d="M20 7.5 Q24 5.5 28 7.5" fill="none" stroke={item.defaultColor} strokeWidth="1.4" />
+                      </>
+                    )}
+                  </svg>
                 </div>
                 <div className="text-[9px] text-zinc-400 mt-0.5">{item.category}</div>
               </button>
@@ -224,7 +263,7 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
             onClick={resetPosition}
             className="text-[10px] text-cyan-300 hover:underline flex items-center gap-1"
           >
-            <RotateCcw className="w-3 h-3" /> Reset Position
+            <RotateCcw className="w-3 h-3" /> Reset Alignment
           </button>
         </div>
 
@@ -244,6 +283,42 @@ export const SpectaclesStudioPanel: React.FC<SpectaclesStudioPanelProps> = ({
                 onChange({ ...config, sizeScale: Number(e.target.value) / 100 })
               }
               className="w-full accent-amber-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <div className="flex justify-between text-zinc-300">
+              <span>Frame Width</span>
+              <span className="font-mono text-amber-300">{Math.round((config.widthScale ?? 1) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={80}
+              max={125}
+              step={1}
+              value={Math.round((config.widthScale ?? 1) * 100)}
+              onChange={(e) =>
+                onChange({ ...config, widthScale: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-amber-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="space-y-1">
+            <div className="flex justify-between text-zinc-300">
+              <span>Frame Thickness</span>
+              <span className="font-mono text-zinc-300">{Math.round((config.thicknessScale ?? 1) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={60}
+              max={180}
+              step={1}
+              value={Math.round((config.thicknessScale ?? 1) * 100)}
+              onChange={(e) =>
+                onChange({ ...config, thicknessScale: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-cyan-400 cursor-pointer"
             />
           </label>
 

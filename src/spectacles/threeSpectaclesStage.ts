@@ -18,6 +18,7 @@ interface SpectaclesRig {
   frameMat: THREE.MeshPhysicalMaterial;
   accentMetalMat: THREE.MeshStandardMaterial;
   lensMat: THREE.MeshPhysicalMaterial;
+  thicknessParts: THREE.Mesh[];
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -178,9 +179,10 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
     roughness: 0.3,
   });
 
-  const eyeOffset = 0.54;
+  const eyeOffset = 0.5;
   const halfW = spec.lensWidth;
   const halfH = spec.lensHeight;
+  const thicknessParts: THREE.Mesh[] = [];
 
   // Build Left & Right Lenses + Rims
   for (const side of [-1, 1] as const) {
@@ -218,6 +220,7 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
       );
       rimMesh.position.set(cx, 0, 0);
       glassesGroup.add(rimMesh);
+      thicknessParts.push(rimMesh);
 
       // Browline upper accent bar
       if (spec.browlineOnly) {
@@ -231,6 +234,7 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
         const browMesh = new THREE.Mesh(browGeom, frameMat);
         browMesh.position.set(cx, 0, 0);
         glassesGroup.add(browMesh);
+        thicknessParts.push(browMesh);
       }
     } else {
       // Frameless: tiny metallic mounting studs at inner bridge & outer temple
@@ -305,14 +309,14 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
     colorWrite: false,
     depthWrite: true,
   });
-  const headCore = new THREE.Mesh(new THREE.SphereGeometry(0.86, 24, 18), occMat);
-  headCore.scale.set(0.95, 1.15, 1.05);
-  headCore.position.set(0, -0.05, -0.92);
+  const headCore = new THREE.Mesh(new THREE.SphereGeometry(0.84, 24, 18), occMat);
+  headCore.scale.set(0.92, 1.12, 1.0);
+  headCore.position.set(0, -0.05, -1.08);
   headCore.renderOrder = -10;
 
-  const noseOcc = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.45, 12), occMat);
-  noseOcc.position.set(0, -0.14, -0.14);
-  noseOcc.rotation.x = 0.25;
+  const noseOcc = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.1, 0.4, 12), occMat);
+  noseOcc.position.set(0, -0.14, -0.26);
+  noseOcc.rotation.x = 0.22;
   noseOcc.renderOrder = -10;
 
   occlusionGroup.add(headCore, noseOcc);
@@ -325,6 +329,7 @@ function buildSpectaclesRig(spec: SpectaclesStyleSpec): SpectaclesRig {
     frameMat,
     accentMetalMat,
     lensMat,
+    thicknessParts,
   };
 }
 
@@ -474,35 +479,44 @@ export class ThreeSpectaclesStage {
       const rig = this.getOrCreateRig(config.styleId, idx);
       rig.root.visible = true;
 
-      // Update live frame color & lens tint/transparency
+      // Update live frame color, thickness & lens tint/transparency
       rig.frameMat.color.set(config.frameColor);
       rig.lensMat.color.set(tintSpec.color);
       rig.lensMat.sheenColor?.set(tintSpec.sheenColor);
       rig.lensMat.opacity = lensOpacity;
 
-      // Anchor between eyes & nose bridge
-      const nx = face.noseBridge ? face.eyeMidX * 0.72 + face.noseBridge.x * 0.28 : face.eyeMidX;
-      const ny = face.noseBridge ? face.eyeMidY * 0.78 + face.noseBridge.y * 0.22 : face.eyeMidY;
+      const thickZ = clamp(config.thicknessScale ?? 1.0, 0.6, 1.8);
+      for (const part of rig.thicknessParts) {
+        part.scale.set(1, 1, thickZ);
+      }
 
-      const screenX = mirrored ? 1 - nx : nx;
-      const worldX = (screenX - 0.5) * viewW + config.offsetX * 1.4;
-      const worldY = (0.5 - ny) * viewH - config.offsetY * 1.4;
+      // Anchor accurately at zoomed eye midpoint (with subtle nose-bridge drop)
+      const anchorX = face.eyeMidX ?? face.centerX;
+      const anchorY = face.eyeMidY ?? face.centerY;
+      const screenX = mirrored ? 1 - anchorX : anchorX;
+      const worldX = (screenX - 0.5) * viewW + config.offsetX * viewW * 0.35;
+      const worldY = (0.5 - anchorY) * viewH - config.offsetY * viewH * 0.35;
       const worldZ = zTarget + clamp((face.translationZ ?? 0) * 0.08, -1.2, 1.2) + config.depthOffset * 1.4;
 
       rig.root.position.set(worldX, worldY, worldZ);
 
-      // Scale spectacles to real face width / inter-ocular distance
-      const eyeSpanWorld = Math.hypot(face.eyeSpanX * viewW, face.eyeSpanY * viewH);
-      const faceWidthWorld = (face.faceWidth ?? face.faceScale * 0.16) * viewH;
-      const baseScale = Math.max(eyeSpanWorld * 0.94, faceWidthWorld * 0.44);
-      const finalScale = clamp(baseScale * config.sizeScale, 0.28, 4.2);
-      rig.root.scale.setScalar(finalScale);
+      // Scale spectacles to true foreshortening-compensated inter-ocular distance & face width
+      const worldEyeDx = (face.eyeSpanX ?? face.faceScale) * viewW;
+      const worldEyeDy = (face.eyeSpanY ?? 0) * viewH;
+      const projEyeDist = Math.hypot(worldEyeDx, worldEyeDy);
+      const cosYaw = Math.max(0.72, Math.cos(face.yaw));
+      const trueEyeDist = projEyeDist / cosYaw;
+      const faceWidthWorld = ((face.faceWidth ?? face.faceScale * 0.16) * viewH) / cosYaw;
+      const baseScale = Math.max(trueEyeDist, faceWidthWorld * 0.45);
+      const finalScale = clamp(baseScale * config.sizeScale, 0.28, 4.4);
+      const widthScale = clamp(config.widthScale ?? 1.0, 0.8, 1.25);
+      rig.root.scale.set(finalScale * widthScale, finalScale, finalScale);
 
-      // Apply 3D head orientation
-      const yaw = mirrored ? -face.yaw : face.yaw;
-      const roll = mirrored ? -face.roll : face.roll;
+      // Apply 3D head orientation matching ThreeMaskStage ('YXZ', same yaw/roll mirror signs)
+      const yawSign = mirrored ? -1 : 1;
+      const rollSign = mirrored ? -1 : 1;
       rig.root.rotation.order = 'YXZ';
-      rig.root.rotation.set(face.pitch, yaw, -roll);
+      rig.root.rotation.set(face.pitch, face.yaw * yawSign, face.roll * rollSign);
     });
 
     try {
