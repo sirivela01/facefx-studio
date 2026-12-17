@@ -968,6 +968,47 @@ export const DEFAULT_EYE_CONTACT_CONFIG: EyeContactConfig = {
   irisIntensity: 65,
 };
 
+export type SpectaclesStyleId =
+  | 'classic-black'
+  | 'thin-metal'
+  | 'golden'
+  | 'silver'
+  | 'transparent'
+  | 'round'
+  | 'rectangular'
+  | 'square'
+  | 'aviator'
+  | 'office'
+  | 'modern'
+  | 'frameless'
+  | 'blue-light';
+
+export type LensTintId = 'clear' | 'blue-light' | 'light-grey' | 'light-brown' | 'photochromic';
+
+export interface SpectaclesConfig {
+  enabled: boolean;
+  styleId: SpectaclesStyleId;
+  frameColor: string;
+  lensTint: LensTintId;
+  lensTransparency: number; // 30..100 (100 = crystal clear)
+  sizeScale: number; // 0.75..1.35
+  offsetX: number; // -0.25..0.25
+  offsetY: number; // -0.25..0.25
+  depthOffset: number; // -0.2..0.2
+}
+
+export const DEFAULT_SPECTACLES_CONFIG: SpectaclesConfig = {
+  enabled: false,
+  styleId: 'classic-black',
+  frameColor: '#18181b',
+  lensTint: 'clear',
+  lensTransparency: 90,
+  sizeScale: 1.0,
+  offsetX: 0,
+  offsetY: 0,
+  depthOffset: 0,
+};
+
 export interface StudioProject {
   id: string;
   name: string;
@@ -985,6 +1026,7 @@ export interface StudioProject {
   microphoneConfig?: MicrophoneConfig;
   cameraEnhance?: CameraEnhanceConfig;
   eyeContactConfig?: EyeContactConfig;
+  spectaclesConfig?: SpectaclesConfig;
   activeFilterId: string | null;
   colorAdjustments: ColorAdjustments;
   frameConfig: FrameConfig;

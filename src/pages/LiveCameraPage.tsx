@@ -12,6 +12,7 @@ import {
   Film,
   FlipHorizontal2,
   Gauge,
+  Glasses,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -49,6 +50,7 @@ import {
   DEFAULT_COLOR_ADJUSTMENTS,
   DEFAULT_EYE_CONTACT_CONFIG,
   DEFAULT_MICROPHONE_CONFIG,
+  DEFAULT_SPECTACLES_CONFIG,
   DEFAULT_VIRTUAL_BACKGROUND,
   PerformanceMode,
   VideoClip,
@@ -58,6 +60,8 @@ import { BackgroundStudioPanel } from '@/components/BackgroundStudioPanel';
 import { MicrophoneStudioPanel } from '@/components/MicrophoneStudioPanel';
 import { EyeContactPanel } from '@/components/EyeContactPanel';
 import { EyeContactEngine } from '@/eye-contact/eyeContactEngine';
+import { SpectaclesStudioPanel } from '@/components/SpectaclesStudioPanel';
+import { ThreeSpectaclesStage } from '@/spectacles/threeSpectaclesStage';
 import { MicrophoneAudioEngine } from '@/microphone/microphoneAudioEngine';
 import {
   applyArticulatedMicDrag,
@@ -180,6 +184,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const threeStageRef = useRef<ThreeMaskStage | null>(null);
+  const threeSpectaclesStageRef = useRef<ThreeSpectaclesStage | null>(null);
   const bgCompositorRef = useRef<VirtualBackgroundCompositor>(new VirtualBackgroundCompositor());
   const frameStabilizerRef = useRef<CanvasFrameStabilizer>(new CanvasFrameStabilizer());
   const cameraEnhancerRef = useRef<CameraQualityEnhancer>(new CameraQualityEnhancer());
@@ -277,6 +282,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
   } | null>(null);
   const [showMicStudio, setShowMicStudio] = useState(false);
   const [showEyeContact, setShowEyeContact] = useState(false);
+  const [showSpectacles, setShowSpectacles] = useState(false);
   const [showEffects, setShowEffects] = useState(false);
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [showTrackingDebug, setShowTrackingDebug] = useState(false);
@@ -423,6 +429,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
 
   useEffect(() => {
     threeStageRef.current = new ThreeMaskStage();
+    threeSpectaclesStageRef.current = new ThreeSpectaclesStage();
     return () => {
       loopTokenRef.current += 1;
       cancelAnimationFrame(rafRef.current);
@@ -445,6 +452,7 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
       frameStabilizerRef.current.reset();
       cameraEnhancerRef.current.dispose();
       threeStageRef.current?.dispose();
+      threeSpectaclesStageRef.current?.dispose();
       micAudioEngineRef.current.dispose();
     };
   }, []);
@@ -618,10 +626,11 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
               const bypassBgForOriginalPreview = previewOriginalBgRef.current && recStateRef.current === 'idle';
               const needSeg = curBg.enabled && curBg.mode !== 'none' && !bypassBgForOriginalPreview;
               const curEyeContact = curProj.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG;
+              const curSpectacles = curProj.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG;
               const needEyeContact =
                 curEyeContact.enabled ||
                 (curEyeContact.irisStyle !== 'original' && curEyeContact.irisIntensity > 0);
-              const needFace = Boolean(curProj.activeMaskId) || needSeg || needEyeContact;
+              const needFace = Boolean(curProj.activeMaskId) || needSeg || needEyeContact || curSpectacles.enabled;
               const videoTimeChanged =
                 isUploadMode && Math.abs((video.currentTime || 0) - lastProcessedVideoTime) > 0.004;
               const rvfcActive = camFrameSeqRef.current > 0;
@@ -801,6 +810,21 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
                 );
                 if (maskCanvas) {
                   ctx.drawImage(maskCanvas, 0, 0, w, h);
+                }
+              }
+
+              // 3a. Render 3D Virtual Spectacles (compatible with Iris, Eye Contact & Masks)
+              if (curSpectacles.enabled && zoomedFaces.length > 0 && threeSpectaclesStageRef.current) {
+                const specCanvas = threeSpectaclesStageRef.current.renderSpectacles(
+                  curSpectacles,
+                  zoomedFaces,
+                  w,
+                  h,
+                  isMirrored,
+                  profile.maskMaxW
+                );
+                if (specCanvas) {
+                  ctx.drawImage(specCanvas, 0, 0, w, h);
                 }
               }
 
@@ -2148,6 +2172,20 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
             </button>
 
             <button
+              data-testid="spectacles-btn"
+              onClick={() => setShowSpectacles((v) => !v)}
+              title="3D Virtual Spectacles & Glasses Studio"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
+                showSpectacles || (project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG).enabled
+                  ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                  : 'bg-white/5 border-white/10 text-zinc-300'
+              }`}
+            >
+              <Glasses className="w-4 h-4 text-amber-300" />
+              <span className="hidden sm:inline">Spectacles</span>
+            </button>
+
+            <button
               onClick={() => setShowMicStudio((m) => !m)}
               className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${
                 showMicStudio || activeMicConfig.enabled
@@ -3417,6 +3455,15 @@ export const LiveCameraPage: React.FC<LiveCameraPageProps> = ({
           config={project.eyeContactConfig ?? DEFAULT_EYE_CONTACT_CONFIG}
           onChange={(next) => updateProject((p) => ({ ...p, eyeContactConfig: next }))}
           onClose={() => setShowEyeContact(false)}
+        />
+      )}
+
+      {/* Inline 3D Virtual Spectacles Drawer */}
+      {isActiveView && showSpectacles && (
+        <SpectaclesStudioPanel
+          config={project.spectaclesConfig ?? DEFAULT_SPECTACLES_CONFIG}
+          onChange={(next) => updateProject((p) => ({ ...p, spectaclesConfig: next }))}
+          onClose={() => setShowSpectacles(false)}
         />
       )}
 
